@@ -10,6 +10,7 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.toml"
 LOG_DIR = PROJECT_ROOT / "logs"
+MODELS_DIR = PROJECT_ROOT / "models"
 
 
 @dataclass
@@ -45,10 +46,26 @@ class SttConfig:
 @dataclass
 class RepliesConfig:
     mode: str = "smart"
+    voice: str = "en_GB-alan-medium"
+    volume: float = 0.8
+    speed: float = 1.0
 
     def __post_init__(self) -> None:
         if self.mode not in {"smart", "quiet", "talkative"}:
             raise ValueError(f"replies.mode must be smart, quiet or talkative, not {self.mode!r}")
+        if not 0 < self.speed <= 3:
+            raise ValueError("replies.speed should be between 0.5 (slow) and 2 (fast)")
+
+
+@dataclass
+class HotkeysConfig:
+    mute_listening: str = "<ctrl>+<alt>+m"
+    push_to_talk: str = "<ctrl>+<alt>+j"
+
+
+@dataclass
+class DiscordConfig:
+    mute_mic_while_listening: bool = False
 
 
 @dataclass
@@ -58,6 +75,8 @@ class Config:
     record: RecordConfig
     stt: SttConfig
     replies: RepliesConfig
+    hotkeys: HotkeysConfig
+    discord: DiscordConfig
     # Sections used from phase 3 on, kept as plain dicts until their tools exist.
     voicemeeter: dict[str, str]
     spotify: dict[str, Any]
@@ -75,7 +94,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "voicemeeter", "spotify", "apps", "games", "steam"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "voicemeeter", "spotify", "apps", "games", "steam"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -97,6 +116,8 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         record=_build(RecordConfig, raw.get("record")),
         stt=_build(SttConfig, raw.get("stt")),
         replies=_build(RepliesConfig, raw.get("replies")),
+        hotkeys=_build(HotkeysConfig, raw.get("hotkeys")),
+        discord=_build(DiscordConfig, raw.get("discord")),
         voicemeeter=raw.get("voicemeeter", {}),
         spotify=raw.get("spotify", {}),
         apps=raw.get("apps", {}),

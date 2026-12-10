@@ -1,0 +1,207 @@
+"""The voice loop: mic -> wake word (or hotkey) -> record -> transcribe -> act -> reply.
+
+Shared by `jarvis listen` (console) and `jarvis run` (tray icon, no console).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import queue
+import threading
+import time
+from typing import Callable
+
+from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, Status, WakeWord, play_chime, record_command
+from .commandlog import CommandLog
+from .commands import CommandHandler, Outcome
+from .config import Config
+from .replies import is_yes, plan
+from .speech import Speaker
+from .tools import Toolbox
+
+log = logging.getLogger(__name__)
+
+STATES = ("starting", "listening", "working", "muted", "asleep", "stopped", "error")
+
+
+class VoiceLoop:
+    def __init__(self, cfg: Config, out: Callable[[str], None] = print,
+                 on_state: Callable[[str], None] | None = None):
+        self.cfg = cfg
+        self.out = out
+        self.on_state = on_state or (lambda s: None)
+        self.stop = threading.Event()
+        self.trigger = threading.Event()  # push-to-talk / "Talk now"
+        self.listening_muted = False
+        self.state = "starting"
+        self.commands = CommandLog()
+        self.toolbox = Toolbox(cfg)
+        self.handler = CommandHandler(self.toolbox, commands=self.commands)
+        self.speaker = Speaker(cfg.replies)
+
+    # -- controls (safe to call from other threads) ---------------------------
+
+    def toggle_mute(self) -> None:
+        self.listening_muted = not self.listening_muted
+        self.out("Listening muted." if self.listening_muted else "Listening again.")
+        self._idle_state()
+        play_chime("fail" if self.listening_muted else "ok")
+
+    def talk_now(self) -> None:
+        self.trigger.set()
+
+    def _set_state(self, state: str) -> None:
+        if state != self.state:
+            self.state = state
+            self.on_state(state)
+
+    def _idle_state(self) -> None:
+        if self.listening_muted:
+            self._set_state("muted")
+        elif self.toolbox.assistant.asleep:
+            self._set_state("asleep")
+        else:
+            self._set_state("listening")
+
+    # -- main loop ----------------------------------------------------------
+
+    def load(self) -> None:
+        self.out("Loading models (the first run downloads the speech model, about 250 MB)...")
+        from .stt import Transcriber
+
+        self.wake = WakeWord(self.cfg.wake.model, self.cfg.wake.threshold, self.cfg.wake.cooldown_s)
+        self.vad = SpeechDetector(self.cfg.record.vad_threshold)
+        self.stt = Transcriber(self.cfg.stt)
+        if not self.speaker.available():
+            self.out("No voice downloaded yet, so replies are chimes. Run: uv run jarvis voice download")
+
+    def run(self) -> None:
+        self.load()
+        with MicStream(self.cfg.audio.input_device) as mic:
+            where = mic.device.name if mic.device else "default mic"
+            self.out(f"Listening on {where}. Say \"hey Jarvis\", then a command. Ctrl+C to quit.")
+            self._idle_state()
+            while not self.stop.is_set():
+                try:
+                    frame = mic.read()
+                except queue.Empty:
+                    log.warning("No audio from the mic for 2 seconds. Is it muted or unplugged?")
+                    continue
+                if self.trigger.is_set():
+                    self.trigger.clear()
+                    score = None
+                elif self.listening_muted:
+                    continue
+                else:
+                    score = self.wake.detect(frame)
+                    if score is None:
+                        continue
+                try:
+                    self._command(mic, score)
+                except Exception:
+                    # One bad command must never stop Jarvis.
+                    log.exception("Command failed")
+                    play_chime("fail")
+                finally:
+                    mic.clear()  # drop audio that queued up while busy (and our own voice)
+                    self.wake.start_cooldown()
+                    self._idle_state()
+                if mic.dropped_frames:
+                    log.debug("Dropped %d mic frames so far", mic.dropped_frames)
+        self._set_state("stopped")
+
+    def _record(self, mic: MicStream, start_timeout_s: float | None = None):
+        r = self.cfg.record
+        endpointer = Endpointer(FRAME_S, start_timeout_s or r.start_timeout_s, r.end_silence_s, r.max_s)
+        with self._discord_mic_muted():
+            return record_command(mic, self.vad, endpointer)
+
+    def _command(self, mic: MicStream, score: float | None) -> None:
+        self._set_state("working")
+        woke_at = time.perf_counter()
+        if self.cfg.wake.chime:
+            play_chime("wake")
+        self.out(f"[{'hotkey' if score is None else f'wake {score:.2f}'}] listening...")
+        wake_score = None if score is None else round(score, 3)
+
+        rec = self._record(mic)
+        if rec.status is Status.NO_SPEECH:
+            self.out("  (no command heard)\n")
+            self.commands.write(wake_score=wake_score, outcome="no_speech")
+            return
+
+        text, stt_s = self.stt.transcribe(rec.audio)
+        wait_s = stt_s + (self.cfg.record.end_silence_s if rec.status is Status.DONE else 0)
+        self.out(f"  heard: {text or '(nothing)'}  (transcribe {stt_s:.2f}s, waited ~{wait_s:.2f}s)")
+        outcome = self.handler.handle(
+            text, wake_score=wake_score, audio_s=round(rec.seconds, 2), stt_s=round(stt_s, 3),
+            ended=rec.status.value,
+        )
+        report(outcome, self.out)
+        self.respond(outcome)
+        if outcome.pending:
+            self._confirm(mic, outcome)
+        log.info("Command done in %.1fs", time.perf_counter() - woke_at)
+
+    def respond(self, outcome: Outcome) -> None:
+        reply = plan(self.toolbox.assistant.mode, outcome)
+        if reply.speak and self.speaker.say(reply.speak):
+            return
+        if reply.chime:
+            play_chime(reply.chime)
+
+    def _confirm(self, mic: MicStream, outcome: Outcome) -> None:
+        assert outcome.pending
+        mic.clear()
+        rec = self._record(mic, start_timeout_s=5.0)
+        answer = "" if rec.status is Status.NO_SPEECH else self.stt.transcribe(rec.audio)[0]
+        self.out(f"  answer: {answer or '(nothing)'}")
+        if is_yes(answer):
+            result = self.toolbox.run(outcome.pending.name, outcome.pending.args)
+            self.commands.write(text=answer, route="confirm", tool=outcome.pending.name, ok=result.ok,
+                                result=result.message)
+            done = Outcome(answer, "confirm", results=[(outcome.pending, result)], reply=result.message,
+                           ok=result.ok, news=result.news)
+        else:
+            self.commands.write(text=answer, route="confirm", tool=outcome.pending.name, ok=False,
+                                result="declined")
+            done = Outcome(answer, "confirm", reply="OK, leaving it.", ok=True, news=True)
+        report(done, self.out)
+        self.respond(done)
+
+    @contextlib.contextmanager
+    def _discord_mic_muted(self):
+        """Optionally mute the mic in Voicemeeter (so Discord doesn't hear the command)."""
+        if not self.cfg.discord.mute_mic_while_listening:
+            yield
+            return
+        muted_here = False
+        try:
+            vm = self.toolbox.voicemeeter
+            if not vm.is_muted("mic"):
+                vm.mute("mic", True)
+                muted_here = True
+        except Exception as e:
+            log.info("Couldn't mute the Discord mic: %s", e)
+        try:
+            yield
+        finally:
+            if muted_here:
+                try:
+                    self.toolbox.voicemeeter.mute("mic", False)
+                except Exception as e:
+                    log.warning("Couldn't unmute the Discord mic: %s", e)
+
+
+def report(outcome: Outcome, out: Callable[[str], None] = print) -> None:
+    """Print what happened."""
+    if outcome.route == "asleep":
+        out("  (asleep; say \"hey Jarvis, wake up\")\n")
+        return
+    for call, result in outcome.results:
+        args = ", ".join(f"{k}={v!r}" for k, v in call.args.items())
+        out(f"  -> {call.name}({args}): {'' if result.ok else 'FAILED '}{result.message}")
+    if not outcome.results and outcome.reply:
+        out(f"  says: {outcome.reply}")
+    out(f"  [{outcome.route}, {outcome.seconds:.2f}s]\n")

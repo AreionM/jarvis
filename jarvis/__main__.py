@@ -16,10 +16,13 @@ def _setup_logging(verbose: bool) -> None:
         LOG_DIR / "jarvis.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
     )
     file_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-    console = logging.StreamHandler()
-    console.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
-    console.setLevel(logging.DEBUG if verbose else logging.WARNING)
-    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, handlers=[file_handler, console])
+    handlers: list[logging.Handler] = [file_handler]
+    if sys.stderr is not None:  # None under pythonw (start at logon): no console to write to
+        console = logging.StreamHandler()
+        console.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+        console.setLevel(logging.DEBUG if verbose else logging.WARNING)
+        handlers.append(console)
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, handlers=handlers)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,6 +33,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("devices", help="list microphones")
     sub.add_parser("wake-test", help="show live wake-word scores")
     sub.add_parser("listen", help="the voice loop: wake word, record, transcribe, act")
+    sub.add_parser("run", help="the voice loop with a tray icon and no console (what starts at logon)")
+    p = sub.add_parser("startup", help="start Jarvis when you log on to Windows")
+    p.add_argument("action", choices=["install", "remove", "status"])
+    p = sub.add_parser("voice", help="the spoken-reply voice")
+    p.add_argument("action", choices=["download", "test"])
+    p.add_argument("text", nargs="*", help="what to say for 'test'")
     p = sub.add_parser("do", help="run a typed command as if it were spoken")
     p.add_argument("text", nargs="+")
     p = sub.add_parser("eval-router", help="check that 20 test phrases pick the right tool")
@@ -41,6 +50,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     _setup_logging(args.verbose)
+
+    if args.command == "startup":
+        from . import startup
+
+        return {"install": startup.install, "remove": startup.remove, "status": startup.status}[args.action]()
 
     if args.command == "keys":
         from .creds import setup_interactive
@@ -63,6 +77,21 @@ def main(argv: list[str] | None = None) -> int:
         from .tools.cli import run as run_tool
 
         return run_tool(cfg, args)
+    if args.command == "voice":
+        from .speech import Speaker, download_voice
+
+        if args.action == "download":
+            path = download_voice(cfg.replies.voice)
+            print(f"Voice saved to {path}")
+            return 0
+        ok = Speaker(cfg.replies).say(" ".join(args.text) or "Good evening. All systems are running.")
+        print("Spoke." if ok else "Couldn't speak; see logs/jarvis.log. Did you run `jarvis voice download`?")
+        return 0 if ok else 1
+    if args.command == "run":
+        from .tray import run_tray
+
+        run_tray(cfg)
+        return 0
     if args.command == "do":
         from .commandlog import CommandLog
         from .commands import CommandHandler

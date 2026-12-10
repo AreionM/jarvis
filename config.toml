@@ -40,7 +40,26 @@ vocabulary = ["Jarvis", "Spotify", "Steam", "Voicemeeter", "Discord", "Discover 
 [replies]
 # smart = chime for routine actions, speech only when there's news.
 # quiet = chimes only. talkative = speak every reply.
+# Switch by voice too: "quiet mode", "talk to me", "normal mode".
 mode = "smart"
+# Piper voice. Download it once with `uv run jarvis voice download`.
+# Others: https://rhasspy.github.io/piper-samples/
+voice = "en_GB-alan-medium"
+# 0-1, on top of Voicemeeter's own volume.
+volume = 0.8
+# 1 is normal; 1.2 is a bit faster.
+speed = 1.0
+
+[hotkeys]
+# Work anywhere, even in a game. Format: <ctrl>, <alt>, <shift>, then a key.
+mute_listening = "<ctrl>+<alt>+m"   # stop/start hearing the wake word
+push_to_talk = "<ctrl>+<alt>+j"     # press, then say a command (no "hey Jarvis")
+
+[discord]
+# Your mic goes to Discord, so friends hear "hey Jarvis". Set this to true to
+# mute the mic in Voicemeeter while Jarvis records your command. (The wake
+# word itself still goes through: Jarvis can't know it's coming.)
+mute_mic_while_listening = false
 
 # ---- Tools (phase 3) ---------------------------------------------------------
 
