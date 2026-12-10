@@ -1,0 +1,65 @@
+import pytest
+
+from jarvis.evalset import CASES, judge, run_eval
+from jarvis.router import Call, clean, fast_path
+
+
+def test_clean_strips_wake_word_and_politeness():
+    assert clean("Hey Jarvis, skip this song please.") == "skip this song"
+    assert clean("Jarvis: turn it UP!") == "turn it up"
+
+
+@pytest.mark.parametrize(
+    "text, call",
+    [
+        ("Skip.", Call("media", {"action": "next"})),
+        ("next track", Call("media", {"action": "next"})),
+        ("go back", Call("media", {"action": "previous"})),
+        ("pause", Call("media", {"action": "pause"})),
+        ("stop the music", Call("media", {"action": "pause"})),
+        ("resume", Call("media", {"action": "play"})),
+        ("turn it down", Call("set_volume", {"target": "pc_audio", "mode": "change", "db": -3.0})),
+        ("music up a lot", Call("set_volume", {"target": "music", "mode": "change", "db": 10.0})),
+        ("turn up the game a little", Call("set_volume", {"target": "pc_audio", "mode": "change", "db": 1.5})),
+        ("make the music quieter", Call("set_volume", {"target": "music", "mode": "change", "db": -3.0})),
+        ("louder", Call("set_volume", {"target": "pc_audio", "mode": "change", "db": 3.0})),
+        ("mute me", Call("mute", {"target": "mic", "on": True})),
+        ("unmute the music", Call("mute", {"target": "music", "on": False})),
+        ("headphones", Call("output", {"where": "headphones"})),
+        ("put it on the speakers", Call("output", {"where": "speakers"})),
+        ("switch to both", Call("output", {"where": "both"})),
+        ("what's playing", Call("now_playing", {})),
+        ("go to sleep", Call("assistant", {"action": "sleep"})),
+        ("wake up", Call("assistant", {"action": "wake"})),
+        ("quiet mode", Call("assistant", {"action": "quiet"})),
+        ("talk to me", Call("assistant", {"action": "talkative"})),
+    ],
+)
+def test_fast_path(text, call):
+    assert fast_path(text) == call
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["launch helldivers", "play discover weekly", "skip this and turn it up", "stop listening to my mic",
+     "mute discord for a bit", "", "um"],
+)
+def test_anything_more_goes_to_claude(text):
+    assert fast_path(text) is None
+
+
+def test_eval_set_shape():
+    assert len(CASES) == 20
+    assert sum(c.loose for c in CASES) == 10
+
+
+def test_every_fast_path_eval_case_passes():
+    passed, total = run_eval(None, out=lambda *_: None)
+    assert total >= 8 and passed == total
+
+
+def test_judge():
+    case = CASES[0]
+    assert judge(case, [Call("media", {"action": "next"})])
+    assert not judge(case, [Call("media", {"action": "pause"})])
+    assert not judge(case, [])

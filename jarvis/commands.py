@@ -1,0 +1,114 @@
+"""Turns a transcribed command into actions: fast path first, else Claude."""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from .brain import Brain, BrainError
+from .commandlog import CommandLog
+from .router import Call, fast_path
+from .tools import Result, Toolbox
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Outcome:
+    text: str
+    route: str  # "fast", "claude", "asleep", "empty", "error"
+    results: list[tuple[Call, Result]] = field(default_factory=list)
+    reply: str = ""
+    ok: bool = True
+    news: bool = False
+    # A call waiting for a spoken yes (closing an app), already marked confirmed.
+    pending: Call | None = None
+    seconds: float = 0.0
+    usage: dict[str, int] = field(default_factory=dict)
+
+
+class CommandHandler:
+    def __init__(
+        self,
+        toolbox: Toolbox,
+        brain: Brain | None = None,
+        commands: CommandLog | None = None,
+        make_brain: Callable[[Toolbox], Brain] | None = None,
+    ):
+        self.toolbox = toolbox
+        self._brain = brain
+        self._make_brain = make_brain or default_brain
+        self.commands = commands
+
+    @property
+    def brain(self) -> Brain:
+        if self._brain is None:
+            self._brain = self._make_brain(self.toolbox)
+        return self._brain
+
+    def handle(self, text: str, **log_fields: Any) -> Outcome:
+        start = time.perf_counter()
+        outcome = self._handle(text.strip())
+        outcome.seconds = time.perf_counter() - start
+        self._log(outcome, log_fields)
+        return outcome
+
+    def _handle(self, text: str) -> Outcome:
+        if not text:
+            return Outcome(text, "empty", reply="Didn't catch that.", ok=False, news=True)
+
+        call = fast_path(text)
+        if self.toolbox.assistant.asleep and call != Call("assistant", {"action": "wake"}):
+            return Outcome(text, "asleep", ok=False)
+
+        if call is not None:
+            return self._run(Outcome(text, "fast"), [call])
+
+        try:
+            decision = self.brain.decide(text)
+        except BrainError as e:
+            return Outcome(text, "error", reply=str(e), ok=False, news=True)
+        outcome = Outcome(text, "claude", usage=decision.usage)
+        if not decision.calls:
+            outcome.reply, outcome.news = decision.reply, True
+            outcome.ok = decision.reply != "Didn't catch that."
+            return outcome
+        return self._run(outcome, decision.calls)
+
+    def _run(self, outcome: Outcome, calls: list[Call]) -> Outcome:
+        messages = []
+        for call in calls:
+            result = self.toolbox.run(call.name, call.args)
+            outcome.results.append((call, result))
+            messages.append(result.message)
+            outcome.ok &= result.ok
+            outcome.news |= result.news
+            if result.needs_confirmation:
+                outcome.pending = Call(call.name, {**call.args, "confirmed": True})
+        outcome.reply = " ".join(m.rstrip(".") + "." for m in messages if m)
+        return outcome
+
+    def _log(self, o: Outcome, extra: dict[str, Any]) -> None:
+        if self.commands is None:
+            return
+        self.commands.write(
+            **extra,
+            text=o.text,
+            route=o.route,
+            outcome="ok" if o.ok else "failed",
+            tools=[{"tool": c.name, "args": c.args, "ok": r.ok, "result": r.message} for c, r in o.results],
+            reply=o.reply,
+            handle_s=round(o.seconds, 3),
+            **({"usage": o.usage} if o.usage else {}),
+        )
+
+
+def default_brain(toolbox: Toolbox) -> Brain:
+    try:
+        games = [g.name for g in toolbox.steam.games()]
+    except Exception as e:  # no Steam is fine; Claude just won't know the names
+        log.warning("Couldn't list Steam games for Claude: %s", e)
+        games = []
+    return Brain(toolbox.definitions(), games)
