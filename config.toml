@@ -42,10 +42,13 @@ vocabulary = ["Jarvis", "Spotify", "Steam", "Voicemeeter", "Discord", "Discover 
 # quiet = chimes only. talkative = speak every reply.
 mode = "smart"
 
-# ---- Used from phase 3 on --------------------------------------------------
+# ---- Tools (phase 3) ---------------------------------------------------------
 
 [voicemeeter]
 # Voicemeeter Banana. Strips are inputs, buses are outputs.
+# Only these five names can be changed by voice. Until Spotify's output is moved
+# to the AUX input, "music" changes an empty channel; you can point it at
+# "Strip[3]" for now so "turn the music down" lowers all PC audio instead.
 mic = "Strip[0]"          # Stereo Input 1: Fifine
 pc_audio = "Strip[3]"     # Voicemeeter Input: all Windows audio
 music = "Strip[4]"        # Voicemeeter AUX Input: Spotify, once moved there
@@ -56,13 +59,22 @@ headphones = "Bus[1]"     # A2
 redirect_uri = "http://127.0.0.1:8888/callback"
 
 [spotify.playlists]
-# Paste the playlist ID from its share link (the part after /playlist/).
+# Playlists you own or follow are found by name automatically. List one here
+# only if Spotify won't show it to apps (its own playlists, like Discover Weekly)
+# or to give it a nickname. Paste the share link or the ID after /playlist/.
 "discover weekly" = ""
 
 [apps]
 # Name you say = what to run. Only apps listed here can be opened or closed.
-# discord = "%LOCALAPPDATA%/Discord/Update.exe --processStart Discord.exe"
+# Closing asks the app to quit, like clicking its X. If the program that keeps
+# running isn't the one that starts it, say which one with process = "...".
+# notepad = "notepad.exe"
+# discord = { open = "%LOCALAPPDATA%/Discord/Update.exe --processStart Discord.exe", process = "Discord.exe" }
 
 [games.aliases]
 # Nickname = installed Steam game name.
 "hd2" = "Helldivers 2"
+
+[steam]
+# Leave empty to find Steam automatically (from the registry).
+# path = "C:/Program Files (x86)/Steam"

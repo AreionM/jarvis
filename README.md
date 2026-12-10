@@ -2,7 +2,7 @@
 
 A wake-word voice assistant for my Windows desktop: say "hey Jarvis" and a command to control Steam, Spotify, Voicemeeter and apps.
 
-Status: **phase 2**, the listening loop. It hears the wake word, records your command and prints what it heard. It doesn't act on anything yet.
+Status: **phase 3**, the tools. The listening loop hears and prints commands; each action (Steam, Spotify, Voicemeeter, media keys, apps) can be run by hand from the command line. Voice doesn't trigger them yet (phase 4).
 
 ## Setup (once)
 
@@ -33,6 +33,26 @@ Each command prints how long transcription took and how long you waited after yo
 
 If Jarvis wakes by itself, raise `wake.threshold` in `config.toml`. If it misses you, lower it. If transcription is slow, try `stt.model = "base.en"`.
 
+## Tools (phase 3)
+
+Each action works on its own before it's wired to voice:
+
+```powershell
+uv run jarvis tool steam list                    # installed games
+uv run jarvis tool steam launch "helldivers 2"   # names are matched loosely
+uv run jarvis tool media next                    # play, pause, next, previous
+uv run jarvis tool spotify login                 # once, opens the browser
+uv run jarvis tool spotify play "discover weekly"
+uv run jarvis tool spotify now
+uv run jarvis tool vm status                     # Voicemeeter gains and mutes
+uv run jarvis tool vm volume pc_audio --change -3
+uv run jarvis tool vm mute mic on
+uv run jarvis tool vm output headphones
+uv run jarvis tool app open discord              # only apps listed in config.toml
+```
+
+Jarvis only touches what `config.toml` names: the five Voicemeeter channels, apps under `[apps]`, and games that are actually installed.
+
 ## Keys
 
 API keys are stored in Windows Credential Manager, never in files or environment variables:
@@ -41,7 +61,7 @@ API keys are stored in Windows Credential Manager, never in files or environment
 uv run jarvis keys
 ```
 
-It asks for the Claude API key and the Spotify Client ID with hidden input. Phase 2 doesn't need either yet.
+It asks for the Claude API key and the Spotify Client ID with hidden input. For Spotify, create an app in the Spotify Developer Dashboard with the redirect URI `http://127.0.0.1:8888/callback`, store its Client ID here, then run `uv run jarvis tool spotify login` once. The sign-in is saved in Credential Manager too.
 
 ## Layout
 
@@ -53,7 +73,7 @@ It asks for the Claude API key and the Spotify Client ID with hidden input. Phas
 | `jarvis/listen.py` | The phase 2 loop and the wake-word test |
 | `jarvis/creds.py` | Key storage in Credential Manager |
 | `jarvis/commandlog.py` | Local command history (`logs/commands.jsonl`) |
-| `jarvis/tools/` | Actions, from phase 3 |
+| `jarvis/tools/` | Actions: Steam, Spotify, Voicemeeter, media keys, apps |
 | `tests/` | `uv run pytest` |
 
 `logs/` and downloaded models are git-ignored and stay on this PC.
