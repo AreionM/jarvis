@@ -1,0 +1,12 @@
+﻿.venv/
+__pycache__/
+*.pyc
+.env
+.cache
+*.token
+secrets*
+logs/
+models/
+*.onnx
+*.tflite
+*.bin
