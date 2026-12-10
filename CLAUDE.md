@@ -10,12 +10,12 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 | --- | --- |
 | 1. Prerequisites | Partly done (see "Open items") |
 | 2. Listen loop | **Built, 14 tests pass, not yet run on the real PC** |
-| 3. Tools | Not started |
+| 3. Tools | **Built, tests pass (no hardware/accounts needed), not yet run on the real PC** |
 | 4. Brain and router | Not started |
 | 5. Feedback and polish | Not started |
 | 6. Tuning and hardening | Not started |
 
-**Next step:** run phase 2 on the PC and check the results (see "Verify phase 2"), then start phase 3.
+**Next step:** run phase 2 on the PC (see "Verify phase 2"), then try each tool by hand (see "Verify phase 3").
 
 ## The PC
 
@@ -55,7 +55,15 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/listen.py` | `listen` loop and `wake-test` |
 | `jarvis/creds.py` | Keys in Windows Credential Manager via `keyring` (service `jarvis`) |
 | `jarvis/commandlog.py` | Every command appended to `logs/commands.jsonl` (for v1.3 habits) |
-| `jarvis/tools/` | Phase 3 actions go here |
+| `jarvis/fuzzy.py` | Forgiving name matching (games, playlists, apps): "hell divers two" finds "HELLDIVERS™ 2" |
+| `jarvis/tools/__init__.py` | `Toolbox`: builds each tool lazily, dispatches by name, and holds the Claude tool definitions |
+| `jarvis/tools/steam.py` | VDF parser, library scan, `steam://rungameid/<id>` |
+| `jarvis/tools/media.py` | Media keys via `keybd_event`; play/pause checks Spotify's state first when it can |
+| `jarvis/tools/spotify.py` | PKCE sign-in (loopback server on 127.0.0.1:8888), playlists, now playing, starting the app when no device |
+| `jarvis/tools/voicemeeter.py` | `voicemeeterlib` behind a two-method `Mixer` interface (get/set by parameter name) |
+| `jarvis/tools/apps.py` | `[apps]` whitelist; open without a shell, close with `taskkill /IM` (no `/F`) |
+| `jarvis/tools/assistant.py` | Sleep/wake and reply mode |
+| `jarvis/tools/cli.py` | `jarvis tool ...` |
 | `tests/` | pytest; no hardware needed |
 
 Commands: `uv sync`, `uv run jarvis devices | wake-test | listen | keys`, `uv run pytest`.
@@ -77,7 +85,24 @@ Commands: `uv sync`, `uv run jarvis devices | wake-test | listen | keys`, `uv ru
 
 Note: the speech model downloads from Hugging Face on first run (~250 MB for `small.en`). Not tested yet on real hardware: device opening at 16 kHz, Whisper speed on the 5700X.
 
-## Phase 3: tools
+## Verify phase 3 (on the PC)
+
+All of these were built and tested here with fakes; none has touched real Steam, Spotify or Voicemeeter yet.
+
+1. `uv run jarvis tool steam list`: every installed game shows up (and no redistributables). `uv run jarvis tool steam find "hell divers"`, then `... steam launch "Helldivers 2"`.
+2. `uv run jarvis tool media next` / `pause` with Spotify playing.
+3. Spotify: create the developer app (redirect URI `http://127.0.0.1:8888/callback`), `uv run jarvis keys` for the Client ID, then `uv run jarvis tool spotify login`, `... spotify playlists`, `... spotify play "<one of yours>"`, `... spotify now`. Try `play` once with Spotify closed: it should start the app and play.
+4. Voicemeeter: `uv run jarvis tool vm status` should show plausible gains. `... vm volume pc_audio --change -3`, `... vm mute mic on` (check Discord), `... vm output headphones`. Not verified: that voicemeeterlib's `login()` behaves with Banana already open (it is only called when the process is running, so Jarvis never starts Voicemeeter itself).
+5. Add an app to `[apps]`, then `uv run jarvis tool app open <name>` and `... app close <name>`.
+
+Design notes for phase 3 as built:
+- `set_volume` takes `{target, mode: change|level, db}`; gains are clamped to -60..+12 dB.
+- `output` toggles A1/A2 (derived from the `speakers`/`headphones` bus numbers) on the `pc_audio` and `music` strips only; the mic strip is never touched.
+- Playlists: names in `[spotify.playlists]` win, then the user's own/followed playlists by fuzzy name. Values may be share links.
+- `close_app` returns `needs_confirmation` until called with `confirmed=True`; phase 5 asks out loud.
+- The refresh token is stored as `spotify_refresh_token` under service `jarvis` (see `creds.INTERNAL`); `jarvis keys` doesn't prompt for it.
+
+## Phase 3: tools (original spec)
 
 | Tool | Behaviour | Implementation notes |
 | --- | --- | --- |

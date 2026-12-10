@@ -1,5 +1,233 @@
-"""Actions Jarvis can take (phase 3): steam, spotify, voicemeeter, media, apps.
+"""Actions Jarvis can take: Steam, Spotify, Voicemeeter, media keys, apps.
 
-Each tool will be runnable on its own from the command line before it's wired
-to voice, and will only accept targets listed in config.toml.
+Every tool runs on its own from the command line (`uv run jarvis tool ...`)
+and only accepts targets listed in config.toml. `Toolbox` is the one place
+the router and Claude go through to use them.
 """
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Callable
+
+from ..config import Config
+from .base import Result, ToolError
+
+log = logging.getLogger(__name__)
+
+__all__ = ["Result", "ToolError", "Toolbox"]
+
+
+def _schema(props: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+class Toolbox:
+    """Builds each tool on first use, so a missing Spotify login or a closed
+    Voicemeeter only matters when you actually ask for them."""
+
+    def __init__(self, cfg: Config, **overrides: Any):
+        self.cfg = cfg
+        self._made: dict[str, Any] = dict(overrides)
+        from .assistant import AssistantState
+
+        self._made.setdefault("assistant", AssistantState(mode=cfg.replies.mode))
+
+    # -- tool objects -----------------------------------------------------
+
+    def _get(self, key: str, make: Callable[[], Any]) -> Any:
+        if key not in self._made:
+            self._made[key] = make()
+        return self._made[key]
+
+    @property
+    def steam(self):
+        from .steam import Steam
+
+        return self._get("steam", lambda: Steam(self.cfg.steam.get("path") or None, self.cfg.games.get("aliases", {})))
+
+    @property
+    def spotify(self):
+        from .spotify import Spotify
+
+        return self._get(
+            "spotify",
+            lambda: Spotify(
+                self.cfg.spotify.get("redirect_uri", "http://127.0.0.1:8888/callback"),
+                self.cfg.spotify.get("playlists", {}),
+            ),
+        )
+
+    @property
+    def voicemeeter(self):
+        from .voicemeeter import Voicemeeter
+
+        return self._get("voicemeeter", lambda: Voicemeeter(self.cfg.voicemeeter))
+
+    @property
+    def media(self):
+        from .media import Media
+
+        def is_playing():
+            return self.spotify.is_playing()
+
+        return self._get("media", lambda: Media(is_playing=is_playing))
+
+    @property
+    def apps(self):
+        from .apps import Apps
+
+        return self._get("apps", lambda: Apps(self.cfg.apps))
+
+    @property
+    def assistant(self):
+        return self._made["assistant"]
+
+    # -- dispatch -----------------------------------------------------------
+
+    def run(self, name: str, args: dict[str, Any] | None = None) -> Result:
+        args = dict(args or {})
+        handler = getattr(self, f"_do_{name}", None)
+        if handler is None or name not in {d["name"] for d in self.definitions()}:
+            return Result.failed(f"I don't have a tool called {name}.")
+        try:
+            return handler(**args)
+        except ToolError as e:
+            return Result.failed(str(e))
+        except TypeError as e:
+            log.warning("Bad arguments for %s: %s (%s)", name, args, e)
+            return Result.failed("That didn't make sense to me.")
+        except Exception:
+            log.exception("Tool %s failed", name)
+            return Result.failed("Something went wrong.")
+
+    def _do_launch_game(self, name: str) -> Result:
+        return self.steam.launch(name)
+
+    def _do_media(self, action: str) -> Result:
+        return self.media(action)
+
+    def _do_play_playlist(self, name: str, shuffle: bool = True) -> Result:
+        return self.spotify.play_playlist(name, shuffle)
+
+    def _do_now_playing(self) -> Result:
+        return self.spotify.now_playing()
+
+    def _do_set_volume(self, target: str, mode: str, db: float) -> Result:
+        if mode == "change":
+            return self.voicemeeter.set_volume(target, change_db=db)
+        if mode == "level":
+            return self.voicemeeter.set_volume(target, level_db=db)
+        raise ToolError("Volume mode must be change or level.")
+
+    def _do_mute(self, target: str, on: bool) -> Result:
+        return self.voicemeeter.mute(target, on)
+
+    def _do_output(self, where: str) -> Result:
+        return self.voicemeeter.output(where)
+
+    def _do_open_app(self, name: str) -> Result:
+        return self.apps.open(name)
+
+    def _do_close_app(self, name: str, confirmed: bool = False) -> Result:
+        return self.apps.close(name, confirmed)
+
+    def _do_assistant(self, action: str) -> Result:
+        return self.assistant(action)
+
+    # -- definitions for Claude --------------------------------------------
+
+    def definitions(self) -> list[dict[str, Any]]:
+        """Tool definitions in the Claude API format. Kept stable (same order,
+        same text) so prompt caching works; only config changes alter them."""
+        from .assistant import ACTIONS as ASSISTANT_ACTIONS
+        from .media import ACTIONS as MEDIA_ACTIONS
+        from .voicemeeter import OUTPUTS
+
+        targets = [t for t in ("mic", "pc_audio", "music", "speakers", "headphones") if t in self.cfg.voicemeeter]
+        tools: list[dict[str, Any]] = [
+            {
+                "name": "launch_game",
+                "description": "Start an installed Steam game. Pass the game's name as best you can tell; "
+                "spelling mistakes from speech recognition are fine, it is fuzzy-matched.",
+                "input_schema": _schema({"name": {"type": "string", "description": "Game name or nickname"}}),
+            },
+            {
+                "name": "media",
+                "description": "Media keys for whatever is playing (usually Spotify): play, pause, next or previous track.",
+                "input_schema": _schema({"action": {"type": "string", "enum": list(MEDIA_ACTIONS)}}),
+            },
+            {
+                "name": "play_playlist",
+                "description": "Play one of the user's saved Spotify playlists by name. Starts Spotify if needed.",
+                "input_schema": _schema(
+                    {
+                        "name": {"type": "string"},
+                        "shuffle": {"type": "boolean", "description": "true unless the user asks for in-order"},
+                    }
+                ),
+            },
+            {
+                "name": "now_playing",
+                "description": "Find out which song and artist are playing on Spotify.",
+                "input_schema": _schema({}),
+            },
+        ]
+        if targets:
+            tools += [
+                {
+                    "name": "set_volume",
+                    "description": "Change a Voicemeeter volume in decibels. mode=change adds db to the current "
+                    "level (a small step is 3, 'a lot' is 10; negative is quieter). mode=level sets it exactly "
+                    "(0 is normal, -60 is silent, max +12). pc_audio is all PC sound (games, Discord, browser); "
+                    "music is Spotify only; speakers and headphones are the outputs; mic is the microphone "
+                    "level friends hear on Discord.",
+                    "input_schema": _schema(
+                        {
+                            "target": {"type": "string", "enum": targets},
+                            "mode": {"type": "string", "enum": ["change", "level"]},
+                            "db": {"type": "number"},
+                        }
+                    ),
+                },
+                {
+                    "name": "mute",
+                    "description": "Mute or unmute a Voicemeeter channel. mute(mic) stops friends on Discord "
+                    "hearing the user; Jarvis still hears them.",
+                    "input_schema": _schema(
+                        {"target": {"type": "string", "enum": targets}, "on": {"type": "boolean"}}
+                    ),
+                },
+            ]
+            if "speakers" in targets and "headphones" in targets:
+                tools.append(
+                    {
+                        "name": "output",
+                        "description": "Choose where sound plays: speakers, headphones or both.",
+                        "input_schema": _schema({"where": {"type": "string", "enum": list(OUTPUTS)}}),
+                    }
+                )
+        app_names = sorted(n.lower() for n in self.cfg.apps)
+        if app_names:
+            tools += [
+                {
+                    "name": "open_app",
+                    "description": "Open an app. Only these apps are allowed.",
+                    "input_schema": _schema({"name": {"type": "string", "enum": app_names}}),
+                },
+                {
+                    "name": "close_app",
+                    "description": "Close an app. Jarvis asks the user to confirm first.",
+                    "input_schema": _schema({"name": {"type": "string", "enum": app_names}}),
+                },
+            ]
+        tools.append(
+            {
+                "name": "assistant",
+                "description": "Control Jarvis itself: sleep (ignore commands until woken), wake, quiet "
+                "(chimes only), smart (normal: speak only when there's news), talkative (speak every reply, "
+                "e.g. 'talk to me').",
+                "input_schema": _schema({"action": {"type": "string", "enum": list(ASSISTANT_ACTIONS)}}),
+            }
+        )
+        return tools
