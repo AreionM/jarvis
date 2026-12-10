@@ -1,0 +1,139 @@
+# Jarvis: project handoff for Claude Code
+
+A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus a command in normal words, and it controls Steam, Spotify, Voicemeeter and everyday apps. The listening runs locally; Claude handles commands that aren't simple fixed phrases.
+
+**This repo is public.** Never commit secrets, logs, memory files, or anything personal beyond what's already in `config.toml`. Commits use the author email `143963080+AreionM@users.noreply.github.com`.
+
+## Status (as of 2026-12-10)
+
+| Phase | State |
+| --- | --- |
+| 1. Prerequisites | Partly done (see "Open items") |
+| 2. Listen loop | **Built, 14 tests pass, not yet run on the real PC** |
+| 3. Tools | Not started |
+| 4. Brain and router | Not started |
+| 5. Feedback and polish | Not started |
+| 6. Tuning and hardening | Not started |
+
+**Next step:** run phase 2 on the PC and check the results (see "Verify phase 2"), then start phase 3.
+
+## The PC
+
+- Windows, AMD Ryzen 7 5700X (8 cores / 16 threads), 32 GB RAM, AMD Radeon RX 9060 XT 16 GB.
+- **No NVIDIA GPU:** faster-whisper (CTranslate2) only accelerates on CUDA, so speech-to-text runs on the CPU, capped at 4 threads to leave room for games. Fallback if too slow: `stt.model = "base.en"`, or whisper.cpp with its Vulkan build on the AMD GPU.
+- Mic: **Fifine** USB mic. Jarvis reads it directly (not through Voicemeeter), so it works when Voicemeeter is closed.
+- **Voicemeeter Banana** (5 inputs, 5 outputs):
+
+| Voicemeeter channel | What it is | Config name |
+| --- | --- | --- |
+| `Strip[0]` Stereo Input 1 | Fifine mic, routed to B1 and B2 (Discord) | `mic` |
+| `Strip[3]` Voicemeeter Input (labelled "Spotify") | Windows default device: **all** PC audio, not just Spotify. Routed to A1 + A2 | `pc_audio` |
+| `Strip[4]` Voicemeeter AUX Input | Unused now; will become Spotify-only if Aaron moves Spotify's output there | `music` |
+| `Bus[0]` A1 | Speakers | `speakers` |
+| `Bus[1]` A2 | Headphones | `headphones` |
+
+- Spotify Premium: yes. Steam installed.
+
+## How the code works
+
+```
+mic (Fifine, 16 kHz, 80 ms frames)
+  -> openWakeWord "hey_jarvis"            jarvis/audio.py  WakeWord
+  -> record until quiet (Silero VAD)      jarvis/audio.py  SpeechDetector, Endpointer, record_command
+  -> faster-whisper on CPU                jarvis/stt.py    Transcriber
+  -> [phase 4] fast-path router, else Claude tool call
+  -> [phase 3] tool executor -> Steam / Spotify / Voicemeeter / media keys / apps
+  -> [phase 5] chime or Piper voice reply (smart mode)
+```
+
+| Path | Purpose |
+| --- | --- |
+| `config.toml` | Every setting. Unknown keys raise an error (catches typos) |
+| `jarvis/config.py` | Typed config loading |
+| `jarvis/audio.py` | Mic stream (prefers WASAPI with auto-convert, then MME), wake word with cooldown, VAD, endpointing, chimes |
+| `jarvis/stt.py` | faster-whisper wrapper; vocabulary list passed as `initial_prompt` |
+| `jarvis/listen.py` | `listen` loop and `wake-test` |
+| `jarvis/creds.py` | Keys in Windows Credential Manager via `keyring` (service `jarvis`) |
+| `jarvis/commandlog.py` | Every command appended to `logs/commands.jsonl` (for v1.3 habits) |
+| `jarvis/tools/` | Phase 3 actions go here |
+| `tests/` | pytest; no hardware needed |
+
+Commands: `uv sync`, `uv run jarvis devices | wake-test | listen | keys`, `uv run pytest`.
+
+## Conventions
+
+- Python 3.11 via uv; dependencies locked in `uv.lock`. Add packages with `uv add`.
+- **Every tool runs on its own from the command line** before it's wired to voice (e.g. `uv run jarvis tool steam launch "Helldivers 2"`).
+- **Tools are narrow.** No shell, file or URL tool for the model. Apps only from the `[apps]` whitelist, games only by app ID from the installed library, Voicemeeter only the channels named in config.
+- **Read state live** (volume from Voicemeeter, song from Spotify) instead of remembering it.
+- **Secrets only in Credential Manager.** Never in files, logs, or environment variables. In particular, do not use an `ANTHROPIC_API_KEY` environment variable: Claude Code would pick it up and bill Aaron's coding to the API instead of his subscription.
+- One branch and pull request per phase, with tests. Keep `config.toml` comments in plain language; Aaron edits it by hand.
+
+## Verify phase 2 (on the PC)
+
+1. `uv run jarvis devices`: the Fifine shows "matches config".
+2. `uv run jarvis wake-test`: "hey Jarvis" scores well above 0.5; talking, music and game audio stay well below. Adjust `wake.threshold`.
+3. `uv run jarvis listen` with a game and Discord running: commands transcribe correctly, game names included. "Wait after speaking" should be about 1 s or less.
+
+Note: the speech model downloads from Hugging Face on first run (~250 MB for `small.en`). Not tested yet on real hardware: device opening at 16 kHz, Whisper speed on the 5700X.
+
+## Phase 3: tools
+
+| Tool | Behaviour | Implementation notes |
+| --- | --- | --- |
+| `launch_game(name)` | Start an installed Steam game | Parse `libraryfolders.vdf` + each library's `appmanifest_*.acf` for names and app IDs; fuzzy-match (plus `[games.aliases]`); open `steam://rungameid/<id>` |
+| `media(action)` | play, pause, next, previous | Windows media keys; works with Spotify without the API |
+| `play_playlist(name, shuffle)` | Play a saved playlist | Spotify Web API: set shuffle, then start playback with `context_uri=spotify:playlist:<id>`. If no active device, launch the desktop app, wait for it, transfer playback |
+| `now_playing()` | Say song and artist | Spotify currently-playing endpoint |
+| `set_volume(target, change or level)` | Change gain in dB | `voicemeeterlib` (Voicemeeter Remote API); targets from `[voicemeeter]` |
+| `mute(target, on/off)` | Mute a channel | Same. `mute(mic)` mutes the Fifine for Discord; Jarvis still hears it |
+| `output(speakers / headphones / both)` | Switch where sound plays | Toggle A1/A2 on `pc_audio` and `music` strips |
+| `open_app(name)` / `close_app(name)` | Whitelisted apps only | Closing requires a spoken yes (phase 5) |
+| `assistant(action)` | sleep, wake, quiet mode, talk to me | Internal state |
+
+**Spotify specifics:**
+- Auth with **PKCE** (Client ID only, no client secret). Redirect URI `http://127.0.0.1:8888/callback` (Spotify no longer accepts `localhost`). Scopes: `user-modify-playback-state user-read-playback-state playlist-read-private`. Store the refresh token in Credential Manager, not a cache file.
+- Since Spotify's November 2024 API change, new apps **can't read** Spotify-owned playlists like Discover Weekly, but can still **play** them by ID. The ID goes in `[spotify.playlists]`.
+
+## Phase 4: brain and router
+
+- **Fast path first:** keyword patterns for skip, pause, resume, volume up/down, mute and output switching. No API call, about 1 s total.
+- **Everything else goes to Claude:** model `claude-haiku-5-5` with tool calling, using only the phase 3 tools. Use prompt caching on the system prompt and tool definitions.
+- Expected cost: about $0.0003–0.0006 per command. Key from Aaron's **personal** Claude Console account (spend limit set there).
+- Log tool name, arguments and result in `commands.jsonl` (replace `outcome="transcribed_only"`).
+- Done when: 20 test phrases, half loosely worded, all pick the right tool.
+
+## Phase 5: feedback and polish
+
+- **Replies, smart mode by default:** a chime for routine actions; Piper TTS speech only when there's news ("Didn't catch that", "Spotify isn't open, starting it", song names). Modes `smart` / `quiet` / `talkative`, switchable by voice ("quiet mode", "talk to me").
+- Tray icon (pystray) showing listening / muted / working; hotkey to mute listening; push-to-talk fallback.
+- Discord: the Fifine goes to Discord, so friends hear "hey Jarvis". Offer an option to mute the mic in Voicemeeter for the seconds Jarvis is listening.
+- Start at logon via Task Scheduler with `pythonw`, no console window.
+- Done when: it runs from logon for a full evening of gaming without a restart.
+
+## Phase 6: tuning and hardening
+
+Tune the wake threshold against real false triggers. Handle errors aloud: Voicemeeter closed, no Spotify device, no internet (fast-path commands must still work offline). Add game nicknames for names Whisper mishears.
+
+## After v1: conversation and memory
+
+1. **v1.1 Follow-ups:** keep the last few exchanges for about 60 s; listen 5–8 s after each reply without the wake word.
+2. **v1.2 Long-term facts:** `remember`, `forget`, `list memories` tools; local SQLite (git-ignored); saved only when Aaron says "remember"; keep it to about 50 facts; only relevant facts sent to Claude.
+3. **v1.3 Habits:** plain code over `commands.jsonl`: last game played, usual playlist by time of day, common volume levels. Enables "launch what I played last" and "play my usual".
+
+## Expected resource use (to confirm in phase 2)
+
+Idle: about 1–2% CPU (wake-word model measured at ~2.6 ms per 80 ms frame), 1–1.5 GB RAM with Whisper loaded, no GPU. Per command: a 0.3–1 s burst on 4 threads.
+
+## Open items
+
+- Aaron to move Spotify's output to Voicemeeter AUX Input (Windows volume mixer) for separate music volume. Undecided.
+- Discover Weekly playlist ID: not provided yet.
+- Claude Console account and Spotify developer app: being set up. Then run `uv run jarvis keys`.
+
+## Gotchas already found
+
+- `openwakeword` is pinned to 0.4.x: that version bundles the `hey_jarvis` and Silero models. 0.6 downloads them at runtime and pulls `tflite-runtime` on Linux.
+- openWakeWord's feature window still contains "jarvis" right after it fires; `WakeWord.start_cooldown()` resets it and ignores detections for `cooldown_s`.
+- onnxruntime warns about CUDA on this AMD machine; the warning is suppressed in `WakeWord`.
+- The Fifine likely runs at 44.1 or 48 kHz; WASAPI `auto_convert=True` lets Windows resample to 16 kHz. If opening fails, MME is the fallback.
