@@ -41,6 +41,9 @@ class SttConfig:
     cpu_threads: int = 4
     beam_size: int = 1
     vocabulary: list[str] = field(default_factory=list)
+    # Add installed Steam game names (most recently played first) to the vocabulary.
+    add_game_names: bool = True
+    max_game_names: int = 30
 
 
 @dataclass

@@ -39,6 +39,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("voice", help="the spoken-reply voice")
     p.add_argument("action", choices=["download", "test"])
     p.add_argument("text", nargs="*", help="what to say for 'test'")
+    p = sub.add_parser("tune", help="suggestions from your command history")
+    p.add_argument("what", choices=["wake", "mishears"])
     p = sub.add_parser("do", help="run a typed command as if it were spoken")
     p.add_argument("text", nargs="+")
     p = sub.add_parser("eval-router", help="check that 20 test phrases pick the right tool")
@@ -87,6 +89,21 @@ def main(argv: list[str] | None = None) -> int:
         ok = Speaker(cfg.replies).say(" ".join(args.text) or "Good evening. All systems are running.")
         print("Spoke." if ok else "Couldn't speak; see logs/jarvis.log. Did you run `jarvis voice download`?")
         return 0 if ok else 1
+    if args.command == "tune":
+        from . import tune
+
+        entries = tune.read_log()
+        if args.what == "wake":
+            tune.print_wake(tune.advise_wake(entries, cfg.wake.threshold))
+        else:
+            from .tools import Toolbox
+
+            try:
+                names = [g.name for g in Toolbox(cfg).steam.games()]
+            except Exception:
+                names = []
+            tune.print_mishears(tune.find_mishears(entries, names))
+        return 0
     if args.command == "run":
         from .tray import run_tray
 
