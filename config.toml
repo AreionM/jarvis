@@ -1,0 +1,68 @@
+# Jarvis settings. No secrets in here: keys live in Windows Credential Manager
+# (run `uv run jarvis keys`).
+
+[audio]
+# Part of the mic's name, as shown by `uv run jarvis devices`.
+# Jarvis reads the mic directly, so it works even if Voicemeeter is closed.
+input_device = "fifine"
+
+[wake]
+model = "hey_jarvis"
+# 0-1. Raise it if Jarvis wakes by itself; lower it if it misses you.
+# `uv run jarvis wake-test` shows live scores to help pick a value.
+threshold = 0.5
+# Seconds to ignore the wake word after a command, so one "hey jarvis"
+# can't trigger twice.
+cooldown_s = 1.5
+chime = true
+
+[record]
+# Silero VAD speech probability that counts as talking.
+vad_threshold = 0.5
+# Give up if you don't start talking within this many seconds of the wake word.
+start_timeout_s = 4.0
+# Stop recording after this much silence once you've started talking.
+end_silence_s = 0.7
+# Hard cap on one command.
+max_s = 10.0
+
+[stt]
+# Runs on the CPU (faster-whisper can't use AMD GPUs).
+# "base.en" is faster, "small.en" is more accurate.
+model = "small.en"
+compute_type = "int8"
+# Leave half the Ryzen's cores for games.
+cpu_threads = 4
+beam_size = 1
+# Words Whisper should expect. Game names get added automatically later.
+vocabulary = ["Jarvis", "Spotify", "Steam", "Voicemeeter", "Discord", "Discover Weekly", "Helldivers"]
+
+[replies]
+# smart = chime for routine actions, speech only when there's news.
+# quiet = chimes only. talkative = speak every reply.
+mode = "smart"
+
+# ---- Used from phase 3 on --------------------------------------------------
+
+[voicemeeter]
+# Voicemeeter Banana. Strips are inputs, buses are outputs.
+mic = "Strip[0]"          # Stereo Input 1: Fifine
+pc_audio = "Strip[3]"     # Voicemeeter Input: all Windows audio
+music = "Strip[4]"        # Voicemeeter AUX Input: Spotify, once moved there
+speakers = "Bus[0]"       # A1
+headphones = "Bus[1]"     # A2
+
+[spotify]
+redirect_uri = "http://127.0.0.1:8888/callback"
+
+[spotify.playlists]
+# Paste the playlist ID from its share link (the part after /playlist/).
+"discover weekly" = ""
+
+[apps]
+# Name you say = what to run. Only apps listed here can be opened or closed.
+# discord = "%LOCALAPPDATA%/Discord/Update.exe --processStart Discord.exe"
+
+[games.aliases]
+# Nickname = installed Steam game name.
+"hd2" = "Helldivers 2"
