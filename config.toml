@@ -34,8 +34,12 @@ compute_type = "int8"
 # Leave half the Ryzen's cores for games.
 cpu_threads = 4
 beam_size = 1
-# Words Whisper should expect. Game names get added automatically later.
+# Words Whisper should expect.
 vocabulary = ["Jarvis", "Spotify", "Steam", "Voicemeeter", "Discord", "Discover Weekly", "Helldivers"]
+# Also add your installed Steam games (most recently played first). Whisper only
+# reads about 200 words of hints, so keep the number modest.
+add_game_names = true
+max_game_names = 30
 
 [replies]
 # smart = chime for routine actions, speech only when there's news.

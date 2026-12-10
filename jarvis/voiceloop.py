@@ -6,6 +6,7 @@ Shared by `jarvis listen` (console) and `jarvis run` (tray icon, no console).
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
 import queue
 import threading
@@ -21,6 +22,10 @@ from .speech import Speaker
 from .tools import Toolbox
 
 log = logging.getLogger(__name__)
+
+class MicLost(Exception):
+    pass
+
 
 STATES = ("starting", "listening", "working", "muted", "asleep", "stopped", "error")
 
@@ -72,44 +77,91 @@ class VoiceLoop:
 
         self.wake = WakeWord(self.cfg.wake.model, self.cfg.wake.threshold, self.cfg.wake.cooldown_s)
         self.vad = SpeechDetector(self.cfg.record.vad_threshold)
-        self.stt = Transcriber(self.cfg.stt)
+        self.stt = Transcriber(self._stt_config())
         if not self.speaker.available():
             self.out("No voice downloaded yet, so replies are chimes. Run: uv run jarvis voice download")
 
+    def _stt_config(self):
+        """The [stt] settings plus installed game names, so Whisper spells them right."""
+        stt = self.cfg.stt
+        if not stt.add_game_names:
+            return stt
+        try:
+            games = self.toolbox.steam.vocabulary(stt.max_game_names)
+        except Exception as e:
+            log.info("No game names for Whisper: %s", e)
+            return stt
+        merged = list(dict.fromkeys(stt.vocabulary + games))
+        return dataclasses.replace(stt, vocabulary=merged)
+
     def run(self) -> None:
+        """Runs until stop is set. If the mic disappears (unplugged, driver reset),
+        keeps trying to reopen it instead of exiting."""
         self.load()
-        with MicStream(self.cfg.audio.input_device) as mic:
-            where = mic.device.name if mic.device else "default mic"
-            self.out(f"Listening on {where}. Say \"hey Jarvis\", then a command. Ctrl+C to quit.")
-            self._idle_state()
-            while not self.stop.is_set():
-                try:
-                    frame = mic.read()
-                except queue.Empty:
-                    log.warning("No audio from the mic for 2 seconds. Is it muted or unplugged?")
-                    continue
-                if self.trigger.is_set():
-                    self.trigger.clear()
-                    score = None
-                elif self.listening_muted:
-                    continue
-                else:
-                    score = self.wake.detect(frame)
-                    if score is None:
-                        continue
-                try:
-                    self._command(mic, score)
-                except Exception:
-                    # One bad command must never stop Jarvis.
-                    log.exception("Command failed")
-                    play_chime("fail")
-                finally:
-                    mic.clear()  # drop audio that queued up while busy (and our own voice)
-                    self.wake.start_cooldown()
-                    self._idle_state()
-                if mic.dropped_frames:
-                    log.debug("Dropped %d mic frames so far", mic.dropped_frames)
+        delay = 2.0
+        told = False
+        while not self.stop.is_set():
+            try:
+                with MicStream(self.cfg.audio.input_device) as mic:
+                    if told:
+                        self._say_problem("Microphone is back.")
+                    delay, told = 2.0, False
+                    self._listen(mic)
+            except MicLost as e:
+                log.warning("%s Reopening.", e)
+            except Exception as e:  # device missing or failed to open
+                log.warning("Can't open the mic: %s", e)
+            if self.stop.is_set():
+                break
+            self._set_state("error")
+            if not told:
+                self._say_problem("I lost the microphone. I'll keep trying.")
+                told = True
+            self.stop.wait(delay)
+            delay = min(delay * 2, 30.0)
         self._set_state("stopped")
+
+    def _say_problem(self, text: str) -> None:
+        self.out(text)
+        if not self.speaker.say(text):
+            play_chime("fail")
+
+    def _listen(self, mic: MicStream) -> None:
+        where = mic.device.name if mic.device else "default mic"
+        self.out(f"Listening on {where}. Say \"hey Jarvis\", then a command. Ctrl+C to quit.")
+        self._idle_state()
+        silent_reads = 0
+        while not self.stop.is_set():
+            try:
+                frame = mic.read()
+                silent_reads = 0
+            except queue.Empty:
+                silent_reads += 1
+                log.warning("No audio from the mic for 2 seconds. Is it muted or unplugged?")
+                if silent_reads >= 5:
+                    raise MicLost("No audio from the mic for 10 seconds.")
+                continue
+            if self.trigger.is_set():
+                self.trigger.clear()
+                score = None
+            elif self.listening_muted:
+                continue
+            else:
+                score = self.wake.detect(frame)
+                if score is None:
+                    continue
+            try:
+                self._command(mic, score)
+            except Exception:
+                # One bad command must never stop Jarvis.
+                log.exception("Command failed")
+                play_chime("fail")
+            finally:
+                mic.clear()  # drop audio that queued up while busy (and our own voice)
+                self.wake.start_cooldown()
+                self._idle_state()
+            if mic.dropped_frames:
+                log.debug("Dropped %d mic frames so far", mic.dropped_frames)
 
     def _record(self, mic: MicStream, start_timeout_s: float | None = None):
         r = self.cfg.record
