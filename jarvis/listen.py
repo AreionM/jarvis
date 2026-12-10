@@ -1,4 +1,4 @@
-"""Phase 2: mic -> wake word -> record -> transcribe -> print. No actions yet."""
+"""The voice loop: mic -> wake word -> record -> transcribe -> act."""
 
 from __future__ import annotations
 
@@ -17,8 +17,10 @@ from .audio import (
     record_command,
 )
 from .commandlog import CommandLog
+from .commands import CommandHandler
 from .config import Config
 from .stt import Transcriber
+from .tools import Toolbox
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +31,7 @@ def run_listen_loop(cfg: Config) -> None:
     vad = SpeechDetector(cfg.record.vad_threshold)
     stt = Transcriber(cfg.stt)
     commands = CommandLog()
+    handler = CommandHandler(Toolbox(cfg), commands=commands)
 
     with MicStream(cfg.audio.input_device) as mic:
         where = mic.device.name if mic.device else "default mic"
@@ -70,21 +73,37 @@ def run_listen_loop(cfg: Config) -> None:
                 f"  audio {rec.seconds:.1f}s, transcribe {stt_s:.2f}s, "
                 f"wait after speaking ~{wait_s:.2f}s, total {total_s:.1f}s"
                 + ("  [hit max length]" if rec.status is Status.MAX_LENGTH else "")
-                + "\n"
             )
-            commands.write(
+            outcome = handler.handle(
+                text,
                 wake_score=round(score, 3),
-                text=text,
                 audio_s=round(rec.seconds, 2),
                 stt_s=round(stt_s, 3),
                 ended=rec.status.value,
-                outcome="transcribed_only",  # phase 3+ records the tool and result here
             )
+            report(outcome)
+            if outcome.route != "asleep" and cfg.wake.chime:
+                play_chime("ok" if outcome.ok else "fail")
 
             mic.clear()  # drop audio that queued up while transcribing
             wake.start_cooldown()
             if mic.dropped_frames:
                 log.warning("Dropped %d mic frames so far", mic.dropped_frames)
+
+
+def report(outcome) -> None:
+    """Print what happened (phase 5 speaks it)."""
+    if outcome.route == "asleep":
+        print("  (asleep; say \"hey Jarvis, wake up\")\n")
+        return
+    for call, result in outcome.results:
+        args = ", ".join(f"{k}={v!r}" for k, v in call.args.items())
+        print(f"  -> {call.name}({args}): {'' if result.ok else 'FAILED '}{result.message}")
+    if not outcome.results and outcome.reply:
+        print(f"  says: {outcome.reply}")
+    if outcome.pending:
+        print("  (needs a yes first; spoken confirmation comes in phase 5)")
+    print(f"  [{outcome.route}, {outcome.seconds:.2f}s]\n")
 
 
 def run_wake_test(cfg: Config) -> None:

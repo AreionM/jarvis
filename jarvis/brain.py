@@ -1,0 +1,135 @@
+"""Claude picks the tool for anything the fast path doesn't recognise.
+
+One request per command: Claude returns tool calls, Jarvis runs them, and the
+tools' own short messages become the reply. No second round trip, so a
+command costs one small cached request (about $0.0003-0.0006).
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from .router import Call
+
+log = logging.getLogger(__name__)
+
+MODEL = "claude-haiku-5-5"
+
+SYSTEM = """You are Jarvis, a voice assistant on Aaron's Windows gaming PC. You hear one spoken command at a time, \
+transcribed by speech recognition, so expect misheard words (game names especially) and fix them from context.
+
+Do what the command asks by calling the tools. Rules:
+- Use only the tools given. If nothing fits, don't call a tool; reply in one short sentence saying you can't do that.
+- Several actions in one command means several tool calls, in the order spoken.
+- Volume words: "a bit" is about 2 dB, "turn it down" about 3 dB, "a lot" about 10 dB. "Game", "PC", "Discord" \
+and "everything" mean pc_audio; "music" or "Spotify" mean music. "Mute me" means the mic.
+- If the command is cut off or makes no sense, reply "Didn't catch that." without calling a tool.
+- Never ask follow-up questions. Never explain. Replies are spoken aloud, so keep any text under 15 words, \
+plain words, no lists or markdown."""
+
+
+class BrainError(Exception):
+    """A spoken reason the brain couldn't decide ("I can't reach Claude right now")."""
+
+
+@dataclass
+class Decision:
+    calls: list[Call] = field(default_factory=list)
+    reply: str = ""
+    usage: dict[str, int] = field(default_factory=dict)
+
+
+def _api_key() -> str:
+    from keyring.errors import KeyringError
+
+    from . import creds
+
+    try:
+        key = creds.get("anthropic_api_key")
+    except KeyringError as e:
+        raise BrainError("I can't read Windows Credential Manager.") from e
+    if not key:
+        raise BrainError("My Claude key isn't set. Run jarvis keys.")
+    return key
+
+
+class Brain:
+    def __init__(self, tools: list[dict[str, Any]], game_names: list[str] | None = None, client: Any = None,
+                 model: str = MODEL):
+        self.model = model
+        self._client = client
+        # Prompt caching: tools and system are identical on every request, so mark the
+        # end of each for caching. (Below the model's minimum cacheable size the API
+        # simply doesn't cache; nothing breaks.)
+        self.tools = [dict(t) for t in tools]
+        if self.tools:
+            self.tools[-1] = {**self.tools[-1], "cache_control": {"type": "ephemeral"}}
+        system_text = SYSTEM
+        if game_names:
+            system_text += "\n\nInstalled Steam games: " + "; ".join(game_names) + "."
+        self.system = [{"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}]
+
+    def _get_client(self):
+        if self._client is None:
+            import anthropic
+
+            # The key comes from Credential Manager and is passed explicitly, so no
+            # ANTHROPIC_API_KEY environment variable is ever needed (or read).
+            self._client = anthropic.Anthropic(api_key=_api_key(), timeout=10.0, max_retries=1)
+        return self._client
+
+    def decide(self, text: str) -> Decision:
+        import anthropic
+
+        try:
+            response = self._get_client().messages.create(
+                model=self.model,
+                max_tokens=1024,
+                system=self.system,
+                tools=self.tools,
+                tool_choice={"type": "auto"},
+                output_config={"effort": "low"},
+                messages=[{"role": "user", "content": text}],
+            )
+        except anthropic.AuthenticationError as e:
+            raise BrainError("My Claude key isn't working.") from e
+        except anthropic.PermissionDeniedError as e:
+            raise BrainError("Claude refused the key. Check the Console account.") from e
+        except anthropic.RateLimitError as e:
+            raise BrainError("Claude is rate limiting me. Try again in a minute.") from e
+        except anthropic.APIStatusError as e:
+            log.warning("Claude API error %s: %s", e.status_code, e.message)
+            if e.status_code == 400 and "credit" in str(e.message).lower():
+                raise BrainError("The Claude account is out of credit.") from e
+            raise BrainError("Claude had a problem. Try again.") from e
+        except anthropic.APIConnectionError as e:  # includes timeouts
+            raise BrainError("I can't reach Claude right now.") from e
+
+        decision = Decision(usage=_usage(response))
+        if getattr(response, "stop_reason", None) == "refusal":
+            decision.reply = "I can't do that."
+            return decision
+        texts = []
+        for block in response.content:
+            if block.type == "tool_use":
+                args = block.input if isinstance(block.input, dict) else {}
+                decision.calls.append(Call(block.name, dict(args)))
+            elif block.type == "text" and block.text.strip():
+                texts.append(block.text.strip())
+        if not decision.calls:
+            decision.reply = " ".join(texts) or "Didn't catch that."
+        return decision
+
+
+def _usage(response: Any) -> dict[str, int]:
+    u = getattr(response, "usage", None)
+    if u is None:
+        return {}
+    out = {}
+    for name in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
+        v = getattr(u, name, None)
+        if isinstance(v, int):
+            out[name] = v
+    return out

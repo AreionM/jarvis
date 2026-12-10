@@ -2,7 +2,7 @@
 
 A wake-word voice assistant for my Windows desktop: say "hey Jarvis" and a command to control Steam, Spotify, Voicemeeter and apps.
 
-Status: **phase 3**, the tools. The listening loop hears and prints commands; each action (Steam, Spotify, Voicemeeter, media keys, apps) can be run by hand from the command line. Voice doesn't trigger them yet (phase 4).
+Status: **phase 4**, the brain. Say "hey Jarvis" and a command: fixed phrases (skip, pause, volume, mute, speakers/headphones) run instantly without the internet; anything else goes to Claude, which picks the tool. Replies are printed and chimed; speech comes in phase 5.
 
 ## Setup (once)
 
@@ -32,6 +32,14 @@ Each command prints how long transcription took and how long you waited after yo
 3. The "wait after speaking" time is around a second or less.
 
 If Jarvis wakes by itself, raise `wake.threshold` in `config.toml`. If it misses you, lower it. If transcription is slow, try `stt.model = "base.en"`.
+
+## Commands without the mic
+
+```powershell
+uv run jarvis do "turn the music down a lot"   # runs a typed command as if spoken
+uv run jarvis eval-router                      # 20 test phrases; needs the Claude key
+uv run jarvis eval-router --offline            # only the ones that don't need Claude
+```
 
 ## Tools (phase 3)
 
@@ -74,6 +82,9 @@ It asks for the Claude API key and the Spotify Client ID with hidden input. For 
 | `jarvis/creds.py` | Key storage in Credential Manager |
 | `jarvis/commandlog.py` | Local command history (`logs/commands.jsonl`) |
 | `jarvis/tools/` | Actions: Steam, Spotify, Voicemeeter, media keys, apps |
+| `jarvis/router.py` | Fixed phrases handled without Claude |
+| `jarvis/brain.py` | Claude picks the tool for everything else |
+| `jarvis/commands.py` | Ties the two together and logs each command |
 | `tests/` | `uv run pytest` |
 
 `logs/` and downloaded models are git-ignored and stay on this PC.
