@@ -1,0 +1,60 @@
+"""Keeps Jarvis running: starts `jarvis run --no-restart` and starts it again if it dies.
+
+Quitting from the tray menu exits with code 0, which is the only exit that is left alone.
+A crash (any other exit code, including a killed process) is retried after a short wait that
+grows if it keeps failing quickly, so a broken install doesn't spin the CPU.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+
+log = logging.getLogger(__name__)
+
+HEALTHY_AFTER_S = 60.0  # ran this long: the next crash starts the back-off over
+MAX_DELAY_S = 60.0
+
+
+def child_command(config_path: str) -> list[str]:
+    return [sys.executable, "-m", "jarvis", "--config", config_path, "run", "--no-restart"]
+
+
+def supervise(
+    command: list[str],
+    start: Callable[[list[str]], int] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    max_restarts: int | None = None,
+) -> int:
+    """Run `command` until it exits with 0. Returns 0 on a clean quit, or 1 if max_restarts ran out."""
+    start = start or _start
+    delay = 2.0
+    restarts = 0
+    while True:
+        began = clock()
+        code = start(command)
+        if code == 0:
+            log.info("Jarvis quit normally.")
+            return 0
+        ran = clock() - began
+        if ran >= HEALTHY_AFTER_S:
+            delay = 2.0
+        log.warning("Jarvis stopped unexpectedly (exit %s) after %.0f s. Restarting in %.0f s.", code, ran, delay)
+        restarts += 1
+        if max_restarts is not None and restarts > max_restarts:
+            return 1
+        sleep(delay)
+        delay = min(delay * 2, MAX_DELAY_S)
+
+
+def _start(command: list[str]) -> int:
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        return subprocess.run(command, creationflags=flags).returncode
+    except OSError as e:
+        log.error("Couldn't start Jarvis: %s", e)
+        return 1

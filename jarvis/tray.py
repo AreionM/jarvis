@@ -41,7 +41,8 @@ def icon_image(state: str, size: int = 64):
     return img
 
 
-def run_tray(cfg: Config) -> None:
+def run_tray(cfg: Config) -> int:
+    """Returns the exit code: 0 after Quit, 1 if the voice loop died (the watchdog then restarts us)."""
     import pystray
 
     icon = pystray.Icon("jarvis", icon_image("starting"), "Jarvis: starting up")
@@ -52,12 +53,16 @@ def run_tray(cfg: Config) -> None:
 
     loop = VoiceLoop(cfg, out=lambda msg: log.info(msg.strip()), on_state=on_state)
 
+    crashed = threading.Event()
+
     def worker() -> None:
         try:
             loop.run()
         except Exception:
             log.exception("Voice loop stopped")
             on_state("error")
+            crashed.set()
+            icon.stop()
 
     def quit_(icon_, item) -> None:
         loop.stop.set()
@@ -75,3 +80,4 @@ def run_tray(cfg: Config) -> None:
     start_hotkeys(cfg, loop)
     threading.Thread(target=worker, name="voice-loop", daemon=True).start()
     icon.run()
+    return 1 if crashed.is_set() else 0
