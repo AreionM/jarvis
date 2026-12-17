@@ -10,7 +10,6 @@ import dataclasses
 import logging
 import queue
 import threading
-import time
 from collections.abc import Callable
 
 from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, Status, WakeWord, play_chime, record_command
@@ -19,6 +18,7 @@ from .commands import CommandHandler, Outcome
 from .config import Config
 from .replies import is_yes, plan
 from .speech import Speaker
+from .timing import Stopwatch
 from .tools import Toolbox
 
 log = logging.getLogger(__name__)
@@ -171,30 +171,39 @@ class VoiceLoop:
 
     def _command(self, mic: MicStream, score: float | None) -> None:
         self._set_state("working")
-        woke_at = time.perf_counter()
+        sw = Stopwatch()
         if self.cfg.wake.chime:
             play_chime("wake")
         self.out(f"[{'hotkey' if score is None else f'wake {score:.2f}'}] listening...")
         wake_score = None if score is None else round(score, 3)
 
-        rec = self._record(mic)
+        with sw.stage("record"):
+            rec = self._record(mic)
         if rec.status is Status.NO_SPEECH:
             self.out("  (no command heard)\n")
-            self.commands.write(wake_score=wake_score, outcome="no_speech")
+            self.commands.write(wake_score=wake_score, outcome="no_speech", timings=sw.as_dict())
             return
 
-        text, stt_s = self.stt.transcribe(rec.audio)
-        wait_s = stt_s + (self.cfg.record.end_silence_s if rec.status is Status.DONE else 0)
+        with sw.stage("stt"):
+            text, stt_s = self.stt.transcribe(rec.audio)
+        endpoint_s = self.cfg.record.end_silence_s if rec.status is Status.DONE else 0.0
+        wait_s = stt_s + endpoint_s
         self.out(f"  heard: {text or '(nothing)'}  (transcribe {stt_s:.2f}s, waited ~{wait_s:.2f}s)")
-        outcome = self.handler.handle(
-            text, wake_score=wake_score, audio_s=round(rec.seconds, 2), stt_s=round(stt_s, 3),
-            ended=rec.status.value,
-        )
+        outcome = self.handler.process(text)
+        for stage, seconds in outcome.timings.items():
+            sw.add(stage, seconds)
+        # What you actually wait for: end-of-speech silence, transcription, then deciding and acting.
+        sw.add("after_speech", endpoint_s + stt_s + outcome.seconds)
         report(outcome, self.out)
-        self.respond(outcome)
+        with sw.stage("reply"):
+            self.respond(outcome)
+        self.handler.log(
+            outcome, wake_score=wake_score, audio_s=round(rec.seconds, 2), stt_s=round(stt_s, 3),
+            ended=rec.status.value, timings=sw.as_dict(),
+        )
         if outcome.pending:
             self._confirm(mic, outcome)
-        log.info("Command done in %.1fs", time.perf_counter() - woke_at)
+        log.info("Command done in %.1fs", sw.elapsed())
 
     def respond(self, outcome: Outcome) -> None:
         reply = plan(self.toolbox.assistant.mode, outcome)

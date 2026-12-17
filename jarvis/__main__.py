@@ -46,6 +46,13 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("eval-router", help="check that 20 test phrases pick the right tool")
     p.add_argument("--offline", action="store_true", help="fast-path phrases only, no Claude calls")
     sub.add_parser("keys", help="store API keys in Windows Credential Manager")
+    p = sub.add_parser("bench", help="speed and memory against budgets (results in logs/bench.jsonl)")
+    p.add_argument("--quick", action="store_true", help="skip Whisper")
+    p.add_argument("--log", action="store_true", help="instead, summarise timings of real commands")
+    p = sub.add_parser("selftest", help="check that everything Jarvis needs is in place")
+    p.add_argument("--online", action="store_true", help="also contact Claude (one tiny request) and Spotify")
+    p.add_argument("--no-mic", action="store_true", help="skip the microphone check")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
     from .tools.cli import add_parser as add_tool_parser
 
     add_tool_parser(sub)
@@ -63,6 +70,11 @@ def main(argv: list[str] | None = None) -> int:
 
         setup_interactive()
         return 0
+
+    if args.command == "selftest":
+        from . import selftest
+
+        return selftest.main(args.config, online=args.online, as_json=args.json, mic=not args.no_mic)
 
     if args.command == "devices":
         from .audio import list_input_devices
@@ -104,6 +116,19 @@ def main(argv: list[str] | None = None) -> int:
                 names = []
             tune.print_mishears(tune.find_mishears(entries, names))
         return 0
+    if args.command == "bench":
+        from . import bench
+
+        if args.log:
+            from .tune import read_log
+
+            print(bench.format_log_summary(bench.summarise_log(read_log())))
+            return 0
+        result = bench.run_bench(cfg, quick=args.quick)
+        previous = bench.save(result, quick=args.quick)
+        print()
+        print(bench.format_result(result, previous))
+        return 1 if result.over_budget() else 0
     if args.command == "run":
         from .tray import run_tray
 
