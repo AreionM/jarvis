@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import zlib
 from collections.abc import Callable
@@ -66,7 +67,8 @@ def gain_table(cfg: Config, clips: list[Clip], out: Callable[[str], None] = prin
         out(f"{label:<22}{rate(wake_r):>12}{rate(hey):>10}{rate(bare):>14}{rate(other):>13}")
 
 
-def run_bench(cfg: Config, out: Callable[[str], None] = print, gain: bool = False) -> int:
+def run_bench(cfg: Config, out: Callable[[str], None] = print, gain: bool = False,
+              verifier_threshold: float | None = None) -> int:
     clips = load_manifest()
     if not clips:
         out(f"No clips in {CLIPS_DIR}. Record some with `uv run jarvis clips record`.")
@@ -74,6 +76,9 @@ def run_bench(cfg: Config, out: Callable[[str], None] = print, gain: bool = Fals
     if gain:
         gain_table(cfg, clips, out)
         return 0
+    if verifier_threshold is not None:
+        cfg = dataclasses.replace(cfg, wake=dataclasses.replace(cfg.wake, verifier_threshold=verifier_threshold))
+        out(f"Voice check threshold set to {verifier_threshold} for this run only (0 = never turns a wake down).")
     out(f"Replaying {len(clips)} clips through the wake word (settings from config.toml)...")
     results = replay_clips(cfg, clips, progress=lambda i, n: None)
     out(_format_report(results, cfg))

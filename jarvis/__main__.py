@@ -126,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["bench", "train"])
     p.add_argument("--max-false-per-hour", type=float, default=wake_tools_default(),
                    help="train: how many false wakes an hour you accept (higher = hears you more easily)")
+    p.add_argument("--verifier-threshold", type=float, default=None,
+                   help="bench: try a different voice-check threshold for this run only (0 turns it off)")
     p.add_argument("--gain", action="store_true", help="bench: replay clips louder and leveled to see if boosting helps")
     p = sub.add_parser("replay", help="run your recorded commands through wake word, Whisper and the router")
     p = sub.add_parser("selftest", help="check that everything Jarvis needs is in place")
@@ -197,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "wake":
         from . import wake_tools
 
-        return wake_tools.run_bench(cfg, gain=args.gain) if args.action == "bench" else wake_tools.train_all(cfg, max_false_per_hour=args.max_false_per_hour)
+        return wake_tools.run_bench(cfg, gain=args.gain, verifier_threshold=args.verifier_threshold) if args.action == "bench" else wake_tools.train_all(cfg, max_false_per_hour=args.max_false_per_hour)
     if args.command == "replay":
         from .replay import run_replay
 
