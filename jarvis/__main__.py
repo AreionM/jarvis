@@ -241,14 +241,22 @@ def main(argv: list[str] | None = None) -> int:
         print(bench.format_result(result, previous))
         return 1 if result.over_budget() else 0
     if args.command == "run":
+        from . import instance
         from .supervisor import child_command, detach, detach_command, should_detach, supervise
 
+        if not args.no_restart and instance.is_running():
+            print("Jarvis is already running (look for the tray icon). Quit it from there first if you want a fresh start.")
+            return 1
         if should_detach(sys.platform, sys.executable, args.foreground, args.no_restart):
             if detach(detach_command(args.config)):
                 print("Jarvis is running in the background (tray icon). Closing this window is fine.")
                 return 0
             print("Couldn't detach; running in this window instead.")
         if not args.no_restart:
+            held = instance.acquire()  # noqa: F841 - held until exit
+            if held is None:
+                print("Jarvis is already running.")
+                return 1
             return supervise(child_command(args.config))
         from .tray import run_tray
 
@@ -284,8 +292,13 @@ def main(argv: list[str] | None = None) -> int:
 
             run_wake_test(cfg)
         elif args.command == "listen":
+            from . import instance
             from .listen import run_listen_loop
 
+            held = instance.acquire()  # noqa: F841 - held until exit
+            if held is None:
+                print("Jarvis is already running (the tray app?). Quit it first, or both would answer.")
+                return 1
             run_listen_loop(cfg)
     except KeyboardInterrupt:
         print("\nStopped.")
