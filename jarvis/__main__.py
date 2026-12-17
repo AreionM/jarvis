@@ -29,7 +29,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("devices", help="list microphones")
     sub.add_parser("wake-test", help="show live wake-word scores")
-    sub.add_parser("listen", help="phase 2 loop: wake word, record, transcribe, print")
+    sub.add_parser("listen", help="the voice loop: wake word, record, transcribe, act")
+    p = sub.add_parser("do", help="run a typed command as if it were spoken")
+    p.add_argument("text", nargs="+")
+    p = sub.add_parser("eval-router", help="check that 20 test phrases pick the right tool")
+    p.add_argument("--offline", action="store_true", help="fast-path phrases only, no Claude calls")
     sub.add_parser("keys", help="store API keys in Windows Credential Manager")
     from .tools.cli import add_parser as add_tool_parser
 
@@ -59,6 +63,31 @@ def main(argv: list[str] | None = None) -> int:
         from .tools.cli import run as run_tool
 
         return run_tool(cfg, args)
+    if args.command == "do":
+        from .commandlog import CommandLog
+        from .commands import CommandHandler
+        from .listen import report
+        from .tools import Toolbox
+
+        outcome = CommandHandler(Toolbox(cfg), commands=CommandLog()).handle(" ".join(args.text), typed=True)
+        report(outcome)
+        return 0 if outcome.ok else 1
+    if args.command == "eval-router":
+        from .commands import default_brain
+        from .evalset import run_eval
+        from .tools import Toolbox
+
+        decide = None
+        if not args.offline:
+            brain = default_brain(Toolbox(cfg))
+
+            def decide(text):
+                d = brain.decide(text)
+                return d.calls
+
+        passed, total = run_eval(decide)
+        print(f"\n{passed}/{total} picked the right tool.")
+        return 0 if passed == total else 1
     try:
         if args.command == "wake-test":
             from .listen import run_wake_test

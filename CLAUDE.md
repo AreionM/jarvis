@@ -11,11 +11,11 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 | 1. Prerequisites | Partly done (see "Open items") |
 | 2. Listen loop | **Built, 14 tests pass, not yet run on the real PC** |
 | 3. Tools | **Built, tests pass (no hardware/accounts needed), not yet run on the real PC** |
-| 4. Brain and router | Not started |
+| 4. Brain and router | **Built, tests pass with a fake Claude client; the 10 Claude-routed eval phrases need the API key** |
 | 5. Feedback and polish | Not started |
 | 6. Tuning and hardening | Not started |
 
-**Next step:** run phase 2 on the PC (see "Verify phase 2"), then try each tool by hand (see "Verify phase 3").
+**Next step:** run phase 2 on the PC (see "Verify phase 2"), try each tool by hand ("Verify phase 3"), then the router ("Verify phase 4").
 
 ## The PC
 
@@ -41,8 +41,8 @@ mic (Fifine, 16 kHz, 80 ms frames)
   -> openWakeWord "hey_jarvis"            jarvis/audio.py  WakeWord
   -> record until quiet (Silero VAD)      jarvis/audio.py  SpeechDetector, Endpointer, record_command
   -> faster-whisper on CPU                jarvis/stt.py    Transcriber
-  -> [phase 4] fast-path router, else Claude tool call
-  -> [phase 3] tool executor -> Steam / Spotify / Voicemeeter / media keys / apps
+  -> fast-path router, else Claude tool call  jarvis/router.py, jarvis/brain.py, jarvis/commands.py
+  -> tool executor (Toolbox)                  jarvis/tools/ -> Steam / Spotify / Voicemeeter / media keys / apps
   -> [phase 5] chime or Piper voice reply (smart mode)
 ```
 
@@ -64,9 +64,13 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/tools/apps.py` | `[apps]` whitelist; open without a shell, close with `taskkill /IM` (no `/F`) |
 | `jarvis/tools/assistant.py` | Sleep/wake and reply mode |
 | `jarvis/tools/cli.py` | `jarvis tool ...` |
+| `jarvis/router.py` | Fast path: whole-command regex rules -> `Call(name, args)`. Partial matches go to Claude |
+| `jarvis/brain.py` | One Claude request per command (`claude-haiku-5-5`, effort low, cached system + tools). Tool calls come back and are run; no second round trip |
+| `jarvis/commands.py` | `CommandHandler.handle(text)`: fast path, else Claude; runs calls; logs to `commands.jsonl` |
+| `jarvis/evalset.py` | The 20 phrases for `jarvis eval-router` |
 | `tests/` | pytest; no hardware needed |
 
-Commands: `uv sync`, `uv run jarvis devices | wake-test | listen | keys`, `uv run pytest`.
+Commands: `uv sync`, `uv run jarvis devices | wake-test | listen | keys | tool ... | do "<command>" | eval-router`, `uv run pytest`.
 
 ## Conventions
 
@@ -120,7 +124,16 @@ Design notes for phase 3 as built:
 - Auth with **PKCE** (Client ID only, no client secret). Redirect URI `http://127.0.0.1:8888/callback` (Spotify no longer accepts `localhost`). Scopes: `user-modify-playback-state user-read-playback-state playlist-read-private`. Store the refresh token in Credential Manager, not a cache file.
 - Since Spotify's November 2024 API change, new apps **can't read** Spotify-owned playlists like Discover Weekly, but can still **play** them by ID. The ID goes in `[spotify.playlists]`.
 
-## Phase 4: brain and router
+## Verify phase 4 (on the PC)
+
+1. `uv run jarvis keys` with the Claude Console key (personal account, spend limit set).
+2. `uv run jarvis eval-router`: all 20 should pass. `--offline` runs only the fast-path ones. Each Claude phrase costs a fraction of a cent.
+3. `uv run jarvis do "fire up hell divers"` runs a typed command end to end. Check `logs/commands.jsonl`: `usage.cache_read_input_tokens` should be non-zero from the second Claude command on. If it stays 0, the prompt is under Haiku's minimum cacheable size; that only costs a little more.
+4. `uv run jarvis listen` now acts on commands and plays the ok/fail chime.
+
+As built: Claude never sees a `confirmed` argument for `close_app`, so it can't skip the confirmation. While asleep, everything except "wake up" is ignored (and Claude isn't called). Installed game names are added to the system prompt so misheard names land.
+
+## Phase 4: brain and router (original spec)
 
 - **Fast path first:** keyword patterns for skip, pause, resume, volume up/down, mute and output switching. No API call, about 1 s total.
 - **Everything else goes to Claude:** model `claude-haiku-5-5` with tool calling, using only the phase 3 tools. Use prompt caching on the system prompt and tool definitions.

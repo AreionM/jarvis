@@ -1,0 +1,164 @@
+"""Fast path: fixed phrases handled without calling Claude (about 1 s, works offline).
+
+Patterns must match the *whole* command, so anything with more to it
+("skip this and turn it up a lot") goes to Claude instead of half-working.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Call:
+    name: str
+    args: dict[str, Any] = field(default_factory=dict)
+
+
+SMALL_STEP_DB = 3.0
+BIG_STEP_DB = 10.0
+TINY_STEP_DB = 1.5
+
+_TARGET_WORDS = {
+    "volume": "pc_audio", "sound": "pc_audio", "audio": "pc_audio", "it": "pc_audio", "game": "pc_audio",
+    "games": "pc_audio", "pc": "pc_audio", "computer": "pc_audio", "everything": "pc_audio",
+    "music": "music", "spotify": "music", "song": "music",
+    "mic": "mic", "microphone": "mic", "me": "mic", "my mic": "mic", "my microphone": "mic",
+    "speakers": "speakers", "speaker": "speakers",
+    "headphones": "headphones", "headset": "headphones",
+}
+_WHAT = r"(?:the |my )?(?P<what>volume|sound|audio|it|games?|pc|computer|everything|music|spotify|song|mic|microphone|me|speakers?|headphones|headset)"
+_STEP = r"(?: (?:a )?(?P<step>lot|bunch|ton|bit|little|little bit|touch|tad))?"
+
+
+def clean(text: str) -> str:
+    t = text.lower()
+    t = re.sub(r"[^a-z0-9' ]+", " ", t)
+    t = re.sub(r"^(?:(?:hey|ok|okay) )?jarvis\b", " ", t.strip())
+    t = re.sub(r"\b(?:please|thanks|thank you|now)\b", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _group(m: re.Match, name: str) -> str | None:
+    return m.groupdict().get(name)
+
+
+def _step(word: str | None) -> float:
+    if word in ("lot", "bunch", "ton"):
+        return BIG_STEP_DB
+    if word in ("bit", "little", "little bit", "touch", "tad"):
+        return TINY_STEP_DB
+    return SMALL_STEP_DB
+
+
+def _target(word: str | None, default: str = "pc_audio") -> str:
+    return _TARGET_WORDS.get(word or "", default)
+
+
+_RULES: list[tuple[re.Pattern[str], Any]] = []
+
+
+def rule(*patterns: str):
+    def register(fn):
+        for pattern in patterns:
+            _RULES.append((re.compile(rf"^(?:{pattern})$"), fn))
+        return fn
+
+    return register
+
+
+@rule(r"(?:skip|next)(?: (?:this|the|to the next))?(?: (?:one|song|track))?|skip it")
+def _next(m):
+    return Call("media", {"action": "next"})
+
+
+@rule(r"(?:previous|last|go back)(?: (?:one|song|track))?|play the (?:previous|last) (?:song|track)|back")
+def _previous(m):
+    return Call("media", {"action": "previous"})
+
+
+@rule(r"(?:pause|stop)(?: (?:the )?(?:music|song|spotify|it|playback))?")
+def _pause(m):
+    return Call("media", {"action": "pause"})
+
+
+@rule(r"(?:resume|unpause|continue|play)(?: (?:the )?(?:music|song|spotify|it|playback))?|keep playing")
+def _play(m):
+    return Call("media", {"action": "play"})
+
+
+@rule(rf"(?:turn )?{_WHAT}? ?(?:volume )?(?P<dir>up|down){_STEP}", rf"turn (?P<dir>up|down) {_WHAT}{_STEP}")
+def _volume(m):
+    direction = m["dir"]
+    db = _step(_group(m, "step")) * (1 if direction == "up" else -1)
+    return Call("set_volume", {"target": _target(_group(m, "what")), "mode": "change", "db": db})
+
+
+@rule(rf"(?P<dir>louder|quieter|softer){_STEP}", rf"(?:make )?{_WHAT} (?P<dir>louder|quieter|softer){_STEP}")
+def _louder(m):
+    direction = m["dir"]
+    db = _step(_group(m, "step")) * (1 if direction == "louder" else -1)
+    return Call("set_volume", {"target": _target(_group(m, "what")), "mode": "change", "db": db})
+
+
+@rule(rf"(?P<un>un)?mute(?: {_WHAT})?")
+def _mute(m):
+    return Call("mute", {"target": _target(_group(m, "what")), "on": not m["un"]})
+
+
+@rule(
+    r"(?:(?:switch|swap|change|move|put|send|play)(?: (?:it|the sound|sound|audio|the audio|output|the output))?"
+    r"(?: (?:to|on|over to|through))? )?(?:the )?(?P<where>speakers?|headphones|headset|both)"
+    r"(?: please)?"
+)
+def _output(m):
+    where = m["where"]
+    where = "speakers" if where.startswith("speaker") else "headphones" if where in ("headphones", "headset") else "both"
+    return Call("output", {"where": where})
+
+
+@rule(
+    r"what(?:'s| is) (?:playing|this song|the song|this)",
+    r"what song is (?:this|playing)",
+    r"(?:who is|who's) this",
+)
+def _now_playing(m):
+    return Call("now_playing", {})
+
+
+@rule(r"(?:go to )?sleep|go to bed|stop listening")
+def _sleep(m):
+    return Call("assistant", {"action": "sleep"})
+
+
+@rule(r"wake up|start listening|i'm back")
+def _wake(m):
+    return Call("assistant", {"action": "wake"})
+
+
+@rule(r"(?:be )?quiet(?: mode)?|shh+|shush|stop talking")
+def _quiet(m):
+    return Call("assistant", {"action": "quiet"})
+
+
+@rule(r"talk to me|talkative(?: mode)?|chatty mode")
+def _talk(m):
+    return Call("assistant", {"action": "talkative"})
+
+
+@rule(r"normal mode|smart mode")
+def _smart(m):
+    return Call("assistant", {"action": "smart"})
+
+
+def fast_path(text: str) -> Call | None:
+    t = clean(text)
+    if not t:
+        return None
+    for pattern, make in _RULES:
+        m = pattern.match(t)
+        if m:
+            return make(m)
+    return None
