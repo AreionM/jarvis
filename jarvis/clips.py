@@ -128,6 +128,8 @@ STYLES = {
     "far": "leaning back, about an arm's length further from the mic",
     "fast": "quickly, like mid-game",
     "loud": "a bit louder, over game noise",
+    "room": "from where you'd really call out in your room, as if Jarvis is across it",
+    "room-sofa": "from the furthest spot you'd ever call from, speaking up a little",
 }
 OTHER_TEXTS = [
     "hey, are you there", "I'll revive you, hold on", "drop the shield and push left", "nice shot, he's one hit",
@@ -146,23 +148,27 @@ class Prompt:
     case: str | None = None  # evalset phrase for commands
 
 
-def session_plan(n_wake: int = 24, n_other: int = 12, n_commands: int = 12, seed: int | None = None) -> list[Prompt]:
-    """A mixed, shuffled list of prompts. About 10 minutes for the defaults."""
+def session_plan(n_wake: int = 24, n_other: int = 12, n_commands: int = 12, seed: int | None = None,
+                 room: bool = False) -> list[Prompt]:
+    """A mixed, shuffled list of prompts. About 10 minutes for the defaults. room=True: every take
+    is from where you'd really call out in your room (several spots), for far-field training."""
     from .evalset import CASES
 
     rng = random.Random(seed)
-    styles = list(STYLES)
+    styles = ["room", "room", "room-sofa"] if room else list(STYLES)
     prompts: list[Prompt] = []
     weights = {"hey Jarvis": 4, "Jarvis": 4, "okay Jarvis": 2, "yo Jarvis": 1}
     pool = [p for p, w in weights.items() for _ in range(w)]
     for i in range(n_wake):
         prompts.append(Prompt("wake", pool[i % len(pool)], styles[i % len(styles)]))
     for text in rng.sample(OTHER_TEXTS, min(n_other, len(OTHER_TEXTS))):
-        prompts.append(Prompt("other", text, rng.choice(["normal", "normal", "fast", "loud"])))
+        prompts.append(Prompt("other", text, rng.choice(styles[:1]) if room
+                              else rng.choice(["normal", "normal", "fast", "loud"])))
     cases = rng.sample(CASES, min(n_commands, len(CASES)))
     for i, c in enumerate(cases):
         wake = ["hey Jarvis", "Jarvis", "okay Jarvis"][i % 3]
-        prompts.append(Prompt("commands", f"{wake}, {c.text}", rng.choice(["normal", "fast", "normal"]), c.text))
+        prompts.append(Prompt("commands", f"{wake}, {c.text}",
+                              styles[0] if room else rng.choice(["normal", "fast", "normal"]), c.text))
     rng.shuffle(prompts)
     return prompts
 
