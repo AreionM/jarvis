@@ -44,7 +44,8 @@ uv run jarvis startup install    # start at logon (remove: uv run jarvis startup
 - **Replies:** "quiet mode" for chimes only, "talk to me" to hear everything, "normal mode" to go back.
 - **Hotkeys** (change them in `config.toml`): Ctrl+Alt+M stops/starts listening, Ctrl+Alt+J starts a command without saying "hey Jarvis".
 - **Closing apps** asks "Close Discord?" first; say yes or no.
-- **Discord:** set `mute_mic_while_listening = true` under `[discord]` so friends don't hear your commands.
+- **Discord:** `mute_mic_while_listening = true` under `[discord]` (on) mutes your mic while Jarvis records, so friends don't hear your commands.
+- **One copy at a time:** quit the tray app before running `jarvis listen` in a terminal, or both will answer.
 
 ## Tuning (after a few days of use)
 

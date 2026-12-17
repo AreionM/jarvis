@@ -12,10 +12,12 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 | 2. Listen loop | **Verified on the PC** (wake threshold 0.35; ~2.4 s wait + ~1.7 s transcribe) |
 | 3. Tools | **Verified on the PC**: Steam, media keys, Voicemeeter, Spotify, apps (14 in `[apps]`) |
 | 4. Brain and router | **Verified on the PC**: eval-router all pass; prompt caching works (~2.5k cached tokens). Claude commands take 5-7 s |
-| 5. Feedback and polish | Voice verified. **Still to check on the PC:** tray (`jarvis run`), hotkeys, spoken yes/no, Discord mute, start at logon |
+| 5. Feedback and polish | **Mostly verified on the PC**: voice, reply modes, spoken yes/no close, Ctrl+Alt+M. Discord mute is on (not yet checked with a friend). **Still to check:** tray (`jarvis run`), Ctrl+Alt+J (heard nothing once), start at logon |
 | 6. Tuning and hardening | **Built, tests pass; the tuning itself needs a few days of real use** |
 
-**Next step:** finish "Verify phase 5" items 3-6 (tray, hotkeys, close confirmation, `jarvis startup install` from Aaron's own terminal). After a few days of use, run the tuning commands ("Phase 6").
+**Next step:** Aaron runs `jarvis run` (tray), retries Ctrl+Alt+J, then `jarvis startup install` from his own terminal and signs out and in. After a few days of use, run the tuning commands ("Phase 6"), then work through "Improvements backlog".
+
+Only one copy may run at a time: quit the tray app before running `jarvis listen` in a terminal, or both answer.
 
 ## The PC
 
@@ -188,21 +190,28 @@ To do on the PC: use it for a few evenings, then run both tune commands and adju
 
 Tune the wake threshold against real false triggers. Handle errors aloud: Voicemeeter closed, no Spotify device, no internet (fast-path commands must still work offline). Add game nicknames for names Whisper mishears.
 
+## Improvements backlog (found during setup, 2026-12-17)
+
+1. **Speed:** after you stop talking, ~0.7 s endpoint wait + ~1.7 s Whisper `small.en` on the CPU. Try `stt.model = "base.en"` or shorter endpoint silence. Claude-routed commands add 4-7 s; measure Claude vs Spotify time and trim.
+2. **Fast path for exact app and game names:** "open Notepad++" went to Claude (3.9 s). Whole-command "open/close/launch <exact whitelisted name or nickname>" can skip Claude.
+3. **Push-to-talk:** Ctrl+Alt+J gave "no command heard" once; maybe wait longer for speech to start after the hotkey (also after the wake word, where two wakes heard nothing).
+4. **Auto-restart:** if `jarvis run` crashes it stays off until next sign-in. Add a watchdog or restart loop.
+5. **Wake scores in `listen`** print 0.38-0.50 while `wake-test` showed 0.96-1.00 for the same phrase; check whether the printed score is the first frame over threshold rather than the peak before tuning.
+6. **Voice:** try other Piper voices/qualities (`replies.voice`) once Aaron says what he wants (deeper, American, faster).
+
 ## After v1: conversation and memory
 
 1. **v1.1 Follow-ups:** keep the last few exchanges for about 60 s; listen 5–8 s after each reply without the wake word.
 2. **v1.2 Long-term facts:** `remember`, `forget`, `list memories` tools; local SQLite (git-ignored); saved only when Aaron says "remember"; keep it to about 50 facts; only relevant facts sent to Claude.
 3. **v1.3 Habits:** plain code over `commands.jsonl`: last game played, usual playlist by time of day, common volume levels. Enables "launch what I played last" and "play my usual".
 
-## Expected resource use (to confirm in phase 2)
+## Expected resource use (not yet measured on the PC)
 
 Idle: about 1–2% CPU (wake-word model measured at ~2.6 ms per 80 ms frame), 1–1.5 GB RAM with Whisper loaded, no GPU. Per command: a 0.3–1 s burst on 4 threads.
 
 ## Open items
 
 - Aaron to move Spotify's output to Voicemeeter AUX Input (Windows volume mixer) for separate music volume. Undecided.
-- Discover Weekly playlist ID: not provided yet.
-- Claude Console account and Spotify developer app: being set up. Then run `uv run jarvis keys`.
 
 ## Gotchas already found
 
