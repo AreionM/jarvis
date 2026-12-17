@@ -4,18 +4,18 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **This repo is public.** Never commit secrets, logs, memory files, or anything personal beyond what's already in `config.toml`. Commits use the author email `143963080+AreionM@users.noreply.github.com`.
 
-## Status (as of 2026-12-10)
+## Status (as of 2026-12-17)
 
 | Phase | State |
 | --- | --- |
-| 1. Prerequisites | Partly done (see "Open items") |
-| 2. Listen loop | **Built, 14 tests pass, not yet run on the real PC** |
-| 3. Tools | **Built, tests pass (no hardware/accounts needed), not yet run on the real PC** |
-| 4. Brain and router | **Built, tests pass with a fake Claude client; the 10 Claude-routed eval phrases need the API key** |
-| 5. Feedback and polish | **Built, tests pass with fake audio; speech, tray, hotkeys and logon start need the PC** |
+| 1. Prerequisites | Done: uv, Claude key, Spotify app and sign-in, Piper voice |
+| 2. Listen loop | **Verified on the PC** (wake threshold 0.35; ~2.4 s wait + ~1.7 s transcribe) |
+| 3. Tools | **Verified on the PC**: Steam, media keys, Voicemeeter, Spotify, apps (14 in `[apps]`) |
+| 4. Brain and router | **Verified on the PC**: eval-router all pass; prompt caching works (~2.5k cached tokens). Claude commands take 5-7 s |
+| 5. Feedback and polish | Voice verified. **Still to check on the PC:** tray (`jarvis run`), hotkeys, spoken yes/no, Discord mute, start at logon |
 | 6. Tuning and hardening | **Built, tests pass; the tuning itself needs a few days of real use** |
 
-**Next step:** run phase 2 on the PC (see "Verify phase 2"), try each tool by hand ("Verify phase 3"), then the router ("Verify phase 4"), then replies and start-up ("Verify phase 5"). After a few days of use, run the tuning commands ("Phase 6").
+**Next step:** finish "Verify phase 5" items 3-6 (tray, hotkeys, close confirmation, `jarvis startup install` from Aaron's own terminal). After a few days of use, run the tuning commands ("Phase 6").
 
 ## The PC
 
@@ -74,7 +74,7 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/speech.py` | Piper TTS (`piper_tts`), voice files in `models/piper/` (git-ignored) |
 | `jarvis/tray.py` | pystray icon (colour = state) with Mute listening / Talk now / Quit |
 | `jarvis/hotkeys.py` | pynput global hotkeys from `[hotkeys]` |
-| `jarvis/startup.py` | Task Scheduler entry: `pythonw -m jarvis run` at logon, 30 s delay |
+| `jarvis/startup.py` | Startup-folder shortcut: `pythonw -m jarvis run` at logon (Task Scheduler ONLOGON needs admin, so not used) |
 | `jarvis/offline.py` | When Claude can't be reached: "launch/open/close X" and "play X playlist" resolved locally |
 | `jarvis/tune.py` | `jarvis tune wake` (threshold from logged scores) and `jarvis tune mishears` (alias suggestions) |
 | `tests/` | pytest; no hardware needed |
@@ -165,14 +165,14 @@ As built: Claude never sees a `confirmed` argument for `close_app`, so it can't 
 5. Set `discord.mute_mic_while_listening = true` and check with a friend that the command isn't heard after "hey Jarvis".
 6. `uv run jarvis run`: tray icon appears (green listening, yellow working, grey muted, blue asleep, red error). Then `uv run jarvis startup install`, log off and on, and play an evening. `uv run jarvis startup remove` undoes it.
 
-Not verifiable here: Piper synthesis (the voice download is blocked in the build sandbox), pystray/pynput on Windows, schtasks.
+Piper synthesis verified on the PC 2026-12-17. Run `jarvis startup install` from Aaron's own terminal: the Claude desktop app may keep its own private copy of %APPDATA%, so a shortcut it creates might never be seen by Windows.
 
 ## Phase 5: feedback and polish (original spec)
 
 - **Replies, smart mode by default:** a chime for routine actions; Piper TTS speech only when there's news ("Didn't catch that", "Spotify isn't open, starting it", song names). Modes `smart` / `quiet` / `talkative`, switchable by voice ("quiet mode", "talk to me").
 - Tray icon (pystray) showing listening / muted / working; hotkey to mute listening; push-to-talk fallback.
 - Discord: the Fifine goes to Discord, so friends hear "hey Jarvis". Offer an option to mute the mic in Voicemeeter for the seconds Jarvis is listening.
-- Start at logon via Task Scheduler with `pythonw`, no console window.
+- Start at logon with `pythonw`, no console window (as built: a Startup-folder shortcut).
 - Done when: it runs from logon for a full evening of gaming without a restart.
 
 ## Phase 6 as built

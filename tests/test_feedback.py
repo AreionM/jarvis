@@ -9,7 +9,8 @@ from jarvis.commands import Outcome
 from jarvis.config import DEFAULT_CONFIG_PATH, load_config
 from jarvis.replies import Reply, is_yes, plan
 from jarvis.router import Call
-from jarvis.startup import install_args, task_command
+from jarvis.config import PROJECT_ROOT
+from jarvis.startup import shortcut_spec
 from jarvis.tools import Result, Toolbox
 from jarvis.tools.apps import Apps
 from jarvis.tools.media import Media
@@ -53,12 +54,13 @@ def test_not_yes(text):
     assert not is_yes(text)
 
 
-def test_startup_task_uses_pythonw_at_logon():
-    args = install_args(Path(r"D:\Projects\Jarvis\.venv\Scripts\pythonw.exe"))
-    assert args[:3] == ["schtasks", "/Create", "/TN"]
-    assert "ONLOGON" in args and "LIMITED" in args and "/F" in args
-    assert task_command(Path(r"C:\x\pythonw.exe")) == '"C:\\x\\pythonw.exe" -m jarvis run'
-    assert len(task_command(Path(r"D:\Projects\Jarvis\.venv\Scripts\pythonw.exe"))) < 261
+def test_startup_shortcut_runs_pythonw_from_the_project(monkeypatch):
+    monkeypatch.setenv("APPDATA", r"C:\Users\me\AppData\Roaming")
+    spec = shortcut_spec(Path(r"D:\Projects\Jarvis\.venv\Scripts\pythonw.exe"))
+    assert spec["JARVIS_TARGET"].endswith("pythonw.exe")
+    assert spec["JARVIS_ARGS"] == "-m jarvis run"
+    assert Path(spec["JARVIS_DIR"]) == PROJECT_ROOT
+    assert spec["JARVIS_LNK"].replace("\\", "/").endswith("Start Menu/Programs/Startup/Jarvis.lnk")
 
 
 def test_config_has_phase_5_sections():
