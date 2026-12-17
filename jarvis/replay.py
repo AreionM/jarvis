@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio import FRAME_SAMPLES
-from .clips import CLIPS_DIR, Clip, load_manifest, read_wav
+from .clips import Clip, load_manifest, read_wav
 from .config import Config
 from .wake import Detection, WakeWord, from_config
 
@@ -45,21 +45,22 @@ def frames_of(audio: np.ndarray, lead_s: float = LEAD_S, tail_s: float = TAIL_S)
 
 
 def run_clip(wake: WakeWord, clip: Clip, audio: np.ndarray) -> ClipResult:
-    """Feed the clip frame by frame, exactly like the live loop. Stops at the first wake."""
+    """Feed the clip frame by frame, exactly like the live loop. The first wake is kept; peaks cover the whole clip."""
     wake.reset()
     result = ClipResult(clip, None)
     for i, frame in enumerate(frames_of(audio)):
         scores = wake.scores(frame)
         for name, s in scores.items():
             result.peaks[name] = max(result.peaks.get(name, 0.0), s)
-        det = wake.step(scores, frame)
-        if det is not None:
-            result.detection, result.fired_at = det, i
-            break
+        if result.detection is None:
+            det = wake.step(scores, frame)
+            if det is not None:
+                result.detection, result.fired_at = det, i
+                # keep going: the peaks of every detector over the whole clip feed the threshold sweep
     return result
 
 
-def replay_clips(cfg: Config, clips: list[Clip], root: Path = CLIPS_DIR,
+def replay_clips(cfg: Config, clips: list[Clip], root: Path | None = None,
                  progress: Callable[[int, int], None] = lambda i, n: None) -> list[ClipResult]:
     wake = from_config(cfg.wake, cooldown_s=0)
     results = []
@@ -69,10 +70,19 @@ def replay_clips(cfg: Config, clips: list[Clip], root: Path = CLIPS_DIR,
     return results
 
 
+HEY_PREFIXES = ("hey ", "okay ", "ok ", "yo ")
+
+
+def says_hey(clip: Clip) -> bool:
+    return clip.text.lower().startswith(HEY_PREFIXES)
+
+
 def sweep(results: list[ClipResult], detector: str, thresholds: list[float]) -> list[tuple[float, float, float]]:
     """(threshold, share of wake clips that would wake, share of other clips that would wake), ignoring
-    the voice check and the other detector."""
-    pos = [r.peaks.get(detector, 0.0) for r in results if r.clip.wakes]
+    the voice check and the other detector. "hey Jarvis" clips count for hey_jarvis; every wake clip for
+    the bare detector."""
+    pos = [r.peaks.get(detector, 0.0) for r in results
+           if r.clip.wakes and (detector == "jarvis" or says_hey(r.clip))]
     neg = [r.peaks.get(detector, 0.0) for r in results if not r.clip.wakes]
     out = []
     for t in thresholds:
@@ -133,9 +143,9 @@ def format_report(results: list[ClipResult], cfg: Config) -> str:
         for t, p, n in sweep(results, name, [0.2, 0.3, 0.35, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]):
             mark = "  <- now" if abs(t - thr) < 1e-9 else ""
             lines.append(f"  {t:.2f}   {p:>5.0%} / {n:>4.0%}{mark}")
-    peaks_pos = [r.peaks.get(cfg.wake.model, 0) for r in wake_clips]
+    peaks_pos = [r.peaks.get(cfg.wake.model, 0) for r in wake_clips if says_hey(r.clip)]
     if peaks_pos:
-        lines.append(f"\n{cfg.wake.model} peak on wake clips: median {statistics.median(peaks_pos):.2f}, "
+        lines.append(f"\n{cfg.wake.model} peak on its own phrases: median {statistics.median(peaks_pos):.2f}, "
                      f"lowest {min(peaks_pos):.2f}")
     return "\n".join(lines)
 
@@ -154,7 +164,7 @@ def command_audio(result: ClipResult, audio: np.ndarray) -> np.ndarray | None:
     return np.concatenate(result.detection.frames + rest) if (result.detection.frames or rest) else None
 
 
-def run_replay(cfg: Config, root: Path = CLIPS_DIR, use_claude: bool = False, out: Callable[[str], None] = print) -> int:
+def run_replay(cfg: Config, root: Path | None = None, use_claude: bool = False, out: Callable[[str], None] = print) -> int:
     from .evalset import CASES, judge
     from .router import fast_path
     from .stt import Transcriber

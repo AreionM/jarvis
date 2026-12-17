@@ -16,6 +16,7 @@ pipeline. You can also drop in your own WAVs and add manifest lines by hand.
 from __future__ import annotations
 
 import json
+import os
 import random
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
@@ -25,7 +26,7 @@ import numpy as np
 
 from .config import PROJECT_ROOT
 
-CLIPS_DIR = PROJECT_ROOT / "clips"
+CLIPS_DIR = Path(os.environ.get("JARVIS_CLIPS_DIR") or PROJECT_ROOT / "clips")  # the env var is for tests
 SAMPLE_RATE = 16_000
 KINDS = ("wake", "other", "commands")
 
@@ -38,8 +39,8 @@ class Clip:
     style: str = ""  # how: normal, quiet, far, fast...
     extra: dict = field(default_factory=dict)
 
-    def path(self, root: Path = CLIPS_DIR) -> Path:
-        return root / self.file
+    def path(self, root: Path | None = None) -> Path:
+        return (root or CLIPS_DIR) / self.file
 
     @property
     def wakes(self) -> bool:
@@ -75,8 +76,9 @@ def read_wav(path: Path) -> np.ndarray:
     return np.clip(data, -32768, 32767).astype(np.int16)
 
 
-def load_manifest(root: Path = CLIPS_DIR) -> list[Clip]:
+def load_manifest(root: Path | None = None) -> list[Clip]:
     """Clips listed in manifest.jsonl, plus any WAV in wake/ other/ commands/ that isn't listed."""
+    root = root or CLIPS_DIR
     clips: list[Clip] = []
     seen: set[str] = set()
     manifest = root / "manifest.jsonl"
@@ -101,7 +103,8 @@ def load_manifest(root: Path = CLIPS_DIR) -> list[Clip]:
     return clips
 
 
-def add_to_manifest(clip: Clip, root: Path = CLIPS_DIR) -> None:
+def add_to_manifest(clip: Clip, root: Path | None = None) -> None:
+    root = root or CLIPS_DIR
     root.mkdir(parents=True, exist_ok=True)
     with (root / "manifest.jsonl").open("a", encoding="utf-8") as f:
         f.write(json.dumps(asdict(clip), ensure_ascii=False) + "\n")
@@ -164,11 +167,12 @@ def session_plan(n_wake: int = 24, n_other: int = 12, n_commands: int = 12, seed
     return prompts
 
 
-def record_session(prompts: Iterable[Prompt], mic_name: str | None, root: Path = CLIPS_DIR,
+def record_session(prompts: Iterable[Prompt], mic_name: str | None, root: Path | None = None,
                    ask: Callable[[str], str] = input, out: Callable[[str], None] = print) -> int:
     """Interactive. Enter records a take, r redoes the last, s skips, q quits."""
     from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, record_command
 
+    root = root or CLIPS_DIR
     vad = SpeechDetector(0.5)
     saved = 0
     prompts = list(prompts)

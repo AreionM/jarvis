@@ -49,6 +49,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("bench", help="speed and memory against budgets (results in logs/bench.jsonl)")
     p.add_argument("--quick", action="store_true", help="skip Whisper")
     p.add_argument("--log", action="store_true", help="instead, summarise timings of real commands")
+    p = sub.add_parser("clips", help="record your own voice clips (kept on this PC) for testing the wake word")
+    p.add_argument("action", choices=["record", "list"])
+    p.add_argument("--wake", type=int, default=24, help="wake-word takes to record")
+    p.add_argument("--other", type=int, default=12, help="things that must NOT wake Jarvis")
+    p.add_argument("--commands", type=int, default=12, help='"hey Jarvis, <command>" takes')
+    p = sub.add_parser("wake", help="measure the wake word on your clips, or train your voice check")
+    p.add_argument("action", choices=["bench", "train"])
+    p = sub.add_parser("replay", help="run your recorded commands through wake word, Whisper and the router")
     p = sub.add_parser("selftest", help="check that everything Jarvis needs is in place")
     p.add_argument("--online", action="store_true", help="also contact Claude (one tiny request) and Spotify")
     p.add_argument("--no-mic", action="store_true", help="skip the microphone check")
@@ -76,6 +84,19 @@ def main(argv: list[str] | None = None) -> int:
 
         return selftest.main(args.config, online=args.online, as_json=args.json, mic=not args.no_mic)
 
+    if args.command == "clips":
+        from . import clips
+
+        if args.action == "list":
+            found = clips.load_manifest()
+            for kind in clips.KINDS:
+                print(f"{kind:<9}{sum(c.kind == kind for c in found)} clips")
+            return 0
+        cfg = load_config(args.config)
+        plan = clips.session_plan(args.wake, args.other, args.commands)
+        clips.record_session(plan, cfg.audio.input_device)
+        return 0
+
     if args.command == "devices":
         from .audio import list_input_devices
 
@@ -87,6 +108,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     cfg = load_config(args.config)
+    if args.command == "wake":
+        from . import wake_tools
+
+        return wake_tools.run_bench(cfg) if args.action == "bench" else wake_tools.train_verifier(cfg)
+    if args.command == "replay":
+        from .replay import run_replay
+
+        return run_replay(cfg)
     if args.command == "tool":
         from .tools.cli import run as run_tool
 
