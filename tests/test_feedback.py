@@ -1,0 +1,185 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from jarvis import voiceloop as vl
+from jarvis.audio import FRAME_SAMPLES
+from jarvis.commands import Outcome
+from jarvis.config import DEFAULT_CONFIG_PATH, load_config
+from jarvis.replies import Reply, is_yes, plan
+from jarvis.router import Call
+from jarvis.startup import install_args, task_command
+from jarvis.tools import Result, Toolbox
+from jarvis.tools.apps import Apps
+from jarvis.tools.media import Media
+from jarvis.tools.voicemeeter import Voicemeeter
+
+from .fakes import FakeMixer
+
+ROUTINE = Outcome("skip", "fast", reply="Next track.", ok=True, news=False)
+NEWS = Outcome("what's playing", "fast", reply="Song by Artist.", ok=True, news=True)
+FAILED = Outcome("x", "fast", reply="Voicemeeter isn't running.", ok=False, news=True)
+
+
+@pytest.mark.parametrize(
+    "mode, outcome, expected",
+    [
+        ("smart", ROUTINE, Reply(chime="ok")),
+        ("smart", NEWS, Reply(speak="Song by Artist.", chime="ok")),
+        ("smart", FAILED, Reply(speak="Voicemeeter isn't running.", chime="fail")),
+        ("quiet", NEWS, Reply(chime="ok")),
+        ("quiet", FAILED, Reply(chime="fail")),
+        ("talkative", ROUTINE, Reply(speak="Next track.", chime="ok")),
+        ("smart", Outcome("x", "asleep", ok=False), Reply()),
+    ],
+)
+def test_reply_modes(mode, outcome, expected):
+    assert plan(mode, outcome) == expected
+
+
+def test_questions_are_spoken_even_in_quiet_mode():
+    o = Outcome("close notepad", "claude", reply="Close notepad?", pending=Call("close_app", {"name": "notepad"}))
+    assert plan("quiet", o).speak == "Close notepad?"
+
+
+@pytest.mark.parametrize("text", ["Yes.", "yeah do it", "Sure", "go ahead", "okay"])
+def test_yes(text):
+    assert is_yes(text)
+
+
+@pytest.mark.parametrize("text", ["no", "No, don't", "wait", "never mind", "", "what?", "yes no"])
+def test_not_yes(text):
+    assert not is_yes(text)
+
+
+def test_startup_task_uses_pythonw_at_logon():
+    args = install_args(Path(r"D:\Projects\Jarvis\.venv\Scripts\pythonw.exe"))
+    assert args[:3] == ["schtasks", "/Create", "/TN"]
+    assert "ONLOGON" in args and "LIMITED" in args and "/F" in args
+    assert task_command(Path(r"C:\x\pythonw.exe")) == '"C:\\x\\pythonw.exe" -m jarvis run'
+    assert len(task_command(Path(r"D:\Projects\Jarvis\.venv\Scripts\pythonw.exe"))) < 261
+
+
+def test_config_has_phase_5_sections():
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    assert cfg.replies.voice == "en_GB-alan-medium"
+    assert cfg.hotkeys.push_to_talk == "<ctrl>+<alt>+j"
+    assert cfg.discord.mute_mic_while_listening is False
+
+
+# --- the voice loop, with fake mic, VAD and speech-to-text ---------------------
+
+
+class FakeMic:
+    def __init__(self):
+        self.cleared = 0
+
+    def read(self, timeout=2.0):
+        return np.zeros(FRAME_SAMPLES, dtype=np.int16)
+
+    def clear(self):
+        self.cleared += 1
+
+
+class FakeVAD:
+    """Speech for 5 frames, then silence: every recording ends normally."""
+
+    def __init__(self):
+        self.n = 0
+
+    def reset(self):
+        self.n = 0
+
+    def is_speech(self, frame):
+        self.n += 1
+        return self.n <= 5
+
+
+class FakeSTT:
+    def __init__(self, *texts):
+        self.texts = list(texts)
+
+    def transcribe(self, audio):
+        return self.texts.pop(0), 0.1
+
+
+class FakeSpeaker:
+    def __init__(self):
+        self.said = []
+
+    def available(self):
+        return True
+
+    def say(self, text):
+        self.said.append(text)
+        return True
+
+
+@pytest.fixture
+def loop(monkeypatch):
+    chimes = []
+    monkeypatch.setattr(vl, "play_chime", chimes.append)
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    cfg.apps = {"notepad": "notepad.exe"}
+    cfg.discord.mute_mic_while_listening = True
+    loop = vl.VoiceLoop(cfg, out=lambda m: None)
+    mixer = FakeMixer()
+    closed = []
+    loop.toolbox = Toolbox(
+        cfg,
+        voicemeeter=Voicemeeter(cfg.voicemeeter, mixer=mixer),
+        media=Media(send=lambda vk: None),
+        apps=Apps(cfg.apps, closer=lambda p: closed.append(p) or True),
+    )
+    loop.handler.toolbox = loop.toolbox
+    loop.handler.commands = None
+    loop.commands = type("NoLog", (), {"write": lambda self, **kw: None})()
+    loop.vad = FakeVAD()
+    loop.speaker = FakeSpeaker()
+    loop.chimes, loop.mixer, loop.closed = chimes, mixer, closed
+    return loop
+
+
+def test_routine_command_chimes_and_mutes_discord_mic_only_while_recording(loop):
+    loop.stt = FakeSTT("turn it down")
+    loop._command(FakeMic(), 0.9)
+    assert loop.mixer.values["Strip[3].Gain"] == -3.0
+    assert loop.chimes == ["wake", "ok"] and loop.speaker.said == []
+    mic_mutes = [v for p, v in loop.mixer.log if p == "Strip[0].Mute"]
+    assert mic_mutes == [1.0, 0.0]
+
+
+def test_close_app_asks_and_closes_on_yes(loop):
+    class Brainless:
+        def decide(self, text):
+            from jarvis.brain import Decision
+
+            return Decision(calls=[Call("close_app", {"name": "notepad"})])
+
+    loop.handler._brain = Brainless()
+    loop.stt = FakeSTT("close notepad", "yes")
+    loop._command(FakeMic(), 0.9)
+    assert loop.speaker.said[0] == "Close notepad?"
+    assert loop.closed == ["notepad.exe"]
+
+
+def test_close_app_declined(loop):
+    class Brainless:
+        def decide(self, text):
+            from jarvis.brain import Decision
+
+            return Decision(calls=[Call("close_app", {"name": "notepad"})])
+
+    loop.handler._brain = Brainless()
+    loop.stt = FakeSTT("close notepad", "no wait")
+    loop._command(FakeMic(), 0.9)
+    assert loop.closed == [] and loop.speaker.said[-1] == "OK, leaving it."
+
+
+def test_mute_listening_toggle_updates_state(loop):
+    states = []
+    loop.on_state = states.append
+    loop.toggle_mute()
+    loop.toggle_mute()
+    assert states == ["muted", "listening"]

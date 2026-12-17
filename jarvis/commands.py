@@ -87,7 +87,7 @@ class CommandHandler:
             outcome.news |= result.news
             if result.needs_confirmation:
                 outcome.pending = Call(call.name, {**call.args, "confirmed": True})
-        outcome.reply = " ".join(m.rstrip(".") + "." for m in messages if m)
+        outcome.reply = " ".join(m if m[-1] in ".?!" else m + "." for m in messages if m)
         return outcome
 
     def _log(self, o: Outcome, extra: dict[str, Any]) -> None:

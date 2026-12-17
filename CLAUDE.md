@@ -12,10 +12,10 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 | 2. Listen loop | **Built, 14 tests pass, not yet run on the real PC** |
 | 3. Tools | **Built, tests pass (no hardware/accounts needed), not yet run on the real PC** |
 | 4. Brain and router | **Built, tests pass with a fake Claude client; the 10 Claude-routed eval phrases need the API key** |
-| 5. Feedback and polish | Not started |
+| 5. Feedback and polish | **Built, tests pass with fake audio; speech, tray, hotkeys and logon start need the PC** |
 | 6. Tuning and hardening | Not started |
 
-**Next step:** run phase 2 on the PC (see "Verify phase 2"), try each tool by hand ("Verify phase 3"), then the router ("Verify phase 4").
+**Next step:** run phase 2 on the PC (see "Verify phase 2"), try each tool by hand ("Verify phase 3"), then the router ("Verify phase 4"), then replies and start-up ("Verify phase 5").
 
 ## The PC
 
@@ -43,7 +43,8 @@ mic (Fifine, 16 kHz, 80 ms frames)
   -> faster-whisper on CPU                jarvis/stt.py    Transcriber
   -> fast-path router, else Claude tool call  jarvis/router.py, jarvis/brain.py, jarvis/commands.py
   -> tool executor (Toolbox)                  jarvis/tools/ -> Steam / Spotify / Voicemeeter / media keys / apps
-  -> [phase 5] chime or Piper voice reply (smart mode)
+  -> chime or Piper voice reply (smart mode)  jarvis/replies.py, jarvis/speech.py
+(all of it driven by jarvis/voiceloop.py; `jarvis run` adds jarvis/tray.py and jarvis/hotkeys.py)
 ```
 
 | Path | Purpose |
@@ -68,6 +69,12 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/brain.py` | One Claude request per command (`claude-haiku-5-5`, effort low, cached system + tools). Tool calls come back and are run; no second round trip |
 | `jarvis/commands.py` | `CommandHandler.handle(text)`: fast path, else Claude; runs calls; logs to `commands.jsonl` |
 | `jarvis/evalset.py` | The 20 phrases for `jarvis eval-router` |
+| `jarvis/voiceloop.py` | `VoiceLoop`: wake word or hotkey -> record -> handle -> reply -> spoken yes/no for confirmations. Optional Discord mic mute while recording |
+| `jarvis/replies.py` | `plan(mode, outcome)` -> speak and/or chime; `is_yes()` |
+| `jarvis/speech.py` | Piper TTS (`piper_tts`), voice files in `models/piper/` (git-ignored) |
+| `jarvis/tray.py` | pystray icon (colour = state) with Mute listening / Talk now / Quit |
+| `jarvis/hotkeys.py` | pynput global hotkeys from `[hotkeys]` |
+| `jarvis/startup.py` | Task Scheduler entry: `pythonw -m jarvis run` at logon, 30 s delay |
 | `tests/` | pytest; no hardware needed |
 
 Commands: `uv sync`, `uv run jarvis devices | wake-test | listen | keys | tool ... | do "<command>" | eval-router`, `uv run pytest`.
@@ -141,7 +148,18 @@ As built: Claude never sees a `confirmed` argument for `close_app`, so it can't 
 - Log tool name, arguments and result in `commands.jsonl` (replace `outcome="transcribed_only"`).
 - Done when: 20 test phrases, half loosely worded, all pick the right tool.
 
-## Phase 5: feedback and polish
+## Verify phase 5 (on the PC)
+
+1. `uv run jarvis voice download` (needs Hugging Face access, ~60 MB), then `uv run jarvis voice test`. Change `replies.voice` to try others.
+2. `uv run jarvis listen`: "what's playing" is spoken; "skip" just chimes; "quiet mode" then "what's playing" only chimes; "talk to me" speaks everything.
+3. Add an app to `[apps]`, say "close <app>", answer "yes" (and another time "no").
+4. Hotkeys: Ctrl+Alt+M mutes listening, Ctrl+Alt+J starts a command without the wake word, also inside a full-screen game.
+5. Set `discord.mute_mic_while_listening = true` and check with a friend that the command isn't heard after "hey Jarvis".
+6. `uv run jarvis run`: tray icon appears (green listening, yellow working, grey muted, blue asleep, red error). Then `uv run jarvis startup install`, log off and on, and play an evening. `uv run jarvis startup remove` undoes it.
+
+Not verifiable here: Piper synthesis (the voice download is blocked in the build sandbox), pystray/pynput on Windows, schtasks.
+
+## Phase 5: feedback and polish (original spec)
 
 - **Replies, smart mode by default:** a chime for routine actions; Piper TTS speech only when there's news ("Didn't catch that", "Spotify isn't open, starting it", song names). Modes `smart` / `quiet` / `talkative`, switchable by voice ("quiet mode", "talk to me").
 - Tray icon (pystray) showing listening / muted / working; hotkey to mute listening; push-to-talk fallback.

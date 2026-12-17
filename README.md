@@ -2,7 +2,7 @@
 
 A wake-word voice assistant for my Windows desktop: say "hey Jarvis" and a command to control Steam, Spotify, Voicemeeter and apps.
 
-Status: **phase 4**, the brain. Say "hey Jarvis" and a command: fixed phrases (skip, pause, volume, mute, speakers/headphones) run instantly without the internet; anything else goes to Claude, which picks the tool. Replies are printed and chimed; speech comes in phase 5.
+Status: **phase 5**. Say "hey Jarvis" and a command: fixed phrases (skip, pause, volume, mute, speakers/headphones) run instantly without the internet; anything else goes to Claude, which picks the tool. Routine actions chime; news and problems are spoken. It can run from logon with a tray icon.
 
 ## Setup (once)
 
@@ -32,6 +32,19 @@ Each command prints how long transcription took and how long you waited after yo
 3. The "wait after speaking" time is around a second or less.
 
 If Jarvis wakes by itself, raise `wake.threshold` in `config.toml`. If it misses you, lower it. If transcription is slow, try `stt.model = "base.en"`.
+
+## Everyday use
+
+```powershell
+uv run jarvis voice download     # once: the spoken-reply voice (about 60 MB)
+uv run jarvis run                # tray icon, no console window
+uv run jarvis startup install    # start at logon (remove: uv run jarvis startup remove)
+```
+
+- **Replies:** "quiet mode" for chimes only, "talk to me" to hear everything, "normal mode" to go back.
+- **Hotkeys** (change them in `config.toml`): Ctrl+Alt+M stops/starts listening, Ctrl+Alt+J starts a command without saying "hey Jarvis".
+- **Closing apps** asks "Close Discord?" first; say yes or no.
+- **Discord:** set `mute_mic_while_listening = true` under `[discord]` so friends don't hear your commands.
 
 ## Commands without the mic
 
