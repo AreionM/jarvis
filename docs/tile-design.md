@@ -50,8 +50,13 @@ Jarvis (Python, `jarvis run`)          Tile (Tauri 2: Rust host + one WebView2)
   confirmations), `confirm_answer` (yes/no), `history` (older log entries
   before a given time, in pages; Jarvis reads them from
   `logs/commands.jsonl`, the tile never reads files), `want_levels` on/off,
-  `want_now_playing` on/off, `ping` (for the link readout).
-- **No new powers:** the tile can't do anything a spoken command can't.
+  `want_now_playing` on/off, `ping` (for the link readout),
+  `get_settings` / `set_setting` (see "Settings in the app").
+- **No new powers:** the tile can't do anything a spoken command can't,
+  with one deliberate exception: the settings menu can change Jarvis's
+  config, including the apps whitelist. `set_setting` only accepts keys on
+  an explicit list in `tilebus.py`, each checked by the typed config, and
+  never touches keys or tokens.
 - **Reconnects:** the tile retries every 2 s (backing off to 10 s) and shows
   "Jarvis is off" meanwhile. Jarvis keeps a ring buffer of the last 200
   events so a fresh tile can fill its log at once; anything older comes
@@ -95,8 +100,10 @@ Budgets to check with `jarvis bench`-style measurements on the PC:
 WebView2 (the Edge engine Tauri uses on Windows) is where the memory goes:
 every WebView2 has its own browser, renderer and GPU processes. So:
 
-1. **One window, one WebView.** The pop-out console is created on demand and
-   destroyed on close (not hidden), so it costs nothing when unused.
+1. **One window, one WebView.** The pop-out console and the notice window
+   (see "Where notices go") are created on demand and destroyed when done
+   (not hidden), so they cost nothing when unused. Both share the tile's
+   WebView2 environment, so they add a renderer, not a whole browser.
 2. **No framework runtime, no remote assets.** Plain TypeScript and CSS,
    fonts bundled, under ~100 KB of UI. Strict CSP.
 3. **Draw only on change.** UI updates come from events. The visualizer is
@@ -196,7 +203,7 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   speaking, **confirm** (gold, with YES and NO buttons as well as the spoken
   answer), muted, asleep, **offline** (Jarvis not running: tile dims, keeps
   the last known song and game) and **mic lost** (bright red banner).
-- **CPU / GPU / link readout** in the tile header (also in the wide bar).
+- **CPU / GPU / link readout** in the tile header (also in the banner).
   CPU % from Windows performance counters; GPU temperature from AMD's ADLX
   library (to verify on the RX 9060 XT; no admin rights wanted); link = the
   tile-to-Jarvis `ping` time. Read every 2 s while visible, never while
@@ -226,15 +233,21 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   - Notices use a small second window that exists only while one is
     showing. It shares the tile's WebView2 environment (same browser
     process), so it adds one light renderer briefly and nothing when idle.
-  - That window must never take focus: `focused(false)`, no taskbar entry,
-    and `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` set on it, plus
-    `SWP_NOACTIVATE` when showing it. Clicking Yes/No on a confirm notice
-    still works without pulling the game out of full screen. To check on
-    the PC with an exclusive full-screen game.
-  - If the full tile is open on that screen, no notice appears (its log
-    already shows it).
+  - That window must never take focus: Tauri's `focusable(false)` (to
+    verify that it sets `WS_EX_NOACTIVATE` on Windows; otherwise set it
+    ourselves before the first show), `WS_EX_TOOLWINDOW` for no taskbar
+    button, and shown with `SW_SHOWNOACTIVATE`. Expected: clicking Yes/No
+    on a confirm notice works without pulling the game out of full screen.
+    Verify on the PC with both a borderless and an exclusive full-screen
+    game.
+  - Rule: a notice is skipped only when the full tile is visible on the
+    screen the notice would go to. A full tile on screen 1 doesn't stop
+    notices on screen 2 (the game may be covering it).
   - With `fullscreen_scope = "same_monitor"` (default), a game on screen 1
-    doesn't pause the tile or the notices on screen 2.
+    doesn't pause the tile or the notices on screen 2. Notices are never
+    paused: they are rare, and showing them while you're in a game is the
+    point. When the tile itself is paused, it still asks Jarvis for
+    notices.
 
 ## Settings in the app (Aaron, 2026-12-17)
 
@@ -253,9 +266,9 @@ testing.
 - **How it is saved:** Jarvis owns the config. The tile sends
   `get_settings` / `set_setting` over the link; Jarvis checks the value
   against the same typed config (`jarvis/config.py`, unknown keys still
-  refused) and writes it. Hand edits keep working: the tile re-reads after
-  a change on disk. Comments in the file are kept (write with a TOML library
-  that preserves them).
+  refused) and writes it with `tomlkit`, which keeps the file's comments.
+  Hand edits keep working: Jarvis notices the file changed and sends the
+  tile fresh settings (the tile never reads files).
 - **No personal hardware in the design** (Aaron, 2026-12-17): the tile
   and its messages say "microphone", "speakers", "headphones", never a brand
   or model, since Jarvis may be packaged for friends with other gear. The
@@ -268,8 +281,9 @@ testing.
   named programs, not a shell.
 - **Testing:** every setting gets a unit test for load/validate/save and a
   round trip through the tile link; a UI test drives each settings page in
-  every layout and state; drag-to-dock is tested on one and two monitors
-  and at mixed DPI. These run in CI; the on-PC checks go in the verify list.
+  every layout and state. Those run in CI. Drag-to-dock on one and two
+  monitors, mixed DPI and notices over a full-screen game can't run on a
+  CI runner, so they go on the on-PC verify list.
 
 ## Build plan after Aaron picks a look
 
@@ -285,6 +299,12 @@ testing.
 
 ## Sources
 
+- Extended window styles (`WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`):
+  https://learn.microsoft.com/windows/win32/winmsg/extended-window-styles
+- `ShowWindow` and `SW_SHOWNOACTIVATE`:
+  https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-showwindow
+- Tauri `WebviewWindowBuilder` (`focusable`, `focused`, `skip_taskbar`):
+  https://docs.rs/tauri/latest/tauri/webview/struct.WebviewWindowBuilder.html
 - Microsoft, WebView2 performance:
   https://learn.microsoft.com/microsoft-edge/webview2/concepts/performance
 - `ICoreWebView2_19` (MemoryUsageTargetLevel):
