@@ -169,3 +169,27 @@ def test_old_sign_in_without_new_permissions_says_to_log_in_again():
     api.missing_scope = True
     with pytest.raises(ToolError, match="spotify login"):
         make(api).play_my_music("liked")
+
+
+def test_exact_title_and_artist_beats_spotifys_pick():
+    api = FakeSpotifyAPI()
+    jay = track("Dead Presidents II", "JAY-Z", "spotify:track:dp2")
+    cole = track("Dead Presidents", "J. Cole", "spotify:track:dp")
+    api.search_results = {"best_match": {"items": [jay]}, "tracks": {"items": [jay, cole]}}
+    hit = make(api).search("dead presidents j cole", "track")
+    assert hit["uri"] == "spotify:track:dp" and hit["by"] == "J. Cole"
+
+
+def test_exact_title_alone_beats_spotifys_pick():
+    api = FakeSpotifyAPI()
+    api.search_results = {
+        "best_match": {"items": [track("Middle Child (Remix)", "X")]},
+        "tracks": {"items": [track("Middle Child (Remix)", "X"), track("MIDDLE CHILD", "J. Cole", "spotify:track:mc")]},
+    }
+    assert make(api).search("middle child")["uri"] == "spotify:track:mc"
+
+
+def test_spotifys_pick_kept_when_nothing_matches_exactly():
+    api = FakeSpotifyAPI()
+    api.search_results = {"best_match": {"items": [artist("J. Cole")]}, "tracks": {"items": [track("Cole World", "Y")]}}
+    assert make(api).search("jay cole")["name"] == "J. Cole"

@@ -20,7 +20,7 @@ from typing import Any, Callable, Protocol
 
 import httpx
 
-from ..fuzzy import best_match
+from ..fuzzy import best_match, normalize
 from .base import Result, ToolError
 from .steam import default_opener
 
@@ -349,7 +349,7 @@ class Spotify:
                     break
         if not items:
             raise ToolError(f"I couldn't find {query} on Spotify.")
-        item = items[0]
+        item = _prefer_exact_title(query, items[0], data, types)
         by = ", ".join(a["name"] for a in item.get("artists", [])[:2])
         if item.get("type") == "playlist":
             by = (item.get("owner") or {}).get("display_name", "")
@@ -450,6 +450,32 @@ class Spotify:
         raise ToolError(f"Unknown listening question {kind!r}.")
 
 
+def _prefer_exact_title(query: str, picked: dict, data: dict, types: str) -> dict:
+    """Spotify's pick unless another top result is named exactly as said.
+
+    "dead presidents j cole" ranks Jay-Z's "Dead Presidents II" first; J. Cole's
+    "Dead Presidents" is in the results too, and its title (plus artist) is what was said.
+    """
+    q = normalize(query)
+
+    def said(item: dict) -> int:
+        """2 = title and an artist both said, 1 = title is the whole query, 0 = neither."""
+        name = normalize(item.get("name", ""))
+        if not name or f" {name} " not in f" {q} ":
+            return 0
+        rest = f" {q} ".replace(f" {name} ", " ", 1).strip()
+        if not rest:
+            return 1
+        artists = [normalize(a.get("name", "")) for a in item.get("artists", [])]
+        return 2 if any(a and (rest == a or rest.replace(" ", "") == a.replace(" ", "")) for a in artists) else 0
+
+    if said(picked):
+        return picked
+    candidates = [i for t in types.split(",") for i in ((data.get(f"{t}s") or {}).get("items") or [])[:5] if i]
+    best = max(candidates, key=said, default=None)
+    return best if best is not None and said(best) else picked
+
+
 def _song(track: dict) -> str:
     artist = ", ".join(a["name"] for a in track.get("artists", [])[:1])
     return f"{track.get('name', 'something')} by {artist}" if artist else track.get("name", "something")
@@ -477,10 +503,10 @@ def _wait_for_redirect(
                 self.send_response(404)
                 self.end_headers()
                 return
-            if q.get("state", [""])[0] != state:
-                result["error"] = "state mismatch"
-            elif "error" in q:
+            if "error" in q:  # Spotify's own reason (e.g. access_denied) beats a state check
                 result["error"] = q["error"][0]
+            elif q.get("state", [""])[0] != state:
+                result["error"] = "state mismatch"
             else:
                 result["code"] = q.get("code", [""])[0]
             ok = "code" in result
