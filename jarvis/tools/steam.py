@@ -10,9 +10,9 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 from ..fuzzy import best_match
 from .base import Result, ToolError
@@ -36,7 +36,8 @@ _ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
 
 def parse_vdf(text: str) -> dict:
     """Parse VDF text into nested dicts. Keys are kept as written."""
-    pos, stack = 0, [{}]
+    pos = 0
+    stack: list[dict] = [{}]
     key: str | None = None
     while pos < len(text):
         m = _TOKEN.match(text, pos)
@@ -142,7 +143,7 @@ def installed_games(steam_dir: Path) -> list[Game]:
 
 def default_opener(uri: str) -> None:
     if sys.platform == "win32":
-        os.startfile(uri)  # type: ignore[attr-defined]
+        os.startfile(uri)
     else:
         import webbrowser
 

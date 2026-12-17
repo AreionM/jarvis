@@ -22,9 +22,9 @@ class Result:
     data: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def done(cls, message: str, news: bool = False, **data: Any) -> "Result":
+    def done(cls, message: str, news: bool = False, **data: Any) -> Result:
         return cls(True, message, news=news, data=data)
 
     @classmethod
-    def failed(cls, message: str) -> "Result":
+    def failed(cls, message: str) -> Result:
         return cls(False, message, news=True)

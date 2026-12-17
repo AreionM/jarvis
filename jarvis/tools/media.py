@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import Callable
+from collections.abc import Callable
 
 from .base import Result, ToolError
 
@@ -23,7 +23,7 @@ def send_key(vk: int) -> None:
         raise ToolError("Media keys only work on Windows.")
     import ctypes
 
-    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    user32 = ctypes.windll.user32
     user32.keybd_event(vk, 0, _KEYEVENTF_EXTENDEDKEY, 0)
     user32.keybd_event(vk, 0, _KEYEVENTF_EXTENDEDKEY | _KEYEVENTF_KEYUP, 0)
 

@@ -11,7 +11,7 @@ import logging
 import queue
 import threading
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, Status, WakeWord, play_chime, record_command
 from .commandlog import CommandLog
@@ -139,7 +139,7 @@ class VoiceLoop:
                 silent_reads += 1
                 log.warning("No audio from the mic for 2 seconds. Is it muted or unplugged?")
                 if silent_reads >= 5:
-                    raise MicLost("No audio from the mic for 10 seconds.")
+                    raise MicLost("No audio from the mic for 10 seconds.") from None
                 continue
             if self.trigger.is_set():
                 self.trigger.clear()

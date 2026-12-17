@@ -6,12 +6,11 @@ import pytest
 from jarvis import voiceloop as vl
 from jarvis.audio import FRAME_SAMPLES
 from jarvis.commands import Outcome
-from jarvis.config import DEFAULT_CONFIG_PATH, load_config
+from jarvis.config import DEFAULT_CONFIG_PATH, PROJECT_ROOT, load_config
 from jarvis.replies import Reply, is_yes, plan
 from jarvis.router import Call
-from jarvis.config import PROJECT_ROOT
 from jarvis.startup import shortcut_spec
-from jarvis.tools import Result, Toolbox
+from jarvis.tools import Toolbox
 from jarvis.tools.apps import Apps
 from jarvis.tools.media import Media
 from jarvis.tools.voicemeeter import Voicemeeter

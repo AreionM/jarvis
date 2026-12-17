@@ -16,9 +16,9 @@ import re
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
-from typing import Callable
 
 from ..fuzzy import best_match
 from .base import Result, ToolError
@@ -72,14 +72,14 @@ def split_command(command: str) -> list[str]:
 def _spawn(args: list[str]) -> None:
     flags = 0
     if sys.platform == "win32":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     try:
         subprocess.Popen(args, creationflags=flags, close_fds=True)
     except OSError as e:
         if getattr(e, "winerror", None) != NEEDS_ADMIN:
             raise
         # The app asks for admin rights (HWiNFO does). Let Windows show its "allow" prompt.
-        os.startfile(args[0], "open", subprocess.list2cmdline(args[1:]))  # type: ignore[attr-defined]
+        os.startfile(args[0], "open", subprocess.list2cmdline(args[1:]))
 
 
 NEEDS_ADMIN = 740  # ERROR_ELEVATION_REQUIRED

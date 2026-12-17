@@ -16,7 +16,8 @@ import secrets
 import time
 import urllib.parse
 import webbrowser
-from typing import Any, Callable, Protocol
+from collections.abc import Callable
+from typing import Any, Protocol
 
 import httpx
 
@@ -383,7 +384,7 @@ class Spotify:
         # Always said aloud: it tells you what the search picked, in case it misheard.
         return Result.done(f"{prefix}Playing {label}", news=True, uri=hit["uri"], kind=hit["type"])
 
-    def _paged(self, path: str, params: dict, limit: int) -> list[dict]:
+    def _paged(self, path: str, params: dict | None, limit: int) -> list[dict]:
         out: list[dict] = []
         url: str | None = path
         while url and len(out) < limit:
