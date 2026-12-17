@@ -182,7 +182,7 @@ def fake_http(monkeypatch):
 def test_elevenlabs_request(fake_http):
     from jarvis.tts.elevenlabs import ElevenLabsEngine
 
-    audio, rate = ElevenLabsEngine("VID", speed=1.1).synthesize("hi")
+    audio, rate = ElevenLabsEngine("VID", speed=1.1, model="eleven_flash_v2_5").synthesize("hi")
     assert rate == 24000 and audio == pytest.approx([0, 0.5, -0.5])
     assert fake_http["url"].endswith("/v1/text-to-speech/VID")
     assert fake_http["params"] == {"output_format": "pcm_24000"}
@@ -246,3 +246,25 @@ def test_junk_voice_names_go_to_claude(text):
 
 def test_local_works_even_with_no_fallback():
     assert resolve("local", RepliesConfig(fallback="none")).engine == "piper"
+
+
+def test_elevenlabs_v4_speeds_up_locally(fake_http):
+    from jarvis.tts.elevenlabs import ElevenLabsEngine
+
+    audio, _ = ElevenLabsEngine("VID", speed=1.5, model="eleven_v4_turbo").synthesize("hi")
+    assert fake_http["json"]["model_id"] == "eleven_v4_turbo" and "voice_settings" not in fake_http["json"]
+    assert len(audio) <= 3
+
+
+def test_speed_up_shortens_and_keeps_pitch():
+    from jarvis.tts.stretch import speed_up
+
+    rate = 24000
+    t = np.arange(rate) / rate
+    tone = (0.5 * np.sin(2 * np.pi * 200 * t)).astype(np.float32)
+    fast = speed_up(tone, rate, 1.25)
+    assert abs(len(fast) - rate / 1.25) < 50
+    body = fast[2000:-2000]
+    crossings = np.count_nonzero(np.diff(np.signbit(body)))
+    assert crossings / 2 / (len(body) / rate) == pytest.approx(200, rel=0.03)
+    assert speed_up(tone, rate, 1.0) is tone
