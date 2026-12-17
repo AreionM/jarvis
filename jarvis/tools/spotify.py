@@ -11,6 +11,7 @@ import base64
 import hashlib
 import http.server
 import logging
+import random
 import secrets
 import time
 import urllib.parse
@@ -28,7 +29,14 @@ log = logging.getLogger(__name__)
 AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 API = "https://api.spotify.com/v1"
-SCOPES = "user-modify-playback-state user-read-playback-state playlist-read-private"
+SCOPES = (
+    "user-modify-playback-state user-read-playback-state playlist-read-private "
+    "user-library-read user-top-read user-read-recently-played"
+)
+RELOGIN = "Spotify needs a new sign-in for that. Run: uv run jarvis tool spotify login"
+# Spotify's names for time ranges, by what you'd say.
+PERIODS = {"month": "short_term", "half_year": "medium_term", "all_time": "long_term"}
+MAX_URIS = 100
 NOT_CONNECTED = "Spotify isn't connected yet. Run: uv run jarvis tool spotify login"
 
 
@@ -221,6 +229,9 @@ class Spotify:
             raise _NoDevice()
         if r.status_code == 403 and "PREMIUM" in reason.upper():
             raise ToolError("Spotify says this needs Premium.")
+        if r.status_code in (401, 403) and "scope" in reason.lower():
+            # Signed in before the library/history permissions were added.
+            raise ToolError(RELOGIN)
         raise ToolError("Spotify didn't accept that.")
 
     def devices(self) -> list[dict]:
@@ -311,17 +322,141 @@ class Spotify:
     def play_playlist(self, name: str, shuffle: bool = True) -> Result:
         title, pid = self.resolve_playlist(name)
         device_id, started = self._wake_device()
+        self._start(device_id, shuffle, {"context_uri": f"spotify:playlist:{pid}"})
+        if started:
+            return Result.done(f"Spotify wasn't open, so I started it. Playing {title}.", news=True, playlist=pid)
+        return Result.done(f"Playing {title}" + (", shuffled" if shuffle else ""), playlist=pid)
+
+    # -- search, library and history ---------------------------------------
+
+    def search(self, query: str, kind: str = "any") -> dict:
+        """Best match for a spoken query: {"type", "uri", "name", "by"}."""
+        types = {"any": "track,artist,album,playlist", "track": "track", "artist": "artist",
+                 "album": "album", "playlist": "playlist"}.get(kind)
+        if types is None:
+            raise ToolError(f"Unknown kind {kind!r}.")
+        data = self._check(
+            self._call("GET", "/search", params={"q": query, "type": types, "limit": 5, "best_match": "true"})
+        ).json()
+        items = list((data.get("best_match") or {}).get("items") or [])
+        if kind != "any":
+            items = [i for i in items if i and i.get("type") == kind]
+        if not items:  # no best match: take the top result of the first type that has one
+            for t in types.split(","):
+                found = [i for i in (data.get(f"{t}s") or {}).get("items") or [] if i]
+                if found:
+                    items = [found[0]]
+                    break
+        if not items:
+            raise ToolError(f"I couldn't find {query} on Spotify.")
+        item = items[0]
+        by = ", ".join(a["name"] for a in item.get("artists", [])[:2])
+        if item.get("type") == "playlist":
+            by = (item.get("owner") or {}).get("display_name", "")
+        return {"type": item["type"], "uri": item["uri"], "name": item.get("name", query), "by": by}
+
+    def _start(self, device_id: str, shuffle: bool, body: dict) -> None:
         self._check(
             self._call("PUT", "/me/player/shuffle", params={"state": str(shuffle).lower(), "device_id": device_id})
         )
-        body = {"context_uri": f"spotify:playlist:{pid}"}
         try:
             self._check(self._call("PUT", "/me/player/play", params={"device_id": device_id}, json=body))
         except _NoDevice:
             raise ToolError("Spotify lost its device. Try again.") from None
-        if started:
-            return Result.done(f"Spotify wasn't open, so I started it. Playing {title}.", news=True, playlist=pid)
-        return Result.done(f"Playing {title}" + (", shuffled" if shuffle else ""), playlist=pid)
+
+    def play_music(self, query: str, kind: str = "any", shuffle: bool = False, queue: bool = False) -> Result:
+        """Search and play (or queue) a song, artist, album or playlist."""
+        hit = self.search(query, kind)
+        label = f"{hit['name']} by {hit['by']}" if hit["by"] and hit["type"] in ("track", "album") else hit["name"]
+        if queue:
+            if hit["type"] != "track":
+                raise ToolError("I can only add single songs to the queue.")
+            device_id, _ = self._wake_device()
+            self._check(self._call("POST", "/me/player/queue", params={"uri": hit["uri"], "device_id": device_id}))
+            return Result.done(f"Added {label} to the queue", news=True, uri=hit["uri"])
+        device_id, started = self._wake_device()
+        if hit["type"] == "track":
+            self._start(device_id, False, {"uris": [hit["uri"]]})
+        else:
+            self._start(device_id, shuffle, {"context_uri": hit["uri"]})
+        prefix = "Spotify wasn't open, so I started it. " if started else ""
+        # Always said aloud: it tells you what the search picked, in case it misheard.
+        return Result.done(f"{prefix}Playing {label}", news=True, uri=hit["uri"], kind=hit["type"])
+
+    def _paged(self, path: str, params: dict, limit: int) -> list[dict]:
+        out: list[dict] = []
+        url: str | None = path
+        while url and len(out) < limit:
+            data = self._check(self._call("GET", url, params=params)).json()
+            out += [i for i in data.get("items", []) if i]
+            url, params = data.get("next"), None
+        return out[:limit]
+
+    def liked_tracks(self, limit: int = 200) -> list[dict]:
+        return [i["track"] for i in self._paged("/me/tracks", {"limit": 50}, limit) if i.get("track")]
+
+    def top(self, what: str, period: str = "month", limit: int = 50) -> list[dict]:
+        if what not in ("tracks", "artists"):
+            raise ToolError(f"Unknown top list {what!r}.")
+        return self._paged(f"/me/top/{what}", {"limit": min(limit, 50), "time_range": PERIODS[period]}, limit)
+
+    def recent_tracks(self, limit: int = 50) -> list[dict]:
+        data = self._check(self._call("GET", "/me/player/recently-played", params={"limit": min(limit, 50)})).json()
+        return [i["track"] for i in data.get("items", []) if i and i.get("track")]
+
+    def play_my_music(self, source: str, shuffle: bool = True) -> Result:
+        """Play from your own listening: liked songs, top tracks or recently played."""
+        if source == "liked":
+            tracks, label = self.liked_tracks(), "your liked songs"
+        elif source == "top":
+            tracks, label = self.top("tracks", "month"), "your top songs this month"
+        elif source == "recent":
+            tracks, label = self.recent_tracks(), "what you've been listening to"
+        else:
+            raise ToolError(f"Unknown source {source!r}.")
+        uris = list(dict.fromkeys(t["uri"] for t in tracks if t.get("uri")))
+        if not uris:
+            raise ToolError(f"I couldn't find any of {label}.")
+        if shuffle:
+            self._shuffle(uris)
+        device_id, started = self._wake_device()
+        # Shuffle the list ourselves and play it in that order, so the first song is random too.
+        self._start(device_id, False, {"uris": uris[:MAX_URIS]})
+        prefix = "Spotify wasn't open, so I started it. " if started else ""
+        return Result.done(f"{prefix}Playing {label}", news=bool(started), count=len(uris))
+
+    _shuffle = staticmethod(random.shuffle)
+
+    def listening(self, kind: str, period: str = "month") -> Result:
+        """A short spoken summary of your listening."""
+        if period not in PERIODS:
+            raise ToolError(f"Unknown period {period!r}.")
+        when = {"month": "lately", "half_year": "over the last six months", "all_time": "of all time"}[period]
+        if kind == "recent":
+            names = list(dict.fromkeys(_song(t) for t in self.recent_tracks(20)))[:3]
+            if not names:
+                return Result.done("I don't see anything you've played recently.", news=True)
+            return Result.done("Recently you played " + _and(names) + ".", news=True, items=names)
+        if kind == "top_artists":
+            names = [a["name"] for a in self.top("artists", period, 5)][:5]
+            if not names:
+                return Result.done("Spotify doesn't have top artists for you yet.", news=True)
+            return Result.done(f"Your top artists {when} are " + _and(names) + ".", news=True, items=names)
+        if kind == "top_tracks":
+            names = [_song(t) for t in self.top("tracks", period, 5)][:3]
+            if not names:
+                return Result.done("Spotify doesn't have top songs for you yet.", news=True)
+            return Result.done(f"Your top songs {when} are " + _and(names) + ".", news=True, items=names)
+        raise ToolError(f"Unknown listening question {kind!r}.")
+
+
+def _song(track: dict) -> str:
+    artist = ", ".join(a["name"] for a in track.get("artists", [])[:1])
+    return f"{track.get('name', 'something')} by {artist}" if artist else track.get("name", "something")
+
+
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 class _NoDevice(ToolError):

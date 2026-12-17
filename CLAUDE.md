@@ -60,7 +60,7 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/tools/__init__.py` | `Toolbox`: builds each tool lazily, dispatches by name, and holds the Claude tool definitions |
 | `jarvis/tools/steam.py` | VDF parser, library scan, `steam://rungameid/<id>` |
 | `jarvis/tools/media.py` | Media keys via `keybd_event`; play/pause checks Spotify's state first when it can |
-| `jarvis/tools/spotify.py` | PKCE sign-in (loopback server on 127.0.0.1:8888), playlists, now playing, starting the app when no device |
+| `jarvis/tools/spotify.py` | PKCE sign-in (loopback server on 127.0.0.1:8888), playlists, now playing, starting the app when no device, search (songs/artists/albums/playlists, queue), liked songs, top lists, recently played |
 | `jarvis/tools/voicemeeter.py` | `voicemeeterlib` behind a two-method `Mixer` interface (get/set by parameter name) |
 | `jarvis/tools/apps.py` | `[apps]` whitelist; open without a shell, close with `taskkill /IM` (no `/F`) |
 | `jarvis/tools/assistant.py` | Sleep/wake and reply mode |
@@ -132,6 +132,12 @@ Design notes for phase 3 as built:
 **Spotify specifics:**
 - Auth with **PKCE** (Client ID only, no client secret). Redirect URI `http://127.0.0.1:8888/callback` (Spotify no longer accepts `localhost`). Scopes: `user-modify-playback-state user-read-playback-state playlist-read-private`. Store the refresh token in Credential Manager, not a cache file.
 - Since Spotify's November 2024 API change, new apps **can't read** Spotify-owned playlists like Discover Weekly, but can still **play** them by ID. The ID goes in `[spotify.playlists]`.
+
+**Music search and listening history (added 2026-12-17):**
+- Tools `play_music(query, kind, shuffle, queue)`, `play_my_music(source liked|top|recent, shuffle)`, `my_listening(kind recent|top_artists|top_tracks, period month|half_year|all_time)`. Fast path: "play my liked songs" and similar.
+- Extra scopes `user-library-read user-top-read user-read-recently-played`. A token from before that gets "Insufficient client scope"; Jarvis then says to run `spotify login` again.
+- Spotify's 2026 API limits: search `limit` is at most 10 (we use 5) and takes `best_match=true`, which returns at most one item in `best_match.items`; we fall back to the first result of the first type. One play request takes at most 100 track URIs, so liked songs are shuffled locally and the first 100 are played (Spotify's own shuffle is turned off so the first song is random too). Recommendations, related artists and audio features are gone for new apps, so there is no "play something like X".
+- Search results are always spoken ("Playing X by Y") so a mishearing is obvious. CLI: `jarvis tool spotify search|mine|stats` (`search --dry-run` only shows the pick).
 
 ## Verify phase 4 (on the PC)
 

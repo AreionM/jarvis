@@ -22,7 +22,8 @@ def test_definitions_are_valid_and_narrow():
     defs = box().definitions()
     names = [d["name"] for d in defs]
     assert names == [
-        "launch_game", "media", "play_playlist", "now_playing", "set_volume", "mute", "output",
+        "launch_game", "media", "play_playlist", "now_playing", "play_music", "play_my_music",
+        "my_listening", "set_volume", "mute", "output",
         "open_app", "close_app", "assistant",
     ]
     for d in defs:
@@ -52,3 +53,25 @@ def test_run_dispatches_and_turns_errors_into_spoken_failures():
 def test_close_app_through_toolbox_asks_first():
     r = box().run("close_app", {"name": "notepad"})
     assert r.needs_confirmation
+
+
+def test_music_tools_dispatch_to_spotify():
+    from jarvis.tools.spotify import Spotify
+
+    from .fakes import FakeSpotifyAPI, MemoryStore, artist
+
+    api = FakeSpotifyAPI()
+    api.devices = [{"id": "pc1", "name": "PC", "type": "Computer", "is_active": True, "is_restricted": False}]
+    api.search_results = {"best_match": {"items": [artist("J. Cole")]}}
+    api.top_artists = [artist("J. Cole")]
+    sp = Spotify(playlists={}, store=MemoryStore(spotify_client_id="c", spotify_refresh_token="r"),
+                 http=api.client(), opener=lambda u: None, sleep=lambda s: None)
+    b = box(spotify=sp)
+    assert b.run("play_music", {"query": "j cole", "kind": "artist", "shuffle": True, "queue": False}).message == (
+        "Playing J. Cole"
+    )
+    assert b.run("my_listening", {"kind": "top_artists", "period": "month"}).message == (
+        "Your top artists lately are J. Cole."
+    )
+    r = b.run("play_my_music", {"source": "liked", "shuffle": True})
+    assert not r.ok and "liked songs" in r.message

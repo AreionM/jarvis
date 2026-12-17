@@ -25,6 +25,8 @@ Do what the command asks by calling the tools. Rules:
 - Several actions in one command means several tool calls, in the order spoken.
 - Volume words: "a bit" is about 2 dB, "turn it down" about 3 dB, "a lot" about 10 dB. "Game", "PC", "Discord" \
 and "everything" mean pc_audio; "music" or "Spotify" mean music. "Mute me" means the mic.
+- Music: one of the user's own playlists by name -> play_playlist; any other song, artist or album -> play_music; \
+their liked songs, favourites or recent plays -> play_my_music; questions about their listening -> my_listening.
 - If the command is cut off or makes no sense, reply "Didn't catch that." without calling a tool.
 - Never ask follow-up questions. Never explain. Replies are spoken aloud, so keep any text under 15 words, \
 plain words, no lists or markdown."""

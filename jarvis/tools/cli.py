@@ -32,6 +32,17 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sp.add_parser("play", help="play a playlist")
     p.add_argument("name")
     p.add_argument("--in-order", action="store_true", help="don't shuffle")
+    p = sp.add_parser("search", help="search Spotify and play (or --queue) the best match")
+    p.add_argument("query")
+    p.add_argument("--kind", default="any", choices=["any", "track", "artist", "album", "playlist"])
+    p.add_argument("--shuffle", action="store_true")
+    p.add_argument("--queue", action="store_true")
+    p.add_argument("--dry-run", action="store_true", help="only show what it would pick")
+    p = sp.add_parser("mine", help="play your liked songs, top songs or recent plays")
+    p.add_argument("source", choices=["liked", "top", "recent"])
+    p = sp.add_parser("stats", help="your recent plays, top artists or top songs")
+    p.add_argument("kind", choices=["recent", "top_artists", "top_tracks"])
+    p.add_argument("--period", default="month", choices=["month", "half_year", "all_time"])
 
     vm = groups.add_parser("vm", help="Voicemeeter").add_subparsers(dest="action", required=True)
     vm.add_parser("status", help="show gain and mute for each configured channel")
@@ -98,6 +109,17 @@ def run(cfg: Config, args: argparse.Namespace, box: Toolbox | None = None) -> in
                 return 0
             if args.action == "now":
                 return _show(box.run("now_playing"))
+            if args.action == "search":
+                if args.dry_run:
+                    hit = sp.search(args.query, args.kind)
+                    print(f"{hit['type']}: {hit['name']}" + (f" by {hit['by']}" if hit["by"] else "") + f"  ({hit['uri']})")
+                    return 0
+                return _show(box.run("play_music", {"query": args.query, "kind": args.kind,
+                                                    "shuffle": args.shuffle, "queue": args.queue}))
+            if args.action == "mine":
+                return _show(box.run("play_my_music", {"source": args.source, "shuffle": True}))
+            if args.action == "stats":
+                return _show(box.run("my_listening", {"kind": args.kind, "period": args.period}))
             return _show(box.run("play_playlist", {"name": args.name, "shuffle": not args.in_order}))
 
         if args.group == "vm":

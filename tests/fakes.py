@@ -34,6 +34,15 @@ class FakeMixer:
         self.log.append((param, value))
 
 
+def track(name: str, artist: str, uri: str | None = None) -> dict:
+    return {"type": "track", "name": name, "uri": uri or f"spotify:track:{name.lower().replace(' ', '')}",
+            "artists": [{"name": artist}]}
+
+
+def artist(name: str) -> dict:
+    return {"type": "artist", "name": name, "uri": f"spotify:artist:{name.lower().replace(' ', '')}"}
+
+
 class FakeSpotifyAPI:
     """Just enough of accounts.spotify.com and api.spotify.com for the tests."""
 
@@ -46,6 +55,12 @@ class FakeSpotifyAPI:
         self.reject_token = 0  # number of 401s to return before accepting
         self.devices_after_launch: list[dict] | None = None
         self.launched = False
+        self.search_results: dict = {}  # what GET /search returns
+        self.liked: list[dict] = []
+        self.top_tracks: list[dict] = []
+        self.top_artists: list[dict] = []
+        self.recent: list[dict] = []
+        self.missing_scope = False  # answer library/history calls with "Insufficient client scope"
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = request.url
@@ -73,6 +88,25 @@ class FakeSpotifyAPI:
             if self.current is None:
                 return httpx.Response(204)
             return httpx.Response(200, json=self.current)
+        if path == "/search":
+            return httpx.Response(200, json=self.search_results)
+        if path in ("/me/tracks", "/me/top/tracks", "/me/top/artists", "/me/player/recently-played"):
+            if self.missing_scope:
+                return httpx.Response(403, json={"error": {"status": 403, "message": "Insufficient client scope"}})
+            if path == "/me/tracks":
+                offset = int(url.params.get("offset", 0))
+                page = self.liked[offset : offset + 50]
+                more = offset + 50 < len(self.liked)
+                nxt = f"https://api.spotify.com/v1/me/tracks?offset={offset + 50}&limit=50" if more else None
+                return httpx.Response(200, json={"items": [{"track": t} for t in page], "next": nxt})
+            if path == "/me/player/recently-played":
+                return httpx.Response(200, json={"items": [{"track": t} for t in self.recent], "next": None})
+            items = self.top_tracks if path.endswith("tracks") else self.top_artists
+            return httpx.Response(200, json={"items": items, "next": None})
+        if path == "/me/player/queue":
+            if not self.devices:
+                return httpx.Response(404, json={"error": {"status": 404, "reason": "NO_ACTIVE_DEVICE"}})
+            return httpx.Response(204)
         if path == "/me/playlists":
             return httpx.Response(200, json={"items": self.playlists, "next": None})
         if path in ("/me/player", "/me/player/shuffle", "/me/player/play"):

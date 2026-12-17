@@ -29,6 +29,8 @@ def test_clean_strips_wake_word_and_politeness():
         ("put it on the speakers", Call("output", {"where": "speakers"})),
         ("switch to both", Call("output", {"where": "both"})),
         ("what's playing", Call("now_playing", {})),
+        ("play my liked songs", Call("play_my_music", {"source": "liked", "shuffle": True})),
+        ("shuffle my likes", Call("play_my_music", {"source": "liked", "shuffle": True})),
         ("go to sleep", Call("assistant", {"action": "sleep"})),
         ("wake up", Call("assistant", {"action": "wake"})),
         ("quiet mode", Call("assistant", {"action": "quiet"})),
@@ -41,7 +43,7 @@ def test_fast_path(text, call):
 
 @pytest.mark.parametrize(
     "text",
-    ["launch helldivers", "play discover weekly", "skip this and turn it up", "stop listening to my mic",
+    ["launch helldivers", "play discover weekly", "play j cole", "play songs like my liked songs", "skip this and turn it up", "stop listening to my mic",
      "mute discord for a bit", "", "um"],
 )
 def test_anything_more_goes_to_claude(text):
