@@ -109,7 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--quick", action="store_true", help="skip Whisper")
     p.add_argument("--log", action="store_true", help="instead, summarise timings of real commands")
     p = sub.add_parser("clips", help="record your own voice clips (kept on this PC) for testing the wake word")
-    p.add_argument("action", choices=["record", "list"])
+    p.add_argument("action", choices=["record", "ambient", "list"])
+    p.add_argument("--minutes", type=float, default=5.0, help="ambient: how long to record")
     p.add_argument("--room", action="store_true",
                    help="record everything from where you'd really call out in your room (far-field)")
     p.add_argument("--wake", type=int, default=24, help="wake-word takes to record")
@@ -155,6 +156,18 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{kind:<9}{sum(c.kind == kind for c in found)} clips")
             return 0
         cfg = load_config(args.config)
+        if args.action == "ambient":
+            from .audio import MicStream
+
+            print(f"Recording {args.minutes:g} minutes. Do what you normally do at the PC: talk, read aloud, "
+                  "play, sit quietly. Just never say 'Jarvis'. Ctrl+C stops early (what's recorded is kept).")
+            try:
+                with MicStream(cfg.audio.input_device) as mic:
+                    n = clips.record_ambient(mic, args.minutes * 60)
+            except KeyboardInterrupt:
+                n = -1
+            print(f"Saved ambient clips in {clips.CLIPS_DIR}." if n != -1 else "Stopped.")
+            return 0
         plan = clips.session_plan(args.wake, args.other, args.commands, room=args.room)
         clips.record_session(plan, cfg.audio.input_device)
         return 0

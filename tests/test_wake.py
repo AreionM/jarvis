@@ -281,13 +281,24 @@ def burst(seconds, level=3000, seed=0):
     return (np.random.default_rng(seed).normal(0, level, int(16000 * seconds))).astype(np.int16)
 
 
+def test_false_wakes_are_counted_once_per_burst():
+    from jarvis.wake_tools import count_false_wakes
+
+    curve = np.array([0.1, 0.9, 0.95, 0.9, 0.1] + [0.1] * 30 + [0.99] + [0.1] * 5)
+    assert count_false_wakes([curve], 0.5) == 2  # two bursts, not four crossings
+    assert count_false_wakes([curve, curve], 0.5) == 4
+    assert count_false_wakes([curve], 0.995) == 0
+
+
 def test_choose_threshold_takes_the_lowest_one_within_the_false_limit():
     from jarvis.wake_tools import choose_threshold
 
-    t, rec, fal = choose_threshold([0.9, 0.8, 0.95, 0.7], [0.1, 0.2, 0.45, 0.3], max_false=0.0)
-    assert t == 0.5 and rec == 1.0 and fal == 0.0
-    t, rec, fal = choose_threshold([0.9], [0.99, 0.99], max_false=0.0)
-    assert t == 0.95 and fal == 1.0  # nothing works; the caller refuses to install
+    curve = np.array([0.1] * 40 + [0.6] + [0.1] * 40 + [0.9] + [0.1] * 40)  # one blip at 0.6, one at 0.9
+    t, rec, per_hour = choose_threshold([0.99, 0.97], [curve], seconds=1800, max_per_hour=2.0)
+    assert t == 0.65 and rec == 1.0 and per_hour == pytest.approx(2.0)  # only the 0.9 blip crosses
+    loud = np.array([0.1] * 40 + [0.99] + [0.1] * 40)
+    t, rec, per_hour = choose_threshold([0.99], [loud], seconds=60, max_per_hour=1.0)
+    assert t == 0.95 and per_hour > 1.0  # nothing is quiet enough; the caller refuses to install
 
 
 def test_clip_windows_find_the_speech():
@@ -307,8 +318,9 @@ def test_personal_dataset_labels_windows_by_role(tmp_path, monkeypatch):
     clipmod.write_wav(tmp_path / "other" / "1.wav", burst(1.5, seed=2))
     clips = [clipmod.Clip("wake/1.wav", "wake", "hey Jarvis"), clipmod.Clip("other/1.wav", "other", "chat")]
     cfg = load_config(DEFAULT_CONFIG_PATH)
-    data = personal_dataset(cfg, clips, n_aug=1)
-    assert data["pos"] and data["hard"] and data["neg"] and data["other"]
+    data, seconds = personal_dataset(cfg, clips, n_aug=1)
+    assert data["pos"] and data["hard"] and data["neg"] and data["other"] and data["other_eval"]
+    assert seconds[1] == pytest.approx(1.5) and {c for c, _ in data["other_eval"]} == {1}
     assert {c for c, _ in data["pos"]} == {0} and {c for c, _ in data["other"]} == {1}
 
 
@@ -326,8 +338,42 @@ def test_personal_training_refuses_when_it_cannot_tell_wake_clips_from_noise(tmp
         clips.append(clipmod.Clip(f"other/{i}.wav", "other", "hey Travis" if i == 0 else "chat"))
     messages = []
     ok = wake_tools.train_personal(load_config(DEFAULT_CONFIG_PATH), clips, messages.append, folds=2)
-    assert ok is False or (tmp_path / "personal.npz").exists()  # either refused, or installed with its gates met
-    assert any("Held-out clips" in m for m in messages)
+    assert ok is False and not (tmp_path / "personal.npz").exists()
+    assert any("clips ambient" in m for m in messages)  # too little other audio to measure false wakes
+
+
+def test_personal_training_runs_the_held_out_check_with_enough_other_audio(tmp_path, monkeypatch):
+    from jarvis import wake_tools
+
+    monkeypatch.setattr(clipmod, "CLIPS_DIR", tmp_path)
+    monkeypatch.setattr(wake_tools, "PERSONAL_HEAD", tmp_path / "personal.npz")
+    monkeypatch.setattr(wake_tools, "MIN_OTHER_SECONDS", 30.0)  # keep the test quick
+    clips = []
+    for i in range(20):
+        clipmod.write_wav(tmp_path / "wake" / f"{i}.wav", burst(0.8, seed=i))
+        clips.append(clipmod.Clip(f"wake/{i}.wav", "wake", "Jarvis"))
+    for i in range(5):
+        clipmod.write_wav(tmp_path / "other" / f"{i}.wav", burst(0.8, seed=50 + i))
+        clips.append(clipmod.Clip(f"other/{i}.wav", "other", "chat"))
+    clipmod.write_wav(tmp_path / "other" / "9.wav", burst(40.0, level=300, seed=9))
+    clips.append(clipmod.Clip("other/9.wav", "other", "ambient"))
+    messages = []
+    ok = wake_tools.train_personal(load_config(DEFAULT_CONFIG_PATH), clips, messages.append, folds=2)
+    text = "\n".join(messages)
+    assert "false wakes" not in text or "times an hour" in text
+    assert any("Held-out clips" in m and "times an hour" in m for m in messages)
+    assert ok == (tmp_path / "personal.npz").exists()
+
+
+def test_ambient_recording_saves_ten_second_chunks_as_other_clips(tmp_path):
+    class FakeMic:
+        def read(self):
+            return np.full(FRAME_SAMPLES, 100, np.int16)
+
+    saved = clipmod.record_ambient(FakeMic(), 25.0, tmp_path, out=lambda m: None)
+    found = clipmod.load_manifest(tmp_path)
+    assert saved == 3 and [c.kind for c in found] == ["other"] * 3 and {c.text for c in found} == {"ambient"}
+    assert 24 < sum(len(clipmod.read_wav(c.path(tmp_path))) for c in found) / 16000 < 26
 
 
 def test_personal_training_needs_other_speech_clips(tmp_path, monkeypatch):
