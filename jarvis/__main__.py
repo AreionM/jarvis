@@ -98,7 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("devices", help="list microphones")
     sub.add_parser("wake-test", help="show live wake-word scores")
     sub.add_parser("listen", help="the voice loop: wake word, record, transcribe, act")
-    sub.add_parser("run", help="the voice loop with a tray icon and no console (what starts at logon)")
+    p = sub.add_parser("run", help="the voice loop with a tray icon and no console (what starts at logon); restarts itself if it crashes")
+    p.add_argument("--no-restart", action="store_true", help="don't restart after a crash (used by the watchdog itself)")
     p = sub.add_parser("startup", help="start Jarvis when you log on to Windows")
     p.add_argument("action", choices=["install", "remove", "status"])
     p = sub.add_parser("voice", help="the spoken-reply voice (download, test, set, list, compare)")
@@ -239,10 +240,13 @@ def main(argv: list[str] | None = None) -> int:
         print(bench.format_result(result, previous))
         return 1 if result.over_budget() else 0
     if args.command == "run":
+        if not args.no_restart:
+            from .supervisor import child_command, supervise
+
+            return supervise(child_command(args.config))
         from .tray import run_tray
 
-        run_tray(cfg)
-        return 0
+        return run_tray(cfg)
     if args.command == "do":
         from .commandlog import CommandLog
         from .commands import CommandHandler
