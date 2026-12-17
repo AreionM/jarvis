@@ -94,6 +94,21 @@ redirect_uri = "http://127.0.0.1:8888/callback"
 # Give an app other names with also = ["nickname", ...].
 # notepad = "notepad.exe"
 # discord = { open = "%LOCALAPPDATA%/Discord/Update.exe --processStart Discord.exe", process = "Discord.exe" }
+# Apps that need admin rights (HWiNFO) show a Windows "allow" prompt when opened.
+discord = { open = '"%LOCALAPPDATA%\Discord\Update.exe" --processStart Discord.exe', process = "Discord.exe" }
+spotify = '"%APPDATA%\Spotify\Spotify.exe"'
+steam = '"A:\Program Files (x86)\Steam\Steam.exe"'
+firefox = { open = '"%ProgramFiles%\Mozilla Firefox\firefox.exe"', also = ["browser"] }
+medal = '"%LOCALAPPDATA%\Medal\current\Medal.exe"'
+"stream deck" = '"A:\Programs\Elgato\StreamDeck\StreamDeck.exe"'
+voicemeeter = '"%ProgramFiles(x86)%\VB\Voicemeeter\voicemeeterpro.exe"'
+curseforge = '"%LOCALAPPDATA%\Programs\CurseForge Windows\CurseForge.exe"'
+r2modman = { open = '"A:\Programs\r2modman\r2modman.exe"', also = ["mod manager"] }
+opera = { open = '"%LOCALAPPDATA%\Programs\Opera GX\opera.exe"', also = ["opera gx"] }
+"notepad plus plus" = { open = '"%ProgramFiles%\Notepad++\notepad++.exe"', also = ["notepad++", "notepad"] }
+"task manager" = "taskmgr.exe"
+hwinfo = { open = '"A:\Programs\HWiNFO64\HWiNFO64.EXE"', also = ["hardware monitor", "system monitor", "temps", "device monitor"] }
+wiztree = { open = '"C:\Programs\WizTree\WizTree64.exe"', also = ["disk space", "storage"] }
 
 [games.aliases]
 # Nickname = installed Steam game name.
