@@ -24,6 +24,21 @@ class WakeConfig:
     threshold: float = 0.5
     cooldown_s: float = 1.5
     chime: bool = True
+    # Also wake on "Jarvis" alone (an extra small detector), with its own threshold.
+    bare_jarvis: bool = False
+    bare_threshold: float = 0.5
+    # After `jarvis wake train`: a wake must also sound like you.
+    verifier: bool = True
+    verifier_threshold: float = 0.5
+    # Frames (80 ms) to wait for the score to peak before deciding.
+    peak_frames: int = 2
+
+    def __post_init__(self) -> None:
+        for name in ("threshold", "bare_threshold", "verifier_threshold"):
+            if not 0 < getattr(self, name) < 1:
+                raise ValueError(f"wake.{name} must be between 0 and 1")
+        if not 0 <= self.peak_frames <= 5:
+            raise ValueError("wake.peak_frames should be 0 to 5")
 
 
 @dataclass

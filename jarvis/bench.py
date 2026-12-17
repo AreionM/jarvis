@@ -105,14 +105,15 @@ def run_bench(cfg: Config, quick: bool = False, out: Callable[[str], None] = pri
     """Loads the real models. quick skips Whisper (no download needed)."""
     import psutil
 
-    from .audio import SpeechDetector, WakeWord
+    from .audio import SpeechDetector
     from .router import fast_path
+    from .wake import from_config
 
     res = BenchResult()
     proc = psutil.Process()
     t0 = time.perf_counter()
     out("Loading wake word and speech detector...")
-    wake = WakeWord(cfg.wake.model, cfg.wake.threshold, cfg.wake.cooldown_s)
+    wake = from_config(cfg.wake)
     vad = SpeechDetector(cfg.record.vad_threshold)
     stt = None
     if not quick:

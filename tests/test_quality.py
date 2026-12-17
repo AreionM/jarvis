@@ -11,6 +11,7 @@ from jarvis.config import DEFAULT_CONFIG_PATH, load_config
 from jarvis.timing import Stopwatch
 from jarvis.tools import Toolbox
 from jarvis.tools.media import Media
+from jarvis.wake import Detection
 
 from .test_feedback import FakeMic, FakeSTT, loop  # noqa: F401  (fixture)
 
@@ -48,7 +49,7 @@ def test_voice_command_logs_every_stage(loop):  # noqa: F811
     written = []
     loop.handler.commands = type("Log", (), {"write": lambda self, **kw: written.append(kw)})()
     loop.stt = FakeSTT("turn it down")
-    loop._command(FakeMic(), 0.9)
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     assert len(written) == 1
     t = written[0]["timings"]
     assert {"record", "stt", "tools", "after_speech", "reply", "total"} <= set(t)
@@ -62,7 +63,7 @@ def test_no_speech_is_logged_with_timings(loop):  # noqa: F811
     loop.commands = type("Log", (), {"write": lambda self, **kw: written.append(kw)})()
     loop.vad.is_speech = lambda frame: False
     loop.cfg.record.start_timeout_s = 0.4
-    loop._command(FakeMic(), 0.5)
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.5, 0.5))
     assert written[0]["outcome"] == "no_speech" and "record" in written[0]["timings"]
 
 
@@ -137,7 +138,7 @@ def test_confirmed_close_logs_command_then_answer(loop):  # noqa: F811
     loop.commands = loop.handler.commands
     loop.handler._brain = type("B", (), {"decide": lambda self, t: Decision(calls=[Call("close_app", {"name": "notepad"})])})()
     loop.stt = FakeSTT("close notepad", "yes")
-    loop._command(FakeMic(), 0.9)
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     assert [w["route"] for w in written] == ["claude", "confirm"]
     assert "brain" in written[0]["timings"] and written[1]["ok"] is True
 

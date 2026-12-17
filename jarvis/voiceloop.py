@@ -13,7 +13,7 @@ import threading
 from collections.abc import Callable
 
 from . import commandlog
-from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, Status, WakeWord, play_chime, record_command
+from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, Status, play_chime, record_command
 from .commandlog import CommandLog
 from .commands import CommandHandler, Outcome
 from .config import Config
@@ -21,6 +21,7 @@ from .replies import is_yes, plan
 from .speech import Speaker
 from .timing import Stopwatch
 from .tools import Toolbox
+from .wake import Detection, from_config
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +77,11 @@ class VoiceLoop:
         self.out("Loading models (the first run downloads the speech model, about 250 MB)...")
         from .stt import Transcriber
 
-        self.wake = WakeWord(self.cfg.wake.model, self.cfg.wake.threshold, self.cfg.wake.cooldown_s)
+        self.wake = from_config(self.cfg.wake)
+        self.wake.on_reject = lambda phrase, peak, v: self.commands.write(
+            outcome="wake_rejected", wake_phrase=phrase, wake_score=round(peak, 3), wake_verifier=round(v, 3))
+        if self.cfg.wake.verifier and self.wake.verifier is None:
+            self.out("Any voice can wake Jarvis. To make it yours: uv run jarvis wake train")
         self.vad = SpeechDetector(self.cfg.record.vad_threshold)
         self.stt = Transcriber(self._stt_config())
         if not self.speaker.available():
@@ -142,17 +147,19 @@ class VoiceLoop:
                 if silent_reads >= 5:
                     raise MicLost("No audio from the mic for 10 seconds.") from None
                 continue
+            detection: Detection | None
             if self.trigger.is_set():
                 self.trigger.clear()
-                score = None
+                detection = None
             elif self.listening_muted:
+                self.wake.reset()  # drop any half-decided wake from before the mute
                 continue
             else:
-                score = self.wake.detect(frame)
-                if score is None:
+                detection = self.wake.detect(frame)
+                if detection is None:
                     continue
             try:
-                self._command(mic, score)
+                self._command(mic, detection)
             except Exception:
                 # One bad command must never stop Jarvis.
                 log.exception("Command failed")
@@ -164,25 +171,35 @@ class VoiceLoop:
             if mic.dropped_frames:
                 log.debug("Dropped %d mic frames so far", mic.dropped_frames)
 
-    def _record(self, mic: MicStream, start_timeout_s: float | None = None):
+    def _record(self, mic: MicStream, start_timeout_s: float | None = None, preroll=None):
         r = self.cfg.record
         endpointer = Endpointer(FRAME_S, start_timeout_s or r.start_timeout_s, r.end_silence_s, r.max_s)
         with self._discord_mic_muted():
-            return record_command(mic, self.vad, endpointer)
+            return record_command(mic, self.vad, endpointer, preroll=preroll)
 
-    def _command(self, mic: MicStream, score: float | None) -> None:
+    def _command(self, mic: MicStream, detection: Detection | None) -> None:
+        """detection is None for push-to-talk."""
         self._set_state("working")
         sw = Stopwatch()
         if self.cfg.wake.chime:
             play_chime("wake")
-        self.out(f"[{'hotkey' if score is None else f'wake {score:.2f}'}] listening...")
-        wake_score = None if score is None else round(score, 3)
+        if detection is None:
+            self.out("[hotkey] listening...")
+            wake: dict = {"wake_score": None}
+        else:
+            v = "" if detection.verifier is None else f", voice {detection.verifier:.2f}"
+            self.out(f"[wake {detection.phrase} {detection.peak:.2f}{v}] listening...")
+            # wake_score is the peak (what `jarvis tune wake` uses); wake_first the frame that crossed.
+            wake = {"wake_score": round(detection.peak, 3), "wake_first": round(detection.score, 3),
+                    "wake_phrase": detection.phrase}
+            if detection.verifier is not None:
+                wake["wake_verifier"] = round(detection.verifier, 3)
 
         with sw.stage("record"):
-            rec = self._record(mic)
+            rec = self._record(mic, preroll=detection.frames if detection else None)
         if rec.status is Status.NO_SPEECH:
             self.out("  (no command heard)\n")
-            self.commands.write(wake_score=wake_score, outcome="no_speech", timings=sw.as_dict())
+            self.commands.write(**wake, outcome="no_speech", timings=sw.as_dict())
             return
 
         with sw.stage("stt"):
@@ -202,7 +219,7 @@ class VoiceLoop:
                 self.respond(outcome)
         finally:
             self.handler.log(
-                outcome, ts=ts, wake_score=wake_score, audio_s=round(rec.seconds, 2), stt_s=round(stt_s, 3),
+                outcome, ts=ts, **wake, audio_s=round(rec.seconds, 2), stt_s=round(stt_s, 3),
                 ended=rec.status.value, timings=sw.as_dict(),
             )
         if outcome.pending:

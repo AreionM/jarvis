@@ -11,6 +11,18 @@ model = "hey_jarvis"
 # 0-1. Raise it if Jarvis wakes by itself; lower it if it misses you.
 # `uv run jarvis wake-test` shows live scores to help pick a value.
 threshold = 0.35
+# Also wake on plain "Jarvis" (no "hey"), with its own detector. On a test with 28
+# synthetic voices this raised plain "Jarvis" from ~70% to ~93%, at the cost of a few
+# more false wakes. Turn it off if it wakes too often.
+bare_jarvis = true
+bare_threshold = 0.6
+# Once you've run `uv run jarvis wake train` (needs clips from `jarvis clips record`),
+# a wake must also sound like you. Does nothing until then.
+verifier = true
+verifier_threshold = 0.5
+# After the wake word first crosses its threshold, Jarvis waits this many 80 ms frames
+# for the score to peak, then decides (and shows the peak, not the first frame).
+peak_frames = 2
 # Seconds to ignore the wake word after a command, so one "hey jarvis"
 # can't trigger twice.
 cooldown_s = 1.5

@@ -11,3 +11,7 @@ models/
 *.tflite
 *.bin
 .pytest_cache/
+
+# Your own voice recordings (jarvis clips record): never commit
+clips/
+*.wav

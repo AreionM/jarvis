@@ -7,10 +7,10 @@ from jarvis.audio import (
     Endpointer,
     InputDevice,
     Status,
-    WakeWord,
     pick_device,
     record_command,
 )
+from jarvis.wake import WakeWord
 
 
 def run(endpointer, pattern):

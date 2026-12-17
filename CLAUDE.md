@@ -40,7 +40,7 @@ Only one copy may run at a time: quit the tray app before running `jarvis listen
 
 ```
 mic (Fifine, 16 kHz, 80 ms frames)
-  -> openWakeWord "hey_jarvis"            jarvis/audio.py  WakeWord
+  -> openWakeWord "hey_jarvis" (+ bare Jarvis)  jarvis/wake.py   WakeWord
   -> record until quiet (Silero VAD)      jarvis/audio.py  SpeechDetector, Endpointer, record_command
   -> faster-whisper on CPU                jarvis/stt.py    Transcriber
   -> fast-path router, else Claude tool call  jarvis/router.py, jarvis/brain.py, jarvis/commands.py
@@ -53,7 +53,7 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | --- | --- |
 | `config.toml` | Every setting. Unknown keys raise an error (catches typos) |
 | `jarvis/config.py` | Typed config loading |
-| `jarvis/audio.py` | Mic stream (prefers WASAPI with auto-convert, then MME), wake word with cooldown, VAD, endpointing, chimes |
+| `jarvis/audio.py` | Mic stream (prefers WASAPI with auto-convert, then MME), VAD, endpointing, recording, chimes |
 | `jarvis/stt.py` | faster-whisper wrapper; vocabulary list passed as `initial_prompt` |
 | `jarvis/listen.py` | `listen` loop and `wake-test` |
 | `jarvis/creds.py` | Keys in Windows Credential Manager via `keyring` (service `jarvis`) |
@@ -79,6 +79,10 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/startup.py` | Startup-folder shortcut: `pythonw -m jarvis run` at logon (Task Scheduler ONLOGON needs admin, so not used) |
 | `jarvis/offline.py` | When Claude can't be reached: "launch/open/close X" and "play X playlist" resolved locally |
 | `jarvis/tune.py` | `jarvis tune wake` (threshold from logged scores) and `jarvis tune mishears` (alias suggestions) |
+| `jarvis/wake.py` | `WakeWord`: `hey_jarvis` plus optional bare-"Jarvis" head and personal voice check; decides on the score peak (`peak_frames`), returns `Detection`; heads are plain `.npz` (`Head`) |
+| `jarvis/wake_train.py`, `jarvis/wake_tools.py` | numpy head training; `jarvis wake bench | train` |
+| `jarvis/clips.py`, `jarvis/replay.py` | `jarvis clips record|list`, `jarvis replay`: your own clips in `clips/` (git-ignored), replayed through the real pipeline |
+| `docs/wake-word.md` | Wake-word design, measurements and tuning |
 | `jarvis/timing.py` | `Stopwatch`: per-stage seconds (`record`, `stt`, `brain`, `tools`, `after_speech`, `reply`, `total`) logged as `timings` in `commands.jsonl` |
 | `jarvis/bench.py` | `jarvis bench`: wake/VAD per frame, idle CPU, RAM, startup, Whisper, routing against `BUDGETS`; history in `logs/bench.jsonl`. `--log` summarises real command timings |
 | `jarvis/selftest.py` | `jarvis selftest [--online] [--json] [--no-mic]`: PASS/WARN/FAIL for mic, models, keys, Spotify, Steam, Voicemeeter, apps, start at logon, one copy |
@@ -202,7 +206,7 @@ Tune the wake threshold against real false triggers. Handle errors aloud: Voicem
 2. **Fast path for exact app and game names:** "open Notepad++" went to Claude (3.9 s). Whole-command "open/close/launch <exact whitelisted name or nickname>" can skip Claude.
 3. **Push-to-talk:** Ctrl+Alt+J gave "no command heard" once; maybe wait longer for speech to start after the hotkey (also after the wake word, where two wakes heard nothing).
 4. **Auto-restart:** if `jarvis run` crashes it stays off until next sign-in. Add a watchdog or restart loop.
-5. **Wake scores in `listen`** print 0.38-0.50 while `wake-test` showed 0.96-1.00 for the same phrase; check whether the printed score is the first frame over threshold rather than the peak before tuning.
+5. ~~Wake scores in `listen` printed the first frame over threshold~~ Fixed in v1.0.5: the loop now waits for the peak and logs it (`wake_score`), see `docs/wake-word.md`.
 6. **Voice:** try other Piper voices/qualities (`replies.voice`) once Aaron says what he wants (deeper, American, faster).
 
 ## After v1: conversation and memory
