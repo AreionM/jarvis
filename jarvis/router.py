@@ -158,6 +158,32 @@ def _smart(m):
     return Call("assistant", {"action": "smart"})
 
 
+@rule(
+    r"(?:change|switch|swap) (?:your |the )?voice",
+    r"(?:next|another|different) voice",
+    r"try (?:a |another )?(?:different |new |other )?voice",
+)
+def _voice_next(m):
+    return Call("voice", {"action": "next", "name": ""})
+
+
+@rule(
+    r"(?:change|switch|swap|set|use|try) (?:your |the )?voice(?: to| over to)? (?P<name>[a-z0-9 ]+?)(?: voice)?",
+    r"(?:change|switch|swap|set|use|try) (?:to |over to )?(?:the )?(?P<name>[a-z0-9 ]+?) voice",
+    r"(?:use|try) (?:the )?(?P<name>kokoro|piper|eleven ?labs|cartesia|george|daniel|lewis|alan)",
+)
+def _voice_set(m):
+    name = m.group("name").strip()
+    if len(name) < 3 or name in {"the", "your", "my", "voice", "headphones", "speakers"}:
+        return None  # not a voice name: let Claude work out what was meant
+    return Call("voice", {"action": "set", "name": name})
+
+
+@rule(r"(?:which|what) voice (?:is this|are you using|is that)|what do you sound like")
+def _voice_which(m):
+    return Call("voice", {"action": "which", "name": ""})
+
+
 def fast_path(text: str) -> Call | None:
     t = clean(text)
     if not t:

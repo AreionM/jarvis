@@ -25,6 +25,65 @@ def _setup_logging(verbose: bool) -> None:
     logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, handlers=handlers)
 
 
+
+def _voice_command(cfg, args) -> int:
+    from .speech import Speaker
+    from .tools.voice import VoiceTool
+    from .tts import TTSError, VoiceState
+
+    words = " ".join(args.text)
+    if args.action == "download":
+        engine = (words or "piper").lower()
+        if engine == "kokoro":
+            from .tts.kokoro import download_model
+
+            print(f"Kokoro saved to {download_model()}")
+        elif engine == "piper":
+            from .speech import download_voice
+
+            print(f"Voice saved to {download_voice(cfg.replies.voice)}")
+        else:
+            print("Only piper and kokoro download; the cloud voices need a key (`uv run jarvis keys`).")
+            return 1
+        return 0
+    if args.action == "compare":
+        from . import voicecompare
+
+        print("Making samples of each voice...")
+        page = voicecompare.run(cfg)
+        print(f"Open {page} in a browser to listen side by side.")
+        return 0
+    if args.action == "list":
+        engine = (words or "").lower()
+        try:
+            if engine == "elevenlabs":
+                from .tts.elevenlabs import list_voices
+            elif engine == "cartesia":
+                from .tts.cartesia import list_voices
+            else:
+                print("Say which: `jarvis voice list elevenlabs` or `jarvis voice list cartesia`.")
+                return 1
+            for voice_id, label in list_voices():
+                print(f"{voice_id}  {label}")
+        except TTSError as e:
+            print(e)
+            return 1
+        print(f"Put the id you want under [replies.voices] as {engine} = \"<id>\" in config.toml.")
+        return 0
+    state = VoiceState(cfg.replies)
+    if args.action == "set":
+        try:
+            result = VoiceTool(state)("set", words)
+        except Exception as e:
+            print(e)
+            return 1
+        print(result.message)
+        return 0
+    speaker = Speaker(cfg.replies, state=state)
+    ok = speaker.say(words or "Good evening. All systems are running.")
+    print(f"Spoke with {speaker.last_used}." if ok else "Couldn't speak; see logs/jarvis.log. Did you run `jarvis voice download`?")
+    return 0 if ok else 1
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="Desktop voice assistant")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="path to config.toml")
@@ -36,9 +95,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("run", help="the voice loop with a tray icon and no console (what starts at logon)")
     p = sub.add_parser("startup", help="start Jarvis when you log on to Windows")
     p.add_argument("action", choices=["install", "remove", "status"])
-    p = sub.add_parser("voice", help="the spoken-reply voice")
-    p.add_argument("action", choices=["download", "test"])
-    p.add_argument("text", nargs="*", help="what to say for 'test'")
+    p = sub.add_parser("voice", help="the spoken-reply voice (download, test, set, list, compare)")
+    p.add_argument("action", choices=["download", "test", "set", "list", "compare"])
+    p.add_argument("text", nargs="*", help="download: piper or kokoro; set: a voice or engine; list: elevenlabs or cartesia; test: what to say")
     p = sub.add_parser("tune", help="suggestions from your command history")
     p.add_argument("what", choices=["wake", "mishears"])
     p = sub.add_parser("do", help="run a typed command as if it were spoken")
@@ -140,15 +199,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_tool(cfg, args)
     if args.command == "voice":
-        from .speech import Speaker, download_voice
-
-        if args.action == "download":
-            path = download_voice(cfg.replies.voice)
-            print(f"Voice saved to {path}")
-            return 0
-        ok = Speaker(cfg.replies).say(" ".join(args.text) or "Good evening. All systems are running.")
-        print("Spoke." if ok else "Couldn't speak; see logs/jarvis.log. Did you run `jarvis voice download`?")
-        return 0 if ok else 1
+        return _voice_command(cfg, args)
     if args.command == "tune":
         from . import tune
 

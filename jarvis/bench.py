@@ -38,6 +38,7 @@ BUDGETS: dict[str, tuple[float, str, str]] = {
     "ram_mb": (1500.0, "MB", "memory with everything loaded"),
     "stt_s": (1.8, "s", "Whisper on a short spoken command"),
     "route_ms": (5.0, "ms", "fast-path routing of one typed command"),
+    "tts_s": (1.5, "s", "the chosen voice making a short reply (cloud voices include the round trip)"),
     "after_speech_s": (2.5, "s", "end-of-speech wait + Whisper + routing, for a fast-path command"),
 }
 
@@ -73,6 +74,17 @@ def _test_frames(n: int, seed: int = 0) -> list[np.ndarray]:
     noise -= np.convolve(noise, np.ones(64) / 64, mode="same")  # remove drift
     noise = (noise / (np.abs(noise).max() + 1e-9) * 600).astype(np.int16)
     return [noise[i * 1280:(i + 1) * 1280] for i in range(n)]
+
+
+def tts_time(cfg: Config) -> tuple[float, str]:
+    """Seconds for the voice you'd actually hear to make a short reply, after one warm-up."""
+    from .speech import Speaker
+
+    speaker = Speaker(cfg.replies)
+    speaker.synthesize("Warming up.")
+    t = time.perf_counter()
+    speaker.synthesize("Playing your liked songs.")
+    return time.perf_counter() - t, speaker.last_used
 
 
 def speech_sample(cfg: Config) -> tuple[np.ndarray, str]:
@@ -148,6 +160,12 @@ def run_bench(cfg: Config, quick: bool = False, out: Callable[[str], None] = pri
         res.values["stt_s"] = statistics.median(times)
         res.values["after_speech_s"] = (cfg.record.end_silence_s + res.values["stt_s"]
                                         + res.values["route_ms"] / 1000)
+    try:
+        tts_s, used_voice = tts_time(cfg)
+        res.values["tts_s"] = tts_s
+        res.notes.append(f"Reply voice timed with {used_voice}.")
+    except Exception as e:  # no voice installed or the cloud is unreachable: not a bench failure
+        res.notes.append(f"Reply voice not timed: {e}")
     res.values["ram_mb"] = proc.memory_info().rss / 1e6
     res.notes.append(f"{psutil.cpu_count()} logical CPUs; Whisper {cfg.stt.model} on {cfg.stt.cpu_threads} threads.")
     return res
