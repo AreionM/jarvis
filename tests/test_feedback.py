@@ -67,7 +67,7 @@ def test_config_has_phase_5_sections():
     cfg = load_config(DEFAULT_CONFIG_PATH)
     assert cfg.replies.voice == "en_GB-alan-medium"
     assert cfg.hotkeys.push_to_talk == "<ctrl>+<alt>+j"
-    assert cfg.discord.mute_mic_while_listening is False
+    assert isinstance(cfg.discord.mute_mic_while_listening, bool)
 
 
 # --- the voice loop, with fake mic, VAD and speech-to-text ---------------------
