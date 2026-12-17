@@ -111,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "wake":
         from . import wake_tools
 
-        return wake_tools.run_bench(cfg) if args.action == "bench" else wake_tools.train_verifier(cfg)
+        return wake_tools.run_bench(cfg) if args.action == "bench" else wake_tools.train_all(cfg)
     if args.command == "replay":
         from .replay import run_replay
 

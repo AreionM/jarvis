@@ -15,19 +15,26 @@ from .wake import Head
 
 def train_head(X: np.ndarray, y: np.ndarray, hidden: int = 32, epochs: int = 60, lr: float = 3e-3,
                weight_decay: float = 1e-3, pos_weight: float = 1.0, seed: int = 0,
-               dropout: float = 0.2) -> Head:
-    """X: (n, 16, 96) or (n, 1536) features; y: 0/1. Returns a Head (mean/std baked in)."""
+               dropout: float = 0.2, init: Head | None = None) -> Head:
+    """X: (n, 16, 96) or (n, 1536) features; y: 0/1. Returns a Head (mean/std baked in).
+    init: start from this head's weights and normalisation (fine-tuning on your own voice)."""
     rng = np.random.default_rng(seed)
     X = X.reshape(len(X), -1).astype(np.float32)
     y = y.astype(np.float32)
-    mean = X.mean(axis=0)
-    std = X.std(axis=0) + 1e-3
+    if init is not None:
+        mean, std = init.mean, init.std
+    else:
+        mean = X.mean(axis=0)
+        std = X.std(axis=0) + 1e-3
     Z = (X - mean) / std
     d = Z.shape[1]
-    W0 = (rng.normal(0, 1, (d, hidden)) * np.sqrt(2 / d)).astype(np.float32)
-    b0 = np.zeros(hidden, np.float32)
-    W1 = (rng.normal(0, 1, (hidden, 1)) * np.sqrt(1 / hidden)).astype(np.float32)
-    b1 = np.zeros(1, np.float32)
+    if init is not None:
+        (W0, b0), (W1, b1) = (tuple(a.copy() for a in layer) for layer in init.layers)
+    else:
+        W0 = (rng.normal(0, 1, (d, hidden)) * np.sqrt(2 / d)).astype(np.float32)
+        b0 = np.zeros(hidden, np.float32)
+        W1 = (rng.normal(0, 1, (hidden, 1)) * np.sqrt(1 / hidden)).astype(np.float32)
+        b1 = np.zeros(1, np.float32)
     params = [W0, b0, W1, b1]
     m = [np.zeros_like(p) for p in params]
     v = [np.zeros_like(p) for p in params]

@@ -31,6 +31,16 @@ first frame over the threshold was printed, not the peak. `commands.jsonl` now
 has `wake_score` (peak), `wake_first`, `wake_phrase` and, with a voice check,
 `wake_verifier`.
 
+## What the first real clips showed (2026-12-17)
+
+Synthetic voices overstated everything except plain "hey Jarvis". On Aaron's Fifine
+(48 clips, three recorded styles): "hey Jarvis" 13/14, plain "Jarvis" 3/12, "okay Jarvis"
+1/8, overall 19/36; the bundled "Jarvis" head scored under 0.2 on his voice. The
+bundled head is therefore only a starting point: `jarvis wake train` fine-tunes it on
+your wake clips and installs the result as `models/wake/personal.npz` (replacing the
+bundled head and its threshold) only if held-out clips still wake and your other
+speech doesn't trigger it.
+
 ## Your clips and your voice check
 
 ```
@@ -42,8 +52,10 @@ uv run jarvis replay           # "hey Jarvis, <command>" clips through wake word
 
 The voice check (`models/wake/verifier.npz`, git-ignored) runs only after a
 detector fires and rejects wakes that don't sound like you; rejections are logged
-as `wake_rejected`. It is installed only if it keeps at least 95% of held-out wake
-clips. `verifier = false` turns it off.
+as `wake_rejected`. It needs at least 30 moments in your other clips that look like
+the wake word (sound-alikes, other voices) to learn from, otherwise `wake train`
+skips it, and it is installed only if it keeps at least 95% of held-out wake
+windows. `verifier = false` turns it off.
 
 Not covered yet: Discord chatter and game audio as false-wake sources. Record
 those in `clips/other/` later and run `wake bench`.

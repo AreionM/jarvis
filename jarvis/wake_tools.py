@@ -1,23 +1,37 @@
-"""`jarvis wake bench | train`: measure the wake word on your clips and train the personal voice check."""
+"""`jarvis wake bench | train`: measure the wake word on your clips and train on your voice.
+
+`wake train` makes two things from your clips, each only if its held-out check passes:
+- your own "Jarvis" detector (`models/wake/personal.npz`): the bundled one is fine-tuned on your
+  wake clips, so "Jarvis", "okay Jarvis" and "yo Jarvis" work on your mic and voice;
+- a voice check (`models/wake/verifier.npz`) that turns away other voices, only when there is
+  enough other speech in your clips to learn from.
+"""
 
 from __future__ import annotations
 
 import zlib
+from collections.abc import Callable
+from functools import partial
 
 import numpy as np
 
+from .audio import FRAME_SAMPLES
 from .clips import CLIPS_DIR, Clip, load_manifest, read_wav
 from .config import Config
 from .replay import format_report as _format_report
 from .replay import frames_of, replay_clips
-from .wake import VERIFIER_PATH, Head, from_config
+from .wake import BARE_JARVIS_HEAD, PERSONAL_HEAD, VERIFIER_PATH, Head, WakeWord, from_config
 from .wake_train import predict, train_head
 
 MIN_POSITIVES = 20
 MIN_RECALL = 0.95  # held-out share of your wake clips the voice check must keep
+MIN_NEGATIVE_WINDOWS = 30  # other speech needed before a voice check can learn anything
+PERSONAL_MIN_RECALL = 0.85
+PERSONAL_MAX_FALSE = 0.10
+FRAME_S = FRAME_SAMPLES / 16000
 
 
-def run_bench(cfg: Config, out=print) -> int:
+def run_bench(cfg: Config, out: Callable[[str], None] = print) -> int:
     clips = load_manifest()
     if not clips:
         out(f"No clips in {CLIPS_DIR}. Record some with `uv run jarvis clips record`.")
@@ -28,78 +42,234 @@ def run_bench(cfg: Config, out=print) -> int:
     return 0
 
 
-def fire_windows(cfg: Config, clip: Clip, audio: np.ndarray, gains_db: tuple[float, ...] = (0.0,),
-                 noise_db: tuple[float | None, ...] = (None,),
-                 floor: float = 0.05) -> list[np.ndarray]:
-    """Feature windows at the peak of each detector that scores above `floor`: what the voice check sees."""
+# ---------------------------------------------------------------------------
+# Feature windows from clips
+# ---------------------------------------------------------------------------
+
+
+def clip_windows(wake: WakeWord, audio: np.ndarray, lead_s: float = 1.5, tail_s: float = 1.6
+                 ) -> tuple[np.ndarray, np.ndarray, float, float]:
+    """(features per frame, frame end times, speech start, speech end), for the whole padded clip."""
+    wake.reset()
+    a = np.concatenate([np.zeros(int(lead_s * 16000), np.int16), audio, np.zeros(int(tail_s * 16000), np.int16)])
+    n = len(a) // FRAME_SAMPLES
+    feats, ends, level = [], [], []
+    for i in range(n):
+        frame = a[i * FRAME_SAMPLES:(i + 1) * FRAME_SAMPLES]
+        wake._model.predict(frame)
+        if i >= 20:  # the models need about 1.6 s of history before the window is meaningful
+            feats.append(wake.features().astype(np.float32).copy())
+            ends.append((i + 1) * FRAME_S)
+        level.append(float(np.sqrt(np.mean(frame.astype(np.float64) ** 2))))
+    lv = np.array(level)
+    loud = np.where(lv >= max(lv.max() * 0.1, 30.0))[0]
+    start = float(loud[0] * FRAME_S) if len(loud) else 0.0
+    end = float((loud[-1] + 1) * FRAME_S) if len(loud) else 0.0
+    return np.array(feats), np.array(ends), start, end
+
+
+def augment(audio: np.ndarray, rng: np.random.Generator, n: int) -> list[np.ndarray]:
+    """The clip itself plus n variations: speed, level, a little noise."""
+    from scipy.signal import resample_poly
+
+    out = [audio]
+    for _ in range(n):
+        a = audio.astype(np.float64)
+        if rng.random() < 0.6:
+            a = resample_poly(a, 10, int(rng.choice([9, 11])))
+        a *= 10 ** (rng.uniform(-8, 6) / 20)
+        if rng.random() < 0.7:
+            sig = np.sqrt(np.mean(a**2)) + 1e-9
+            a = a + rng.normal(0, sig / 10 ** (rng.uniform(10, 30) / 20), len(a))
+        out.append(np.clip(a, -32768, 32767).astype(np.int16))
+    return out
+
+
+def personal_dataset(cfg: Config, clips: list[Clip], n_aug: int = 5, seed: int = 0,
+                     progress: Callable[[int, int], None] = lambda i, n: None
+                     ) -> dict[str, list[tuple[int, np.ndarray]]]:
+    """Windows grouped by role, each tagged with its clip index (so folds split by clip):
+    pos = the moment "Jarvis" ends in a wake clip; hard = the same clip just before that
+    (the "hey" or "okay" alone); neg = silence after it and every window of your other speech."""
     wake = from_config(cfg.wake, cooldown_s=0)
-    wake.verifier = None  # we want every candidate, not only ones that already pass
+    rng = np.random.default_rng(seed)
+    data: dict[str, list[tuple[int, np.ndarray]]] = {"pos": [], "hard": [], "neg": []}
+    for ci, clip in enumerate(clips):
+        raw = read_wav(clip.path())
+        for audio in augment(raw, rng, n_aug if clip.kind == "wake" else max(1, n_aug // 2)):
+            feats, ends, start, end = clip_windows(wake, audio)
+            if len(feats) == 0:
+                continue
+            if clip.kind == "wake":
+                for f, t in zip(feats, ends, strict=True):
+                    if end - 0.1 <= t <= end + 0.35:
+                        data["pos"].append((ci, f))
+                    elif start + 0.15 <= t < end - 0.35:
+                        data["hard"].append((ci, f))
+                    elif t > end + 1.3 or t < start:
+                        data["neg"].append((ci, f))
+            else:
+                for f in feats[::2]:
+                    data["neg"].append((ci, f))
+        progress(ci + 1, len(clips))
+    return data
+
+
+def _outside_fold(fold_of: np.ndarray, fold: int, clip_index: int) -> bool:
+    return bool(fold_of[clip_index] != fold)
+
+
+def _stack(items: list[tuple[int, np.ndarray]]) -> tuple[np.ndarray, np.ndarray]:
+    return np.array([f for _, f in items]), np.array([c for c, _ in items])
+
+
+def _clip_scores(head: Head, items: list[tuple[int, np.ndarray]]) -> dict[int, float]:
+    """Highest score per clip."""
+    if not items:
+        return {}
+    X, c = _stack(items)
+    p = predict(head, X)
+    best: dict[int, float] = {}
+    for ci, pi in zip(c, p, strict=True):
+        best[int(ci)] = max(best.get(int(ci), 0.0), float(pi))
+    return best
+
+
+def _fit(data: dict[str, list[tuple[int, np.ndarray]]], keep: Callable[[int], bool], init: Head,
+         epochs: int = 30, seed: int = 0) -> Head:
+    sel = {k: [(c, f) for c, f in v if keep(c)] for k, v in data.items()}
+    X = np.array([f for k in ("pos", "hard", "neg") for _, f in sel[k]])
+    y = np.array([1] * len(sel["pos"]) + [0] * (len(sel["hard"]) + len(sel["neg"])))
+    return train_head(X, y, epochs=epochs, lr=1e-3, pos_weight=2.0, seed=seed, init=init)
+
+
+def choose_threshold(pos: list[float], neg: list[float], max_false: float = PERSONAL_MAX_FALSE
+                     ) -> tuple[float, float, float]:
+    """Lowest threshold (0.3 to 0.95) whose false rate on neg is within max_false, as
+    (threshold, recall on pos, false rate on neg). Lower thresholds are less likely to miss you."""
+    best = (0.95, 0.0, 0.0)
+    for t in np.arange(0.30, 0.96, 0.05):
+        rec = float(np.mean([p >= t for p in pos])) if pos else 0.0
+        fal = float(np.mean([n >= t for n in neg])) if neg else 0.0
+        if fal <= max_false:
+            return float(round(t, 2)), rec, fal
+        best = (float(round(t, 2)), rec, fal)
+    return best
+
+
+def train_personal(cfg: Config, clips: list[Clip], out: Callable[[str], None] = print,
+                   folds: int = 5) -> bool:
+    """Fine-tune the bundled "Jarvis" detector on your wake clips. Installs it only if clips it
+    wasn't trained on still wake it. Returns whether it was installed."""
+    wake_idx = [i for i, c in enumerate(clips) if c.kind == "wake" and c.text.lower().rstrip(".!? ").endswith("jarvis")]
+    other_idx = [i for i, c in enumerate(clips) if c.kind == "other"]
+    if len(wake_idx) < MIN_POSITIVES:
+        out(f"Need at least {MIN_POSITIVES} clips of you saying a wake phrase; found {len(wake_idx)}.")
+        return False
+    out(f"Your detector: {len(wake_idx)} wake clips, {len(other_idx)} other clips. Reading them (a minute or two)...")
+    use = [clips[i] for i in wake_idx + other_idx]
+    data = personal_dataset(cfg, use)
+    n_wake = len(wake_idx)
+    out(f"Windows: {len(data['pos'])} 'Jarvis' endings, {len(data['hard'])} partial phrases, "
+        f"{len(data['neg'])} other.")
+    base = Head.load(BARE_JARVIS_HEAD)
+
+    # Held-out check: each fold trains without some clips and scores them.
+    rng = np.random.default_rng(1)
+    fold_of = rng.permutation(len(use)) % folds
+    pos_scores: list[float] = []
+    neg_scores: list[float] = []
+    hard_scores: list[float] = []
+    for k in range(folds):
+        held_out = k
+        head = _fit(data, partial(_outside_fold, fold_of, held_out), base)
+        held = {kind: [(c, f) for c, f in items if fold_of[c] == held_out] for kind, items in data.items()}
+        pos_scores += list(_clip_scores(head, held["pos"]).values())
+        neg_scores += list(_clip_scores(head, held["neg"]).values())
+        hard_scores += list(_clip_scores(head, held["hard"]).values())
+    thr, rec, fal = choose_threshold(pos_scores, neg_scores)
+    early = float(np.mean([h >= thr for h in hard_scores])) if hard_scores else 0.0
+    out(f"Held-out clips: at threshold {thr} it wakes on {rec:.0%} of your wake clips, and "
+        f"{fal:.0%} of your other-speech clips trigger it ({early:.0%} of wake clips fire early, on just the "
+        "'hey' or 'okay').")
+    if rec < PERSONAL_MIN_RECALL or fal > PERSONAL_MAX_FALSE:
+        out(f"That's not good enough to install (need {PERSONAL_MIN_RECALL:.0%} or more and "
+            f"{PERSONAL_MAX_FALSE:.0%} or less). Record more clips with different distances, speeds and "
+            "volumes, and a few more things that must NOT wake it, then run this again.")
+        return False
+    head = _fit(data, lambda c: True, base)
+    head.info = {**base.info, "threshold": thr, "version": "personal", "clips_wake": n_wake,
+                 "clips_other": len(other_idx), "heldout_recall": round(rec, 3), "heldout_false": round(fal, 3)}
+    head.save(PERSONAL_HEAD)
+    out(f"Saved your detector to {PERSONAL_HEAD} (threshold {thr}; this replaces bare_threshold in config.toml).")
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Voice check
+# ---------------------------------------------------------------------------
+
+
+def fire_windows(cfg: Config, clip: Clip, audio: np.ndarray, floor: float = 0.05) -> list[np.ndarray]:
+    """The feature window at the peak of each detector that scores above `floor`: what a voice check sees."""
+    wake = from_config(cfg.wake, cooldown_s=0)
+    wake.verifier = None
     rng = np.random.default_rng(zlib.crc32(clip.file.encode()))
     windows: list[np.ndarray] = []
-    for gain in gains_db:
-        for noise in noise_db:
-            a = audio.astype(np.float64) * 10 ** (gain / 20)
-            if noise is not None:
-                sig = np.sqrt(np.mean(a**2)) + 1e-9
-                a = a + rng.normal(0, sig / 10 ** (noise / 20), len(a))
-            a = np.clip(a, -32768, 32767).astype(np.int16)
-            wake.reset()
-            best, feat = 0.0, None
-            for frame in frames_of(a):
-                s = max(wake.scores(frame).values())
-                if s > best:
-                    best, feat = s, wake.features().copy()
-            if feat is not None and best >= floor:
-                windows.append(feat)
+    for gain, noise in ((0.0, None), (-6.0, None), (6.0, None), (0.0, 25.0), (0.0, 12.0)):
+        a = audio.astype(np.float64) * 10 ** (gain / 20)
+        if noise is not None:
+            sig = np.sqrt(np.mean(a**2)) + 1e-9
+            a = a + rng.normal(0, sig / 10 ** (noise / 20), len(a))
+        a = np.clip(a, -32768, 32767).astype(np.int16)
+        wake.reset()
+        best, feat = 0.0, None
+        for frame in frames_of(a):
+            s = max(wake.scores(frame).values())
+            if s > best:
+                best, feat = s, wake.features().copy()
+        if feat is not None and best >= floor:
+            windows.append(feat)
     return windows
 
 
-def train_verifier(cfg: Config, out=print) -> int:
-    clips = load_manifest()
+def train_verifier(cfg: Config, clips: list[Clip], out: Callable[[str], None] = print) -> bool:
     pos_clips = [c for c in clips if c.wakes]
     neg_clips = [c for c in clips if not c.wakes]
-    if len(pos_clips) < MIN_POSITIVES:
-        out(f"Need at least {MIN_POSITIVES} wake clips of your voice; found {len(pos_clips)}. "
-            "Run `uv run jarvis clips record`.")
-        return 1
-    out(f"Reading {len(pos_clips)} wake clips and {len(neg_clips)} other clips...")
-    gains: tuple[float, ...] = (-6.0, 0.0, 6.0)
-    noises: tuple[float | None, ...] = (None, 25.0, 12.0)
-    pos = [(i, w) for i, c in enumerate(pos_clips)
-           for w in fire_windows(cfg, c, read_wav(c.path()), gains, noises)]
+    pos = [(i, w) for i, c in enumerate(pos_clips) for w in fire_windows(cfg, c, read_wav(c.path()))]
     neg = [(i, w) for i, c in enumerate(neg_clips) for w in fire_windows(cfg, c, read_wav(c.path()))]
-    if len(pos) < MIN_POSITIVES:
-        out("Your wake clips barely woke the detector, so there's nothing to learn from. Run `jarvis wake bench`.")
-        return 1
-    # Clips that never score above the floor can't fire in real use, so they need no voice check.
-    out(f"Training windows: {len(pos)} of you, {len(neg)} from other clips.")
-
-    # Held-out check: train on 4/5 of the clips, test on the rest.
+    if len(neg) < MIN_NEGATIVE_WINDOWS:
+        out(f"Voice check: skipped. Only {len(neg)} moments in your other clips look anything like the wake word "
+            f"(need {MIN_NEGATIVE_WINDOWS}), so there's nothing for it to learn to turn away. It needs clips of "
+            "sound-alikes, or other people saying 'hey Jarvis'.")
+        return False
     rng = np.random.default_rng(0)
-    fold_of = rng.integers(0, 5, len(pos_clips))
     X = np.array([w for _, w in pos] + [w for _, w in neg])
     y = np.array([1] * len(pos) + [0] * len(neg))
-    owner = np.array([fold_of[i] for i, _ in pos] + [rng.integers(0, 5) for _ in neg])
-    test = owner == 0
-    if test.sum() == 0 or (y[test] == 1).sum() == 0:
-        test = np.zeros(len(y), bool)
-    if test.any():
-        head = train_head(X[~test], y[~test], hidden=16, epochs=40, pos_weight=2.0)
-        p = predict(head, X[test])
-        recall = float(np.mean(p[y[test] == 1] >= cfg.wake.verifier_threshold))
-        rejects = float(np.mean(p[y[test] == 0] < cfg.wake.verifier_threshold)) if (y[test] == 0).any() else float("nan")
-        out(f"Held-out check at threshold {cfg.wake.verifier_threshold}: keeps {recall:.0%} of your wake windows, "
-            f"turns away {rejects:.0%} of the other-clip windows.")
-        if recall < MIN_RECALL:
-            out(f"That's under {MIN_RECALL:.0%}, so I won't install it: it would make Jarvis miss you. "
-                "Record more clips (different distances and volumes) and try again.")
-            return 1
-    head = train_head(X, y, hidden=16, epochs=40, pos_weight=2.0)
-    head.info = {"clips_positive": len(pos_clips), "clips_other": len(neg_clips)}
-    head.save(VERIFIER_PATH)
-    out(f"Saved your voice check to {VERIFIER_PATH}. It stays on this PC (models/ is git-ignored).")
-    out("Run `uv run jarvis wake bench` to see it in action.")
-    return 0
+    test = rng.random(len(y)) < 0.2
+    head = train_head(X[~test], y[~test], hidden=16, epochs=40, pos_weight=2.0)
+    p = predict(head, X[test])
+    recall = float(np.mean(p[y[test] == 1] >= cfg.wake.verifier_threshold)) if (y[test] == 1).any() else 0.0
+    out(f"Voice check held-out: keeps {recall:.0%} of your wake windows.")
+    if recall < MIN_RECALL:
+        out(f"Under {MIN_RECALL:.0%}, so it isn't installed: it would make Jarvis miss you.")
+        return False
+    train_head(X, y, hidden=16, epochs=40, pos_weight=2.0).save(VERIFIER_PATH)
+    out(f"Saved your voice check to {VERIFIER_PATH}.")
+    return True
 
 
-__all__ = ["run_bench", "train_verifier", "Head"]
+def train_all(cfg: Config, out: Callable[[str], None] = print) -> int:
+    clips = load_manifest()
+    if len([c for c in clips if c.wakes]) < MIN_POSITIVES:
+        out(f"Need at least {MIN_POSITIVES} wake clips of your voice in {CLIPS_DIR}. "
+            "Run `uv run jarvis clips record`.")
+        return 1
+    ok = train_personal(cfg, clips, out)
+    train_verifier(cfg, clips, out)
+    if ok:
+        out("Run `uv run jarvis wake bench` to see the difference.")
+    return 0 if ok else 1
+
+
+__all__ = ["run_bench", "train_all", "train_personal", "train_verifier", "choose_threshold"]
