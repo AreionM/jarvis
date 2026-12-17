@@ -323,7 +323,7 @@ def test_personal_training_refuses_when_it_cannot_tell_wake_clips_from_noise(tmp
         clips.append(clipmod.Clip(f"wake/{i}.wav", "wake", "Jarvis"))
     for i in range(6):
         clipmod.write_wav(tmp_path / "other" / f"{i}.wav", burst(0.8, seed=50 + i))
-        clips.append(clipmod.Clip(f"other/{i}.wav", "other", "chat"))
+        clips.append(clipmod.Clip(f"other/{i}.wav", "other", "hey Travis" if i == 0 else "chat"))
     messages = []
     ok = wake_tools.train_personal(load_config(DEFAULT_CONFIG_PATH), clips, messages.append, folds=2)
     assert ok is False or (tmp_path / "personal.npz").exists()  # either refused, or installed with its gates met
@@ -393,3 +393,10 @@ def test_room_plan_records_everything_from_room_distances():
     assert {p.style for p in plan if p.kind == "wake"} == {"room", "room-sofa"}
     assert {p.style for p in plan if p.kind != "wake"} == {"room"}
     assert all(p.style in clipmod.STYLES for p in plan)
+
+
+def test_sound_alikes_are_recognised():
+    from jarvis.wake_tools import is_sound_alike
+
+    assert all(is_sound_alike(t) for t in ["hey Travis", "Jarvan is in the jungle", "the harvest event", "pass me that jar"])
+    assert not any(is_sound_alike(t) for t in ["what time is it", "I'm going to grab a drink", "nice shot"])

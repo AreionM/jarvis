@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import re
 import zlib
 from collections.abc import Callable
 from functools import partial
@@ -26,10 +27,18 @@ from .wake_train import predict, train_head
 MIN_POSITIVES = 20
 MIN_RECALL = 0.95  # held-out share of your wake clips the voice check must keep
 MIN_OTHER_CLIPS = 6  # other-speech clips needed to trust the false-wake check
+MIN_ORDINARY_CLIPS = 4  # of which at least this many are not deliberate sound-alikes
 MIN_NEGATIVE_WINDOWS = 30  # other speech needed before a voice check can learn anything
 PERSONAL_MIN_RECALL = 0.85
 PERSONAL_MAX_FALSE = 0.10
 FRAME_S = FRAME_SAMPLES / 16000
+# Words in the "must not wake" prompts that are deliberately close to "Jarvis". Waking on these is
+# expected (the stock model does too), so they are reported but don't fail the false-wake gate.
+ALIKE = re.compile(r"\b(jar\w*|trav\w*|harv\w*|serv\w*|nerv\w*|marv\w*|dav\w*|garv\w*|jarv\w*)", re.I)
+
+
+def is_sound_alike(text: str) -> bool:
+    return bool(ALIKE.search(text))
 
 
 GAIN_SETTINGS: list[tuple[str, float, float | None]] = [
@@ -191,12 +200,14 @@ def train_personal(cfg: Config, clips: list[Clip], out: Callable[[str], None] = 
     wasn't trained on still wake it. Returns whether it was installed."""
     wake_idx = [i for i, c in enumerate(clips) if c.kind == "wake" and c.text.lower().rstrip(".!? ").endswith("jarvis")]
     other_idx = [i for i, c in enumerate(clips) if c.kind == "other"]
+    ordinary = [i for i in other_idx if not is_sound_alike(clips[i].text)]
     if len(wake_idx) < MIN_POSITIVES:
         out(f"Need at least {MIN_POSITIVES} clips of you saying a wake phrase; found {len(wake_idx)}.")
         return False
-    if len(other_idx) < MIN_OTHER_CLIPS:
+    if len(other_idx) < MIN_OTHER_CLIPS or len(ordinary) < MIN_ORDINARY_CLIPS:
         out(f"Need at least {MIN_OTHER_CLIPS} clips of things that must NOT wake Jarvis (normal talk, "
-            f"sound-alikes) to check it doesn't wake by itself; found {len(other_idx)}. Record more.")
+            f"sound-alikes; at least {MIN_ORDINARY_CLIPS} ordinary) to check it doesn't wake by itself; "
+            f"found {len(other_idx)}, {len(ordinary)} ordinary. Record more.")
         return False
     out(f"Your detector: {len(wake_idx)} wake clips, {len(other_idx)} other clips. Reading them (a minute or two)...")
     use = [clips[i] for i in wake_idx + other_idx]
@@ -212,6 +223,7 @@ def train_personal(cfg: Config, clips: list[Clip], out: Callable[[str], None] = 
     pos_scores: list[float] = []
     neg_scores: list[float] = []
     hard_scores: list[float] = []
+    other_scores: dict[int, float] = {}  # index into `use` -> highest score, from the fold that held it out
     for k in range(folds):
         held_out = k
         head = _fit(data, partial(_outside_fold, fold_of, held_out), base)
@@ -219,17 +231,25 @@ def train_personal(cfg: Config, clips: list[Clip], out: Callable[[str], None] = 
         got = _clip_scores(head, held["pos"])
         # a held-out wake clip that produced no window counts as a miss, not as missing data
         pos_scores += [got.get(c, 0.0) for c in range(len(wake_idx)) if fold_of[c] == held_out]
-        neg_scores += list(_clip_scores(head, held["other"]).values())
+        for ci, sc in _clip_scores(head, held["other"]).items():
+            other_scores[ci] = sc
         hard_scores += list(_clip_scores(head, held["hard"]).values())
+    neg_scores = [s for ci, s in other_scores.items() if not is_sound_alike(use[ci].text)]
+    alike = {ci: s for ci, s in other_scores.items() if is_sound_alike(use[ci].text)}
     thr, rec, fal = choose_threshold(pos_scores, neg_scores)
     early = float(np.mean([h >= thr for h in hard_scores])) if hard_scores else 0.0
     out(f"Held-out clips: at threshold {thr} it wakes on {rec:.0%} of your wake clips, and "
-        f"{fal:.0%} of your other-speech clips trigger it ({early:.0%} of wake clips fire early, on just the "
-        "'hey' or 'okay').")
+        f"{fal:.0%} of your ordinary other-speech clips trigger it ({early:.0%} of wake clips fire early, "
+        "on just the 'hey' or 'okay').")
+    if alike:
+        fired = [use[ci].text for ci, s in alike.items() if s >= thr]
+        out(f"Sound-alike clips ({len(alike)}): it fires on {len(fired)}"
+            + (f" ({', '.join(repr(t) for t in fired)})" if fired else "")
+            + ". Some of that is expected; the stock detector also fires on 'hey Travis'.")
     if rec < PERSONAL_MIN_RECALL or fal > PERSONAL_MAX_FALSE:
         out(f"That's not good enough to install (need {PERSONAL_MIN_RECALL:.0%} or more and "
-            f"{PERSONAL_MAX_FALSE:.0%} or less). Record more clips with different distances, speeds and "
-            "volumes, and a few more things that must NOT wake it, then run this again.")
+            f"{PERSONAL_MAX_FALSE:.0%} or less on ordinary speech). Record more clips with different distances, "
+            "speeds and volumes, and more ordinary things that must NOT wake it, then run this again.")
         return False
     head = _fit(data, lambda c: True, base)
     head.info = {**base.info, "threshold": thr, "version": "personal", "clips_wake": n_wake,
