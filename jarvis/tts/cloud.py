@@ -24,6 +24,16 @@ def key_problem(key_name: str, service: str) -> str | None:
     return f"No {service} key. Run `uv run jarvis keys`."
 
 
+def _reason(r: httpx.Response) -> str:
+    """The service's own short explanation (e.g. "paid plan required"), if it sent one."""
+    try:
+        detail = r.json().get("detail", r.json())
+    except (ValueError, AttributeError):
+        return ""
+    text = detail.get("message") or detail.get("status") if isinstance(detail, dict) else detail
+    return " ".join(str(text).split())[:160] if isinstance(text, str) else ""
+
+
 def post(url: str, service: str, timeout_s: float, **kwargs) -> bytes:
     try:
         r = httpx.post(url, timeout=httpx.Timeout(timeout_s, connect=2.5), **kwargs)
@@ -34,5 +44,6 @@ def post(url: str, service: str, timeout_s: float, **kwargs) -> bytes:
     if r.status_code == 429:
         raise TTSError(f"{service} says I'm out of quota or going too fast.")
     if r.status_code >= 400:
-        raise TTSError(f"{service} returned an error ({r.status_code}).")
+        why = _reason(r)
+        raise TTSError(f"{service} returned an error ({r.status_code}){': ' + why if why else ''}.")
     return r.content
