@@ -19,7 +19,9 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **Wake word on Aaron's clips (2026-12-17):** personal detector trained from his recordings (`models/wake/personal.npz`, local only); 70 of 72 wake clips wake, 2 of 142 should-not-wake clips fire. The voice check (`wake.verifier`) is off by default because it turned down real wakes. Retrain after more recordings with `jarvis wake train --max-false-per-hour 15`; try voice-check settings with `jarvis wake bench --verifier-threshold X`. Details in `docs/wake-word.md`. Still untested: Discord chatter and game audio as false-wake sources.
 
-**Next step:** Aaron uses it for a few days (tray, Ctrl+Alt+J, start at logon), then v1.1.
+**v1.1 "faster and sturdier" is merged (built in the cloud, not yet checked on the PC):** `record.end_silence_s` 0.5 and single-pass Whisper decoding; instant open/close for exact app, nickname and game names (`offline.exact_intent`, no Claude); soft "thinking" tick before Claude routes (`replies.thinking_tick`); `jarvis run` is now a watchdog (`jarvis/supervisor.py`) that restarts the app (`run --no-restart`) after a crash; ducking (`[ducking]`, `jarvis/ducking.py`: PC audio dips while listening and while answering, restored exactly, crash-safe via `state/duck.json`). **To check on the PC:** `jarvis bench` (after-speech time), cut-off sentences at 0.5 s, ducking depth and that the reply voice is still clear, kill the app from Task Manager and see it return.
+
+**Next step:** Aaron checks v1.1 on the PC, then v1.3 desktop tile (`docs/tile-design.md`).
 
 Only one copy may run at a time: quit the tray app before running `jarvis listen` in a terminal, or both answer.
 
