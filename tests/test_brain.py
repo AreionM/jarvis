@@ -11,6 +11,7 @@ from jarvis.config import DEFAULT_CONFIG_PATH, load_config
 from jarvis.router import Call
 from jarvis.tools import Toolbox
 from jarvis.tools.media import Media
+from jarvis.tools.steam import Steam
 from jarvis.tools.voicemeeter import Voicemeeter
 
 from .fakes import FakeMixer
@@ -39,10 +40,12 @@ class FakeClient:
         return SimpleNamespace(content=self.content, stop_reason=self.stop_reason, usage=usage)
 
 
-def make_box():
+def make_box(tmp_path_factory=None):
     cfg = load_config(DEFAULT_CONFIG_PATH)
+    # An empty Steam folder: tests must never see (or launch) the real library.
+    no_steam = Steam("/nonexistent-steam-for-tests", opener=lambda uri: pytest.fail("tried to launch " + uri))
     return Toolbox(cfg, voicemeeter=Voicemeeter(cfg.voicemeeter, mixer=FakeMixer()),
-                   media=Media(send=lambda vk: None))
+                   media=Media(send=lambda vk: None), steam=no_steam)
 
 
 def brain_with(client, box=None):

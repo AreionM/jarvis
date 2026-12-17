@@ -49,13 +49,13 @@ def steam_dir(tmp_path: Path) -> Path:
     text = LIBRARYFOLDERS.replace("{main}", str(main).replace("\\", "\\\\")).replace(
         "{second}", str(second).replace("\\", "\\\\")
     )
-    (main / "steamapps" / "libraryfolders.vdf").write_text(text)
-    (main / "steamapps" / "appmanifest_553850.acf").write_text(manifest("553850", "HELLDIVERS™ 2"))
+    (main / "steamapps" / "libraryfolders.vdf").write_text(text, encoding="utf-8")
+    (main / "steamapps" / "appmanifest_553850.acf").write_text(encoding="utf-8", data=manifest("553850", "HELLDIVERS™ 2"))
     (main / "steamapps" / "appmanifest_228980.acf").write_text(
-        manifest("228980", "Steamworks Common Redistributables")
+        manifest("228980", "Steamworks Common Redistributables"), encoding="utf-8"
     )
-    (second / "steamapps" / "appmanifest_548430.acf").write_text(manifest("548430", "Deep Rock Galactic"))
-    (second / "steamapps" / "appmanifest_bad.acf").write_text('"AppState" { "appid" ')
+    (second / "steamapps" / "appmanifest_548430.acf").write_text(encoding="utf-8", data=manifest("548430", "Deep Rock Galactic"))
+    (second / "steamapps" / "appmanifest_bad.acf").write_text('"AppState" { "appid" ', encoding="utf-8")
     return main
 
 
@@ -95,6 +95,6 @@ def test_newly_installed_game_found_after_rescan(steam_dir):
     opened = []
     steam = Steam(steam_dir, opener=opened.append)
     steam.games()
-    (steam_dir / "steamapps" / "appmanifest_1145360.acf").write_text(manifest("1145360", "Hades"))
+    (steam_dir / "steamapps" / "appmanifest_1145360.acf").write_text(encoding="utf-8", data=manifest("1145360", "Hades"))
     steam.launch("hades")
     assert opened == ["steam://rungameid/1145360"]
