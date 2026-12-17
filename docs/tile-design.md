@@ -236,6 +236,36 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   - With `fullscreen_scope = "same_monitor"` (default), a game on screen 1
     doesn't pause the tile or the notices on screen 2.
 
+## Settings in the app (Aaron, 2026-12-17)
+
+Aaron wants a full settings and config menu in the tile, so that as much as
+is sensible is managed in the app, not by editing `config.toml` or code. He
+also wants drag-to-dock kept. This is a core part of v1.3 and needs heavy
+testing.
+
+- **Scope:** tile settings (layout, screen, alerts on, pause rules, on top,
+  remember position) plus Jarvis settings: wake sensitivity and phrases,
+  reply mode and voice engine/voice, hotkeys, Discord mute, Voicemeeter
+  channel names, the apps whitelist and nicknames, game aliases, Spotify
+  playlist shortcuts, Steam, start at logon. Each field shows what it does in
+  plain words, validates as you type, and applies live where it can (or says
+  "applies after restart").
+- **How it is saved:** Jarvis owns the config. The tile sends
+  `get_settings` / `set_setting` over the link; Jarvis checks the value
+  against the same typed config (`jarvis/config.py`, unknown keys still
+  refused) and writes it. Hand edits keep working: the tile re-reads after
+  a change on disk. Comments in the file are kept (write with a TOML library
+  that preserves them).
+- **Not in the app:** keys and tokens stay in Credential Manager. The app
+  can show "set / not set" and open `jarvis keys`, but never shows a key.
+  Anything that would widen what Jarvis can do (new apps in the whitelist)
+  is allowed, since Aaron chooses it, but the whitelist stays a list of
+  named programs, not a shell.
+- **Testing:** every setting gets a unit test for load/validate/save and a
+  round trip through the tile link; a UI test drives each settings page in
+  every layout and state; drag-to-dock is tested on one and two monitors
+  and at mixed DPI. These run in CI; the on-PC checks go in the verify list.
+
 ## Build plan after Aaron picks a look
 
 1. `jarvis/tilebus.py` + tests (protocol, ring buffer, token check), wired
@@ -243,7 +273,9 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
    command handler. No change to the wake-word or listen code.
 2. `tile/` Tauri app: window, socket client, art cache, pause logic.
 3. UI in the chosen look (H): states, sizes, notices, scrollable log; pop-out console.
-4. Measurements against the budgets on the PC; separate CI job that builds
+4. Settings menu (see "Settings in the app") with `get_settings` /
+   `set_setting` on the link, and drag-to-dock, with the tests listed there.
+5. Measurements against the budgets on the PC; separate CI job that builds
    the tile only when `tile/` changes.
 
 ## Sources
