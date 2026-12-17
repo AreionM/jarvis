@@ -206,12 +206,35 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   older ones from `logs/commands.jsonl` in pages, on request only. Only the
   visible rows are drawn (a windowed list), so a long history costs nothing
   while idle. Quiet replies get a cyan marker.
-- **Sizes:** full tile (default), compact (no log), pill (two widths) and
-  a wide bar for the edge of a second monitor. All the same window resized.
+- **Sizes:** full tile (default), compact (no log), pill and mini pill, and
+  a banner docked to the top or bottom edge of a screen. All the same window
+  resized. Picked in Settings > Layout, from the right-click menu, by
+  dragging the tile to a screen edge, by voice ("Jarvis, banner mode") or
+  with Ctrl+Alt+L.
 - **Notices:** small pop-ups for what quiet mode didn't say out loud, and
-  for errors (in red). They appear **only when the tile is a pill or
-  compact**; on the full tile the log already shows them. They fade after
-  about 6 s.
+  for errors (in red). They appear when the tile is compact, a banner, a
+  pill or a mini pill, never on the full tile (its log already shows them).
+  They fade after about 6 s; confirm and error notices stay until answered
+  or fixed.
+- **Where notices go** (Aaron, 2026-12-17): `[tile] alerts_on = "screen2"`
+  (default) or `"tile"`. With `screen2`, notices pop up in the top-right
+  corner of the second monitor wherever the tile is, so they're visible
+  while a game runs full screen on the main one. Details:
+  - The screen is remembered by its monitor device name, not its number,
+    so it survives restarts and re-plugging. If it's missing, notices
+    follow the tile.
+  - Notices use a small second window that exists only while one is
+    showing. It shares the tile's WebView2 environment (same browser
+    process), so it adds one light renderer briefly and nothing when idle.
+  - That window must never take focus: `focused(false)`, no taskbar entry,
+    and `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` set on it, plus
+    `SWP_NOACTIVATE` when showing it. Clicking Yes/No on a confirm notice
+    still works without pulling the game out of full screen. To check on
+    the PC with an exclusive full-screen game.
+  - If the full tile is open on that screen, no notice appears (its log
+    already shows it).
+  - With `fullscreen_scope = "same_monitor"` (default), a game on screen 1
+    doesn't pause the tile or the notices on screen 2.
 
 ## Build plan after Aaron picks a look
 
