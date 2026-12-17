@@ -1,5 +1,7 @@
 # Desktop tile: research and design (v1.3, phase 1)
 
+(v1.3 in the post-v1 roadmap, where the tile replaced the older "habits" v1.3.)
+
 Status: design approved (H, Redline 2.1). No app code yet.
 
 ## What the tile is
@@ -28,8 +30,12 @@ Jarvis (Python, `jarvis run`)          Tile (Tauri 2: Rust host + one WebView2)
 ### Link between Jarvis and the tile
 
 - **Transport:** TCP on `127.0.0.1`, random free port, newline-delimited
-  JSON. Jarvis writes `{port, token}` to `%LOCALAPPDATA%\Jarvis\tile.json`
-  at start; the tile reads it and must send the token first. Stdlib only on
+  JSON. The tile must send a per-run token first. Following the "secrets
+  only in Credential Manager" rule, the token is never written to a file:
+  Jarvis starts the tile and hands it the port and token on the tile's
+  stdin. If the tile is started on its own, it reads them from Credential
+  Manager (service `jarvis`, entry `tile_link`, rewritten by Jarvis at each
+  start). Stdlib only on
   the Python side (`asyncio` streams), `std::net` / tokio on the Rust side.
   A Windows named pipe would avoid the port, but Python's stdlib has no
   public pipe server; localhost + token is the simpler safe option.
@@ -41,11 +47,15 @@ Jarvis (Python, `jarvis run`)          Tile (Tauri 2: Rust host + one WebView2)
 - **Tile -> Jarvis (requests):** `mute_listening`, `talk_now`,
   `media` (play/pause/next/prev), `typed_command` (console input, goes
   through the same `CommandHandler`, so the same narrow tools and the same
-  confirmations), `want_levels` on/off, `want_now_playing` on/off.
+  confirmations), `confirm_answer` (yes/no), `history` (older log entries
+  before a given time, in pages; Jarvis reads them from
+  `logs/commands.jsonl`, the tile never reads files), `want_levels` on/off,
+  `want_now_playing` on/off, `ping` (for the link readout).
 - **No new powers:** the tile can't do anything a spoken command can't.
 - **Reconnects:** the tile retries every 2 s (backing off to 10 s) and shows
-  "Jarvis is off" meanwhile. Jarvis keeps a ring buffer of the last 50
-  events so a fresh tile can fill its history at once.
+  "Jarvis is off" meanwhile. Jarvis keeps a ring buffer of the last 200
+  events so a fresh tile can fill its log at once; anything older comes
+  through `history`.
 - **Lifecycle:** `jarvis run` starts the tile exe when `[tile] enabled =
   true`; the tray gets "Show tile". The tile never starts Jarvis.
 
@@ -63,8 +73,9 @@ Jarvis (Python, `jarvis run`)          Tile (Tauri 2: Rust host + one WebView2)
 - **Recent commands / quiet replies:** already produced by
   `CommandHandler` and `commands.jsonl`; sent as events, nothing re-read.
 - **Visualizer:** Jarvis already computes 80 ms mic frames. While the tile
-  is visible it sends 12 bands at ~25 Hz from the mic while listening and
-  from Piper's output while speaking (cheap: one small FFT per frame).
+  is visible it sends 12 bands per 80 ms frame (12.5 Hz) from the mic while
+  listening and from Piper's output while speaking (cheap: one small FFT
+  per frame); the UI eases between frames so it looks smooth.
   Idle shows a still line, with no animation loop running. Music-reactive
   mode (WASAPI loopback of everything playing) is possible later as an
   opt-in, since it means analysing audio all evening.
@@ -102,8 +113,9 @@ every WebView2 has its own browser, renderer and GPU processes. So:
    sets WebView2's `MemoryUsageTargetLevel` to Low (`ICoreWebView2_19`,
    reached through Tauri's `with_webview` -> controller). Microsoft says
    LOW may swap WebView memory to disk and that the app must set it back to
-   NORMAL on return. (`TrySuspend` is stronger but stops scripts, which
-   would also stop the socket; not worth it here.) Tauri's own
+   NORMAL on return. (`TrySuspend` is stronger but freezes the page's
+   scripts, so on resume the UI would have to catch up on everything it
+   missed; LOW keeps it current at almost no cost.) Tauri's own
    `background_throttling` option doesn't apply on Windows.
 6. **Release build hygiene:** `opt-level = "s"`, LTO, `panic = "abort"`,
    strip symbols; WebView2 runtime is the one already on Windows
@@ -149,20 +161,15 @@ completely covered. "Full-screen" is checked every 2 s by the Rust side:
   visualizer becomes a level bar, no glows.
 - State is never colour alone: each state has a word and an icon shape.
 
-## Directions for the look (mockups)
+## How the look was chosen (mockups)
 
-1. **Glass:** quiet, native Windows 11 feel (Mica), big album art, soft type.
-2. **HUD:** instrument panel: thin rules, tabular numbers, a radial voice
-   ring, one hot accent. Sci-fi without the clichés.
-3. **Terminal:** retro phosphor CRT, monospace, the log is the hero; the
-   visualizer is an ASCII-style bar strip.
-
-Mockups: https://claude.ai/artifact/GGe9N9ruf39d5HbTQ1DChx (design canvas, private to Aaron).
+The mockups are in a private design canvas (linked in the project thread).
+Round 1 tried three directions: a quiet Windows 11 "glass" tile (rejected),
+an instrument-panel HUD and a retro green-screen terminal (both liked).
+Rounds 2 and 3 mixed the HUD with the terminal glow and tried cyberpunk
+looks. "H, Redline 2.1", built on Aaron's reference below, won.
 
 ## Look: where it's heading (Aaron, 2026-12-17)
-
-Round 1: Glass out; B (HUD) and C's vibe in. Round 3 favourite: the Redline
-direction (G, then H), with D (Phosphor HUD) kept as an option.
 
 Reference Aaron chose: Vladimir Vilimovsky's "Cyberpunk 2077 User Interface
 (Part 2)" on Behance (https://www.behance.net/gallery/133185623). What H takes
@@ -172,6 +179,7 @@ from it (style ideas only, no logos, screens or assets copied):
   selected, darkest blue #0E0E17 as the ground, white rarely. Secondary
   colours used sparingly (green #1DED83 for Spotify, gold for working).
 - Type: Rajdhani for everything, Orbitron only for small secondary titles.
+  Both are SIL Open Font License fonts, so they can be bundled with the tile.
 - Building blocks: cells with a dark red-tinted fill, a thin red outline and
   one clipped corner; a thin bracket bar on the left of a highlighted cell.
 - Button states: idle = faint outline on dark; hover = full outline;
@@ -189,6 +197,10 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   answer), muted, asleep, **offline** (Jarvis not running: tile dims, keeps
   the last known song and game) and **mic lost** (bright red banner).
 - **CPU / GPU / link readout** in the tile header (also in the wide bar).
+  CPU % from Windows performance counters; GPU temperature from AMD's ADLX
+  library (to verify on the RX 9060 XT; no admin rights wanted); link = the
+  tile-to-Jarvis `ping` time. Read every 2 s while visible, never while
+  paused.
 - **Scrollable log:** about 10 rows visible, scroll back through history.
   The tile keeps the latest ~200 events in memory; scrolling past that loads
   older ones from `logs/commands.jsonl` in pages, on request only. Only the
