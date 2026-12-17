@@ -256,6 +256,11 @@ testing.
   refused) and writes it. Hand edits keep working: the tile re-reads after
   a change on disk. Comments in the file are kept (write with a TOML library
   that preserves them).
+- **No personal hardware in the design** (Aaron, 2026-12-17): the tile
+  and its messages say "microphone", "speakers", "headphones", never a brand
+  or model, since Jarvis may be packaged for friends with other gear. The
+  actual device appears only where you pick it (Settings > Audio: a list of
+  the mics Windows reports, with a level meter to check it).
 - **Not in the app:** keys and tokens stay in Credential Manager. The app
   can show "set / not set" and open `jarvis keys`, but never shows a key.
   Anything that would widen what Jarvis can do (new apps in the whitelist)
