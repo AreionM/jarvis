@@ -92,3 +92,27 @@ def test_assistant_state():
     s("wake")
     s("quiet")
     assert not s.asleep and s.mode == "quiet"
+
+
+def test_nicknames_find_the_app():
+    opened = []
+    apps = Apps(
+        {"hwinfo": {"open": "C:/Tools/HWiNFO64.EXE", "also": ["hardware monitor", "Temps"]}, "notepad": "notepad.exe"},
+        spawn=opened.append,
+    )
+    assert apps.find("hardware monitor").name == "hwinfo"
+    assert apps.find("temps").process == "HWiNFO64.EXE"
+    assert apps.find("notepad").name == "notepad"
+    with pytest.raises(ValueError):
+        parse_apps({"x": {"open": "x.exe", "also": [3]}})
+
+
+def test_nicknames_are_told_to_claude():
+    from jarvis.config import DEFAULT_CONFIG_PATH, load_config
+    from jarvis.tools import Toolbox
+
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    cfg.apps = {"hwinfo": {"open": "HWiNFO64.EXE", "also": ["hardware monitor"]}}
+    open_app = next(d for d in Toolbox(cfg).definitions() if d["name"] == "open_app")
+    assert "hardware monitor = hwinfo" in open_app["description"]
+    assert open_app["input_schema"]["properties"]["name"]["enum"] == ["hwinfo"]

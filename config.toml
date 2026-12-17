@@ -91,6 +91,7 @@ redirect_uri = "http://127.0.0.1:8888/callback"
 # Name you say = what to run. Only apps listed here can be opened or closed.
 # Closing asks the app to quit, like clicking its X. If the program that keeps
 # running isn't the one that starts it, say which one with process = "...".
+# Give an app other names with also = ["nickname", ...].
 # notepad = "notepad.exe"
 # discord = { open = "%LOCALAPPDATA%/Discord/Update.exe --processStart Discord.exe", process = "Discord.exe" }
 

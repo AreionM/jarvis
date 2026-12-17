@@ -207,17 +207,22 @@ class Toolbox:
                         "input_schema": _schema({"where": {"type": "string", "enum": list(OUTPUTS)}}),
                     }
                 )
-        app_names = sorted(n.lower() for n in self.cfg.apps)
+        from .apps import parse_apps
+
+        parsed = parse_apps(self.cfg.apps)
+        app_names = sorted(parsed)
         if app_names:
+            nicknames = "; ".join(f"{', '.join(a.also)} = {a.name}" for a in parsed.values() if a.also)
+            hint = f" Other names the user may say: {nicknames}." if nicknames else ""
             tools += [
                 {
                     "name": "open_app",
-                    "description": "Open an app. Only these apps are allowed.",
+                    "description": "Open an app. Only these apps are allowed." + hint,
                     "input_schema": _schema({"name": {"type": "string", "enum": app_names}}),
                 },
                 {
                     "name": "close_app",
-                    "description": "Close an app. Jarvis asks the user to confirm first.",
+                    "description": "Close an app. Jarvis asks the user to confirm first." + hint,
                     "input_schema": _schema({"name": {"type": "string", "enum": app_names}}),
                 },
             ]

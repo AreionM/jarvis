@@ -2,8 +2,10 @@
 
 An entry is either a command line:
     notepad = "notepad.exe"
-or a table, when the program that stays running isn't the one that starts it:
+or a table, when the program that stays running isn't the one that starts it,
+or to give the app other names you might say:
     discord = { open = "%LOCALAPPDATA%/Discord/Update.exe --processStart Discord.exe", process = "Discord.exe" }
+    hwinfo = { open = "...HWiNFO64.EXE", also = ["hardware monitor", "temps"] }
 """
 
 from __future__ import annotations
@@ -30,23 +32,32 @@ class App:
     name: str
     command: str
     process: str
+    also: tuple[str, ...] = ()  # nicknames
 
 
 def parse_apps(raw: dict) -> dict[str, App]:
     apps = {}
     for name, value in raw.items():
+        also: list[str] = []
         if isinstance(value, str):
             command, process = value, ""
         elif isinstance(value, dict):
-            extra = set(value) - {"open", "process"}
+            extra = set(value) - {"open", "process", "also"}
             if extra or "open" not in value:
-                raise ValueError(f'[apps] {name} needs open = "..." (and optionally process = "...")')
+                raise ValueError(
+                    f'[apps] {name} needs open = "..." (and optionally process = "..." and also = ["nickname"])'
+                )
             command, process = value["open"], value.get("process", "")
+            also = value.get("also", [])
+            if isinstance(also, str):
+                also = [also]
+            if not all(isinstance(a, str) and a.strip() for a in also):
+                raise ValueError(f'[apps] {name}: also should be a list of names, like also = ["temps"]')
         else:
             raise ValueError(f"[apps] {name} should be a command line in quotes")
         if not process and "://" not in command and not command.endswith(":"):
             process = PureWindowsPath(split_command(command)[0]).name
-        apps[name.lower()] = App(name.lower(), command, process)
+        apps[name.lower()] = App(name.lower(), command, process, tuple(a.strip().lower() for a in also))
     return apps
 
 
@@ -91,10 +102,14 @@ class Apps:
         return sorted(self.apps)
 
     def find(self, name: str) -> App:
-        match = best_match(name, self.apps)
+        spoken = {app.name: app for app in self.apps.values()}
+        for app in self.apps.values():
+            for nick in app.also:
+                spoken.setdefault(nick, app)
+        match = best_match(name, spoken)
         if not match:
             raise ToolError(f"{name} isn't in my list of apps.")
-        return self.apps[match[0]]
+        return spoken[match[0]]
 
     def open(self, name: str) -> Result:
         app = self.find(name)
