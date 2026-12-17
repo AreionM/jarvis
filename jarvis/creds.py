@@ -18,6 +18,12 @@ KEYS = {
     "spotify_client_id": "Spotify app Client ID (from the Spotify Developer Dashboard)",
 }
 
+# Only needed if you pick that cloud voice (`jarvis keys`: press Enter to skip).
+OPTIONAL = {
+    "elevenlabs_api_key": "ElevenLabs API key (optional, for the ElevenLabs voice)",
+    "cartesia_api_key": "Cartesia API key (optional, for the Cartesia voice)",
+}
+
 # Written by Jarvis itself (not asked for by `jarvis keys`).
 INTERNAL = {
     "spotify_refresh_token": "Spotify sign-in, saved by `jarvis tool spotify login`",
@@ -25,7 +31,7 @@ INTERNAL = {
 
 
 def _check(name: str) -> None:
-    if name not in KEYS and name not in INTERNAL:
+    if name not in KEYS and name not in OPTIONAL and name not in INTERNAL:
         raise KeyError(name)
 
 
@@ -54,7 +60,7 @@ def is_set(name: str) -> bool:
 def setup_interactive() -> None:
     """Prompt for each key without echoing it, and store it in Credential Manager."""
     print("Jarvis key setup. Input is hidden; nothing is printed or written to disk.\n")
-    for name, label in KEYS.items():
+    for name, label in {**KEYS, **OPTIONAL}.items():
         status = "set" if is_set(name) else "not set"
         print(f"{label}: currently {status}.")
         value = getpass.getpass("  Paste new value (Enter to keep, '-' to delete): ").strip()

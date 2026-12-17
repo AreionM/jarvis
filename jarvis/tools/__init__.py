@@ -33,6 +33,9 @@ class Toolbox:
         from .assistant import AssistantState
 
         self._made.setdefault("assistant", AssistantState(mode=cfg.replies.mode))
+        from ..tts import VoiceState
+
+        self._made.setdefault("voice_state", VoiceState(cfg.replies))
 
     # -- tool objects -----------------------------------------------------
 
@@ -83,6 +86,16 @@ class Toolbox:
     @property
     def assistant(self):
         return self._made["assistant"]
+
+    @property
+    def voice_state(self):
+        return self._made["voice_state"]
+
+    @property
+    def voice(self):
+        from .voice import VoiceTool
+
+        return self._get("voice", lambda: VoiceTool(self.voice_state))
 
     # -- dispatch -----------------------------------------------------------
 
@@ -145,6 +158,9 @@ class Toolbox:
     def _do_assistant(self, action: str) -> Result:
         return self.assistant(action)
 
+    def _do_voice(self, action: str, name: str = "") -> Result:
+        return self.voice(action, name)
+
     # -- definitions for Claude --------------------------------------------
 
     def definitions(self) -> list[dict[str, Any]]:
@@ -152,6 +168,7 @@ class Toolbox:
         same text) so prompt caching works; only config changes alter them."""
         from .assistant import ACTIONS as ASSISTANT_ACTIONS
         from .media import ACTIONS as MEDIA_ACTIONS
+        from .voice import ACTIONS as VOICE_ACTIONS
         from .voicemeeter import OUTPUTS
 
         targets = [t for t in ("mic", "pc_audio", "music", "speakers", "headphones") if t in self.cfg.voicemeeter]
@@ -284,6 +301,17 @@ class Toolbox:
                 "(chimes only), smart (normal: speak only when there's news), talkative (speak every reply, "
                 "e.g. 'talk to me').",
                 "input_schema": _schema({"action": {"type": "string", "enum": list(ASSISTANT_ACTIONS)}}),
+            }
+        )
+        tools.append(
+            {
+                "name": "voice",
+                "description": "Change or ask about Jarvis's own speaking voice. set: switch to a voice or engine by "
+                "name (kokoro, piper, elevenlabs, cartesia, or a voice name like george, daniel, lewis, alan). "
+                "next: try the next voice. which: say which voice is in use.",
+                "input_schema": _schema(
+                    {"action": {"type": "string", "enum": list(VOICE_ACTIONS)}, "name": {"type": "string"}}
+                ),
             }
         )
         return tools

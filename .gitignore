@@ -15,3 +15,7 @@ models/
 # Your own voice recordings (jarvis clips record): never commit
 clips/
 *.wav
+
+# Remembered voice choice and voice-comparison samples
+state/
+voice-samples/
