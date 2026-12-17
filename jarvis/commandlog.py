@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+
+
+def now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +24,7 @@ class CommandLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def write(self, **fields: Any) -> None:
-        entry = {"ts": datetime.now().astimezone().isoformat(timespec="seconds"), **fields}
+        # A caller may pass ts= to stamp when the command happened rather than when it was logged.
+        entry = {"ts": now(), **fields}
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")

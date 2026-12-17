@@ -116,7 +116,7 @@ def run_bench(cfg: Config, quick: bool = False, out: Callable[[str], None] = pri
     vad = SpeechDetector(cfg.record.vad_threshold)
     stt = None
     if not quick:
-        out("Loading Whisper (first run downloads it)...")
+        out("Loading Whisper (the first run downloads it, which makes startup_s look slow once)...")
         from .stt import Transcriber
 
         stt = Transcriber(cfg.stt)
@@ -181,7 +181,7 @@ def save(res: BenchResult, path: Path = BENCH_LOG, quick: bool = False) -> dict 
 
 
 def format_result(res: BenchResult, previous: dict | None = None) -> str:
-    lines = [f"{'measure':<16}{'value':>10}  {'budget':>8}  {'':<4}{'last run':>10}  what"]
+    lines = [f"{'measure':<16}{'value':>9}    {'budget':>7}    {'':<4}{'last run':>10}  what"]
     prev = (previous or {}).get("values", {})
     for name, (budget, unit, what) in BUDGETS.items():
         if name not in res.values:
@@ -189,7 +189,7 @@ def format_result(res: BenchResult, previous: dict | None = None) -> str:
         v = res.values[name]
         mark = "OVER" if v > budget else "ok"
         last = f"{prev[name]:.2f}" if name in prev else "-"
-        lines.append(f"{name:<16}{v:>9.2f}{unit:<1}  {budget:>7.1f}{unit:<1}  {mark:<4}{last:>10}  {what}")
+        lines.append(f"{name:<16}{v:>9.2f} {unit:<2} {budget:>7.1f} {unit:<2} {mark:<4}{last:>10}  {what}")
     lines += res.notes
     over = res.over_budget()
     lines.append("All within budget." if not over else f"Over budget: {', '.join(over)}")

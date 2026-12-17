@@ -1,20 +1,21 @@
 """Per-stage timing for one command, written to commands.jsonl as `timings`.
 
-Stages (seconds): wake (first frame over threshold) -> record (until the
-endpointer stops, includes the end-of-speech wait) -> stt -> brain (Claude, if
-used) -> tools -> reply (speech or chime). `total` runs from the wake word to
-the end of the reply. `jarvis bench --log` summarises them.
+Stages (seconds): record (from the wake word firing until the endpointer
+stops; includes the end-of-speech wait) -> stt -> brain (Claude, if used or
+tried) -> tools -> reply (speech or chime). `after_speech` is what you wait for
+once you stop talking. `total` runs from the wake word firing to the end of
+the reply. `jarvis bench --log` summarises them.
 """
 
 from __future__ import annotations
 
 import contextlib
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 
 class Stopwatch:
-    def __init__(self, clock=time.perf_counter):
+    def __init__(self, clock: Callable[[], float] = time.perf_counter):
         self._clock = clock
         self.start = clock()
         self.stages: dict[str, float] = {}

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import shutil
 import time
 from collections.abc import Callable
@@ -46,6 +47,9 @@ def check_mic(cfg: Config, seconds: float = 1.5) -> Check:
             where = f"{mic.device.name} ({mic.device.hostapi})" if mic.device else "system default"
     except LookupError as e:
         return Check(name, FAIL, str(e), "Fix [audio] input_device in config.toml (see `jarvis devices`).")
+    except queue.Empty:
+        return Check(name, FAIL, "The mic opened but sent no audio for 3 seconds.",
+                     "Check it isn't disabled in Windows Sound settings, or replug it.")
     except Exception as e:
         return Check(name, FAIL, f"Couldn't open the mic: {e}", "Is it plugged in, and free (not exclusive to another app)?")
     audio = np.concatenate(frames).astype(np.float64)
@@ -175,6 +179,15 @@ def check_apps(cfg: Config) -> Check:
     return Check("Apps", PASS, f"{len(apps)} apps, all programs found.")
 
 
+def is_jarvis_loop(cmdline: list[str]) -> bool:
+    """`python -m jarvis run`, `jarvis.exe listen`, `uv run jarvis listen`, ..."""
+    args = [a.lower() for a in cmdline]
+    for i, a in enumerate(args):
+        if a in ("jarvis", "jarvis.exe") or a.endswith(("\\jarvis.exe", "/jarvis", "\\jarvis")):
+            return any(x in ("run", "listen") for x in args[i + 1:])
+    return False
+
+
 def check_one_copy(cfg: Config) -> Check:
     import psutil
 
@@ -183,13 +196,9 @@ def check_one_copy(cfg: Config) -> Check:
     skip = {me, parent.pid if parent else -1}
     others = []
     for p in psutil.process_iter(["pid", "name", "cmdline"]):
-        try:
-            cmd = " ".join(p.info["cmdline"] or []).lower()
-        except (psutil.Error, TypeError):
-            continue
         if p.info["pid"] in skip or "python" not in (p.info["name"] or "").lower():
             continue
-        if "jarvis" in cmd and (" run" in cmd or " listen" in cmd):
+        if is_jarvis_loop([str(a) for a in p.info["cmdline"] or []]):
             others.append(str(p.info["pid"]))
     if others:
         return Check("One copy", WARN, f"Jarvis is already running (process {', '.join(others)}).",

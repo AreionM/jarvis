@@ -49,6 +49,7 @@ def test_voice_command_logs_every_stage(loop):  # noqa: F811
     loop.handler.commands = type("Log", (), {"write": lambda self, **kw: written.append(kw)})()
     loop.stt = FakeSTT("turn it down")
     loop._command(FakeMic(), 0.9)
+    assert len(written) == 1
     t = written[0]["timings"]
     assert {"record", "stt", "tools", "after_speech", "reply", "total"} <= set(t)
     # after_speech = end-of-speech silence + transcription (0.1 s from the fake) + handling
@@ -125,3 +126,50 @@ def test_selftest_warns_about_api_key_env_var(monkeypatch):
     monkeypatch.setattr(creds, "is_set", lambda name: True)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     assert selftest.check_keys(cfg).status == "WARN"
+
+
+def test_confirmed_close_logs_command_then_answer(loop):  # noqa: F811
+    from jarvis.brain import Decision
+    from jarvis.router import Call
+
+    written = []
+    loop.handler.commands = type("Log", (), {"write": lambda self, **kw: written.append(kw)})()
+    loop.commands = loop.handler.commands
+    loop.handler._brain = type("B", (), {"decide": lambda self, t: Decision(calls=[Call("close_app", {"name": "notepad"})])})()
+    loop.stt = FakeSTT("close notepad", "yes")
+    loop._command(FakeMic(), 0.9)
+    assert [w["route"] for w in written] == ["claude", "confirm"]
+    assert "brain" in written[0]["timings"] and written[1]["ok"] is True
+
+
+def test_offline_route_records_time_spent_on_claude(tmp_path):
+    from jarvis.brain import BrainError
+
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+
+    class Down:
+        def decide(self, text):
+            raise BrainError("I can't reach Claude.")
+
+    handler = CommandHandler(Toolbox(cfg), brain=Down())
+    out = handler.process("what's the weather like")
+    assert out.route == "error" and "brain" in out.timings
+
+
+def test_log_keeps_given_timestamp(tmp_path):
+    log = CommandLog(tmp_path / "c.jsonl")
+    log.write(ts="2026-01-01T00:00:00+00:00", text="x")
+    assert json.loads((tmp_path / "c.jsonl").read_text(encoding="utf-8"))["ts"].startswith("2026-01-01")
+
+
+@pytest.mark.parametrize("cmdline, running", [
+    (["C:/proj/.venv/Scripts/pythonw.exe", "-m", "jarvis", "run"], True),
+    (["C:\\proj\\.venv\\Scripts\\jarvis.exe", "listen"], True),
+    (["uv", "run", "jarvis", "listen"], True),
+    (["python", "-m", "jarvis", "selftest"], False),
+    (["python", "-m", "jarvis", "tool", "spotify", "now"], False),
+    (["python", "C:/other/jarvis_runtime.py", "run"], False),
+    (["python", "-m", "pytest"], False),
+])
+def test_one_copy_matches_only_listening_jarvis(cmdline, running):
+    assert selftest.is_jarvis_loop(cmdline) is running

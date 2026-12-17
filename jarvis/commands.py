@@ -87,11 +87,12 @@ class CommandHandler:
             decision = self.brain.decide(text)
         except BrainError as e:
             # No Claude (offline, key problem): try the simple local version.
+            waited = {"brain": round(time.perf_counter() - started, 3)}  # time lost finding that out
             local = local_intent(text, self.toolbox)
             if local is not None:
                 log.info("Claude unavailable (%s); handled locally as %s", e, local)
-                return self._run(Outcome(text, "offline"), [local])
-            return Outcome(text, "error", reply=str(e), ok=False, news=True)
+                return self._run(Outcome(text, "offline", timings=waited), [local])
+            return Outcome(text, "error", reply=str(e), ok=False, news=True, timings=waited)
         outcome = Outcome(text, "claude", usage=decision.usage,
                           timings={"brain": round(time.perf_counter() - started, 3)})
         if not decision.calls:

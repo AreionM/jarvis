@@ -12,6 +12,7 @@ import queue
 import threading
 from collections.abc import Callable
 
+from . import commandlog
 from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, Status, WakeWord, play_chime, record_command
 from .commandlog import CommandLog
 from .commands import CommandHandler, Outcome
@@ -195,12 +196,15 @@ class VoiceLoop:
         # What you actually wait for: end-of-speech silence, transcription, then deciding and acting.
         sw.add("after_speech", endpoint_s + stt_s + outcome.seconds)
         report(outcome, self.out)
-        with sw.stage("reply"):
-            self.respond(outcome)
-        self.handler.log(
-            outcome, wake_score=wake_score, audio_s=round(rec.seconds, 2), stt_s=round(stt_s, 3),
-            ended=rec.status.value, timings=sw.as_dict(),
-        )
+        ts = commandlog.now()  # when it happened, not when the (possibly long) reply finished
+        try:
+            with sw.stage("reply"):
+                self.respond(outcome)
+        finally:
+            self.handler.log(
+                outcome, ts=ts, wake_score=wake_score, audio_s=round(rec.seconds, 2), stt_s=round(stt_s, 3),
+                ended=rec.status.value, timings=sw.as_dict(),
+            )
         if outcome.pending:
             self._confirm(mic, outcome)
         log.info("Command done in %.1fs", sw.elapsed())
