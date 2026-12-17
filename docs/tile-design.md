@@ -159,6 +159,27 @@ completely covered. "Full-screen" is checked every 2 s by the Rust side:
 
 Mockups: https://claude.ai/artifact/GGe9N9ruf39d5HbTQ1DChx (design canvas, private to Aaron).
 
+## Look: where it's heading (Aaron, 2026-12-17)
+
+Round 1: Glass out; B (HUD) and C's vibe in. Round 3 favourite: the Redline
+direction (G, then H), with D (Phosphor HUD) kept as an option.
+
+Reference Aaron chose: Vladimir Vilimovsky's "Cyberpunk 2077 User Interface
+(Part 2)" on Behance (https://www.behance.net/gallery/133185623). What H takes
+from it (style ideas only, no logos, screens or assets copied):
+
+- Palette: red #F75049 as the main colour, cyan #5EF6FF for what's active or
+  selected, darkest blue #0E0E17 as the ground, white rarely. Secondary
+  colours used sparingly (green #1DED83 for Spotify, gold for working).
+- Type: Rajdhani for everything, Orbitron only for small secondary titles.
+- Building blocks: cells with a dark red-tinted fill, a thin red outline and
+  one clipped corner; a thin bracket bar on the left of a highlighted cell.
+- Button states: idle = faint outline on dark; hover = full outline;
+  active = red fill around 40 %; click = solid bright flash.
+- Layout habits: value over a tiny caption ("12 MS / VOICE LINK"), tabs
+  with an underline, cyan key prompts along the bottom, small tick marks
+  at the edges, a faint grid and a red glow in the background.
+
 ## Build plan after Aaron picks a look
 
 1. `jarvis/tilebus.py` + tests (protocol, ring buffer, token check), wired
