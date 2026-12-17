@@ -42,3 +42,17 @@ def test_gives_up_when_asked_to():
 def test_child_command_has_no_restart_flag():
     cmd = supervisor.child_command("c.toml")
     assert cmd[-2:] == ["run", "--no-restart"] and "c.toml" in cmd
+
+
+def test_detaches_only_from_a_console_on_windows():
+    assert supervisor.should_detach("win32", r"C:\py\python.exe", False, False)
+    assert not supervisor.should_detach("win32", r"C:\py\pythonw.exe", False, False)  # already windowless
+    assert not supervisor.should_detach("win32", r"C:\py\python.exe", True, False)  # --foreground
+    assert not supervisor.should_detach("win32", r"C:\py\python.exe", False, True)  # the watchdog's child
+    assert not supervisor.should_detach("linux", "/usr/bin/python", False, False)
+
+
+def test_detach_command_keeps_config_and_runs_with_restart(tmp_path):
+    cmd = supervisor.detach_command("c.toml", str(tmp_path / "python.exe"))
+    assert cmd[-1] == "run"
+    assert "--no-restart" not in cmd and "c.toml" in cmd

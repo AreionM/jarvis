@@ -99,6 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("wake-test", help="show live wake-word scores")
     sub.add_parser("listen", help="the voice loop: wake word, record, transcribe, act")
     p = sub.add_parser("run", help="the voice loop with a tray icon and no console (what starts at logon); restarts itself if it crashes")
+    p.add_argument("--foreground", action="store_true", help="stay attached to this window (closing it quits Jarvis)")
     p.add_argument("--no-restart", action="store_true", help="don't restart after a crash (used by the watchdog itself)")
     p = sub.add_parser("startup", help="start Jarvis when you log on to Windows")
     p.add_argument("action", choices=["install", "remove", "status"])
@@ -240,9 +241,14 @@ def main(argv: list[str] | None = None) -> int:
         print(bench.format_result(result, previous))
         return 1 if result.over_budget() else 0
     if args.command == "run":
-        if not args.no_restart:
-            from .supervisor import child_command, supervise
+        from .supervisor import child_command, detach, detach_command, should_detach, supervise
 
+        if should_detach(sys.platform, sys.executable, args.foreground, args.no_restart):
+            if detach(detach_command(args.config)):
+                print("Jarvis is running in the background (tray icon). Closing this window is fine.")
+                return 0
+            print("Couldn't detach; running in this window instead.")
+        if not args.no_restart:
             return supervise(child_command(args.config))
         from .tray import run_tray
 
