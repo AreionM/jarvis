@@ -1,4 +1,4 @@
-"""Microphone capture, wake-word detection and command recording.
+"""Microphone capture and command recording (the wake word is in wake.py).
 
 Everything here works on 16 kHz mono int16 audio in 80 ms frames (1280 samples),
 which is what openWakeWord expects.
@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import math
 import queue
-import warnings
 from dataclasses import dataclass
 from enum import Enum
 
@@ -137,48 +136,6 @@ class MicStream:
 
 
 # ---------------------------------------------------------------------------
-# Wake word
-# ---------------------------------------------------------------------------
-
-
-class WakeWord:
-    def __init__(self, model_name: str, threshold: float, cooldown_s: float):
-        import openwakeword
-
-        if model_name not in openwakeword.models:
-            raise ValueError(
-                f"Unknown wake word model {model_name!r}. "
-                f"Built in: {', '.join(openwakeword.models)}"
-            )
-        path = openwakeword.models[model_name]["model_path"]
-        with warnings.catch_warnings():
-            # openWakeWord asks for CUDA first; on an AMD PC that only produces a warning.
-            warnings.filterwarnings("ignore", message=".*CUDAExecutionProvider.*")
-            self._model = openwakeword.Model(wakeword_model_paths=[path])
-        self._label = next(iter(self._model.models))
-        self.threshold = threshold
-        self._cooldown_frames = int(cooldown_s / FRAME_S)
-        self._ignore = 0
-
-    def score(self, frame: np.ndarray) -> float:
-        return float(self._model.predict(frame)[self._label])
-
-    def detect(self, frame: np.ndarray) -> float | None:
-        """Feed one frame. Returns the score if the wake word fired, else None."""
-        s = self.score(frame)
-        if self._ignore > 0:
-            self._ignore -= 1
-            return None
-        return s if s >= self.threshold else None
-
-    def start_cooldown(self) -> None:
-        # The model's feature window still holds "jarvis" for a moment after it fires,
-        # so keep feeding audio but ignore detections for a short while.
-        self._model.reset()
-        self._ignore = self._cooldown_frames
-
-
-# ---------------------------------------------------------------------------
 # Recording a command
 # ---------------------------------------------------------------------------
 
@@ -247,11 +204,15 @@ class Recording:
         return len(self.audio) / SAMPLE_RATE
 
 
-def record_command(mic: MicStream, vad: SpeechDetector, endpointer: Endpointer) -> Recording:
+def record_command(mic: MicStream, vad: SpeechDetector, endpointer: Endpointer,
+                   preroll: list[np.ndarray] | None = None) -> Recording:
+    """Record until the endpointer stops. preroll: frames already heard (after the wake
+    word fired, while its score peaked) that belong to the command."""
     vad.reset()
     frames: list[np.ndarray] = []
+    pending = list(preroll or [])
     while True:
-        frame = mic.read()
+        frame = pending.pop(0) if pending else mic.read()
         frames.append(frame)
         status = endpointer.update(vad.is_speech(frame))
         if status is not Status.CONTINUE:

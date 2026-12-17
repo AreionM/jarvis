@@ -61,12 +61,20 @@ def check_mic(cfg: Config, seconds: float = 1.5) -> Check:
 
 
 def check_wake(cfg: Config) -> Check:
-    from .audio import WakeWord
+    from .wake import VERIFIER_PATH, from_config
 
     t = time.perf_counter()
-    WakeWord(cfg.wake.model, cfg.wake.threshold, cfg.wake.cooldown_s)
-    return Check("Wake word", PASS, f"{cfg.wake.model} loaded in {time.perf_counter() - t:.1f}s, "
-                 f"threshold {cfg.wake.threshold}.")
+    wake = from_config(cfg.wake)
+    parts = [f"{cfg.wake.model} (threshold {cfg.wake.threshold})"]
+    if wake.bare_head is not None:
+        parts.append(f"bare 'Jarvis' (threshold {cfg.wake.bare_threshold})")
+    detail = f"{' + '.join(parts)} loaded in {time.perf_counter() - t:.1f}s."
+    if cfg.wake.verifier and wake.verifier is None:
+        return Check("Wake word", WARN, detail + " No personal voice check yet.",
+                     "Record clips and run `uv run jarvis wake train` so only your voice wakes Jarvis.")
+    if wake.verifier is not None:
+        detail += f" Voice check from {VERIFIER_PATH.name} (threshold {cfg.wake.verifier_threshold})."
+    return Check("Wake word", PASS, detail)
 
 
 def check_vad(cfg: Config) -> Check:

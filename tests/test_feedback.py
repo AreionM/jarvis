@@ -14,6 +14,7 @@ from jarvis.tools import Toolbox
 from jarvis.tools.apps import Apps
 from jarvis.tools.media import Media
 from jarvis.tools.voicemeeter import Voicemeeter
+from jarvis.wake import Detection
 
 from .fakes import FakeMixer
 
@@ -144,7 +145,7 @@ def loop(monkeypatch):
 
 def test_routine_command_chimes_and_mutes_discord_mic_only_while_recording(loop):
     loop.stt = FakeSTT("turn it down")
-    loop._command(FakeMic(), 0.9)
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     assert loop.mixer.values["Strip[3].Gain"] == -3.0
     assert loop.chimes == ["wake", "ok"] and loop.speaker.said == []
     mic_mutes = [v for p, v in loop.mixer.log if p == "Strip[0].Mute"]
@@ -160,7 +161,7 @@ def test_close_app_asks_and_closes_on_yes(loop):
 
     loop.handler._brain = Brainless()
     loop.stt = FakeSTT("close notepad", "yes")
-    loop._command(FakeMic(), 0.9)
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     assert loop.speaker.said[0] == "Close notepad?"
     assert loop.closed == ["notepad.exe"]
 
@@ -174,7 +175,7 @@ def test_close_app_declined(loop):
 
     loop.handler._brain = Brainless()
     loop.stt = FakeSTT("close notepad", "no wait")
-    loop._command(FakeMic(), 0.9)
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     assert loop.closed == [] and loop.speaker.said[-1] == "OK, leaving it."
 
 
