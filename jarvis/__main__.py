@@ -102,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
 
             print(f"Recording {args.minutes:g} minutes. Do what you normally do at the PC: talk, read aloud, "
                   "play, sit quietly. Just never say 'Jarvis'. Ctrl+C stops early (what's recorded is kept).")
+            print("\nSomething to read or say while it records:\n")
+            for line in clips.READING_SCRIPT:
+                print("  " + line + "\n")
             try:
                 with MicStream(cfg.audio.input_device) as mic:
                     n = clips.record_ambient(mic, args.minutes * 60)

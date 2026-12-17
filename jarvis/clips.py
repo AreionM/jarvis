@@ -137,6 +137,26 @@ OTHER_TEXTS = [
     "service is really slow tonight", "I'm nervous about this one", "the harvest event starts tomorrow",
     "hey Travis", "Jarvan is in the jungle", "pass me that jar", "hey Siri", "okay Google",
     "turn that up a bit", "what time is it", "I'm going to grab a drink", "one more match and I'm done",
+    # Mid-game callouts and chatter
+    "he's behind the pillar, flank him", "I'm out of grenades, cover me", "wait for the cooldown, then go",
+    "who has the objective", "they're pushing mid, fall back", "nice, that's the last one", "okay I'm ready",
+    "lag spike, sorry, say that again", "can you hear me okay", "I'm bleeding out, help", "don't shoot, it's me",
+    "reload, reload, I'm reloading", "that was so close", "the boss has two phases, save your ultimate",
+    "I'll hold this door, you go around", "there goes my whole inventory", "I think I'm going to rage quit",
+    # Everyday talk around the PC
+    "what's for dinner tonight", "I should really get some sleep", "let me check my messages real quick",
+    "the weather looks terrible today", "did you finish that report", "I'll be right back, grabbing a snack",
+    "my headset is acting up again", "is anyone else hungry", "turn the lights down a bit",
+    "where did I put my phone", "I've got an early meeting tomorrow", "that movie was actually pretty good",
+    "can you pass me the controller", "I just need five more minutes", "okay, let's do this",
+    # Longer sentences, mumbled or fast speech
+    "so yesterday I was playing for like four hours straight and I didn't even notice the time",
+    "honestly the new patch made the whole thing worse and I don't know why they changed it",
+    "I told him twice to check the settings but he never listens to me",
+    # Sound-alikes: close to the wake word but NOT it
+    "the service was excellent", "Harvey is coming over later", "hey Marvis",
+    "I have no jarring noises here", "okay, Charles", "yo, Marcus",
+    "hey there, Alexa", "hey Google, set a timer", "hey, is this service down", "Jarvik is a heart company",
 ]
 
 
@@ -216,6 +236,23 @@ def record_session(prompts: Iterable[Prompt], mic_name: str | None, root: Path |
             i += 1
     out(f"\nSaved {saved} clips in {root}.")
     return saved
+
+
+READING_SCRIPT = [
+    "Read these aloud, at your normal pace, from where you usually sit. Skip any you don't like.",
+    "The old lighthouse stood at the edge of the cliff, its lamp sweeping slowly across the dark water. "
+    "Every evening the keeper climbed the spiral stairs, checked the lens, and wrote a few lines in his log.",
+    "To make a decent pot of coffee, start with fresh water, grind the beans just before brewing, and let "
+    "the grounds bloom for thirty seconds before pouring the rest. Patience matters more than the machine.",
+    "In most team games the player who talks calmly usually wins. Call what you see, say where you're going, "
+    "and ask for help early instead of late. Nobody can read your mind from across the map.",
+    "Tomorrow looks clear in the morning with clouds moving in by the afternoon. There's a small chance of "
+    "rain after six, so it's worth keeping a jacket nearby just in case.",
+    "I've been meaning to clean up my desk for weeks. There's a mug, two cables I don't recognize, and a "
+    "notebook that is mostly doodles. Maybe this weekend, or maybe next.",
+    "Now just talk about anything for a minute: what you played today, what you're having for dinner, "
+    "what annoys you about your keyboard. Mumble a bit, laugh, trail off. Never say the wake word.",
+]
 
 
 def record_ambient(mic, seconds: float, root: Path | None = None, chunk_s: float = 10.0,
