@@ -157,7 +157,7 @@ completely covered. "Full-screen" is checked every 2 s by the Rust side:
 3. **Terminal:** retro phosphor CRT, monospace, the log is the hero; the
    visualizer is an ASCII-style bar strip.
 
-The mockups live in the design canvas linked from the project thread.
+Mockups: https://claude.ai/artifact/GGe9N9ruf39d5HbTQ1DChx (design canvas, private to Aaron).
 
 ## Build plan after Aaron picks a look
 
