@@ -218,6 +218,18 @@ def record_session(prompts: Iterable[Prompt], mic_name: str | None, root: Path |
     return saved
 
 
+AMBIENT_PROMPTS = (
+    "Read aloud: any article or book page, a few sentences.",
+    "Narrate what you're doing: 'okay, let me check my inventory, I need more iron'.",
+    "Game talk: 'push mid, I'm low, wait for the cooldown, nice shot, who has ult?'",
+    "Mutter and react: 'hm', 'oh come on', 'yeah, no, that's fine'. Cough, type, shift your chair.",
+    "A pretend call: 'Hey, yeah, I'm on in ten, did you get the update?'",
+    "Describe your room, your desk, or what you had for dinner.",
+    "Read aloud: a few lines from a website or message thread.",
+    "Complain about a game, a boss fight or lag, as if a friend were listening.",
+)
+
+
 def record_ambient(mic, seconds: float, root: Path | None = None, chunk_s: float = 10.0,
                    out: Callable[[str], None] = print) -> int:
     """Record the mic for `seconds` as it is, in chunks of about 10 s saved as 'other' clips (text
@@ -228,8 +240,11 @@ def record_ambient(mic, seconds: float, root: Path | None = None, chunk_s: float
     root = root or CLIPS_DIR
     frames_per_chunk = int(chunk_s * SAMPLE_RATE / FRAME_SAMPLES)
     total_frames = int(seconds * SAMPLE_RATE / FRAME_SAMPLES)
-    saved, frames = 0, []
+    saved = 0
+    frames: list[np.ndarray] = []
     for i in range(total_frames):
+        if not frames:
+            out(f"Now: {AMBIENT_PROMPTS[saved % len(AMBIENT_PROMPTS)]} (never say Jarvis)")
         frames.append(mic.read())
         if len(frames) == frames_per_chunk or i == total_frames - 1:
             name = next_name(root, "other")
