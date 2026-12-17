@@ -157,8 +157,8 @@ class Voicemeeter:
         msg = {"speakers": "Sound on speakers", "headphones": "Sound on headphones", "both": "Sound on both"}[where]
         return Result.done(msg, where=where)
 
-    def status(self) -> dict[str, dict[str, float | bool]]:
-        out = {}
+    def status(self) -> dict[str, dict[str, str | float | bool]]:
+        out: dict[str, dict[str, str | float | bool]] = {}
         for name, ch in self.channels.items():
             out[name] = {"channel": ch, "gain_db": self.gain(name), "muted": self.is_muted(name)}
         return out

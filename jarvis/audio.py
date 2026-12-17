@@ -116,7 +116,7 @@ class MicStream:
         except queue.Full:
             self.dropped_frames += 1
 
-    def __enter__(self) -> "MicStream":
+    def __enter__(self) -> MicStream:
         self._stream.start()
         return self
 
