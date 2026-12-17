@@ -2,7 +2,7 @@
 
 A wake-word voice assistant for my Windows desktop: say "hey Jarvis" and a command to control Steam, Spotify, Voicemeeter and apps.
 
-Status: **phase 5**. Say "hey Jarvis" and a command: fixed phrases (skip, pause, volume, mute, speakers/headphones) run instantly without the internet; anything else goes to Claude, which picks the tool. Routine actions chime; news and problems are spoken. It can run from logon with a tray icon.
+Status: **phase 6** (all v1 phases built; to be verified on the PC). Say "hey Jarvis" and a command: fixed phrases (skip, pause, volume, mute, speakers/headphones) run instantly without the internet; anything else goes to Claude, which picks the tool. Routine actions chime; news and problems are spoken. It can run from logon with a tray icon.
 
 ## Setup (once)
 
@@ -45,6 +45,15 @@ uv run jarvis startup install    # start at logon (remove: uv run jarvis startup
 - **Hotkeys** (change them in `config.toml`): Ctrl+Alt+M stops/starts listening, Ctrl+Alt+J starts a command without saying "hey Jarvis".
 - **Closing apps** asks "Close Discord?" first; say yes or no.
 - **Discord:** set `mute_mic_while_listening = true` under `[discord]` so friends don't hear your commands.
+
+## Tuning (after a few days of use)
+
+```powershell
+uv run jarvis tune wake       # suggests a wake-word threshold from your history
+uv run jarvis tune mishears   # game names it couldn't find, with alias lines to paste
+```
+
+Without internet, volume, media, mute and speaker/headphone commands still work, and so do simple "launch <game>" and "open <app>" commands.
 
 ## Commands without the mic
 

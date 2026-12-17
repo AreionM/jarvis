@@ -77,7 +77,10 @@ class Brain:
 
             # The key comes from Credential Manager and is passed explicitly, so no
             # ANTHROPIC_API_KEY environment variable is ever needed (or read).
-            self._client = anthropic.Anthropic(api_key=_api_key(), timeout=10.0, max_retries=1)
+            # Short connect timeout so "no internet" is noticed in a few seconds, not 20.
+            self._client = anthropic.Anthropic(
+                api_key=_api_key(), timeout=anthropic.Timeout(10.0, connect=2.5), max_retries=1
+            )
         return self._client
 
     def decide(self, text: str) -> Decision:

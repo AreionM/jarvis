@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .brain import Brain, BrainError
 from .commandlog import CommandLog
-from .router import Call, fast_path
+from .offline import local_intent
+from .router import Call, clean, fast_path
 from .tools import Result, Toolbox
 
 log = logging.getLogger(__name__)
+
+# What Whisper tends to "hear" in silence or noise. Treated as nothing heard.
+HALLUCINATIONS = {"you", "thank you", "thanks", "thanks for watching", "thank you for watching", "bye", "okay",
+                  "so", "uh", "um", "hmm", "i", "the"}
 
 
 @dataclass
@@ -56,7 +62,8 @@ class CommandHandler:
         return outcome
 
     def _handle(self, text: str) -> Outcome:
-        if not text:
+        bare = " ".join(re.sub(r"[^a-z' ]+", " ", text.lower()).split())
+        if not clean(text) or bare in HALLUCINATIONS:
             return Outcome(text, "empty", reply="Didn't catch that.", ok=False, news=True)
 
         call = fast_path(text)
@@ -69,6 +76,11 @@ class CommandHandler:
         try:
             decision = self.brain.decide(text)
         except BrainError as e:
+            # No Claude (offline, key problem): try the simple local version.
+            local = local_intent(text, self.toolbox)
+            if local is not None:
+                log.info("Claude unavailable (%s); handled locally as %s", e, local)
+                return self._run(Outcome(text, "offline"), [local])
             return Outcome(text, "error", reply=str(e), ok=False, news=True)
         outcome = Outcome(text, "claude", usage=decision.usage)
         if not decision.calls:

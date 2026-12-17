@@ -13,9 +13,9 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 | 3. Tools | **Built, tests pass (no hardware/accounts needed), not yet run on the real PC** |
 | 4. Brain and router | **Built, tests pass with a fake Claude client; the 10 Claude-routed eval phrases need the API key** |
 | 5. Feedback and polish | **Built, tests pass with fake audio; speech, tray, hotkeys and logon start need the PC** |
-| 6. Tuning and hardening | Not started |
+| 6. Tuning and hardening | **Built, tests pass; the tuning itself needs a few days of real use** |
 
-**Next step:** run phase 2 on the PC (see "Verify phase 2"), try each tool by hand ("Verify phase 3"), then the router ("Verify phase 4"), then replies and start-up ("Verify phase 5").
+**Next step:** run phase 2 on the PC (see "Verify phase 2"), try each tool by hand ("Verify phase 3"), then the router ("Verify phase 4"), then replies and start-up ("Verify phase 5"). After a few days of use, run the tuning commands ("Phase 6").
 
 ## The PC
 
@@ -75,6 +75,8 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/tray.py` | pystray icon (colour = state) with Mute listening / Talk now / Quit |
 | `jarvis/hotkeys.py` | pynput global hotkeys from `[hotkeys]` |
 | `jarvis/startup.py` | Task Scheduler entry: `pythonw -m jarvis run` at logon, 30 s delay |
+| `jarvis/offline.py` | When Claude can't be reached: "launch/open/close X" and "play X playlist" resolved locally |
+| `jarvis/tune.py` | `jarvis tune wake` (threshold from logged scores) and `jarvis tune mishears` (alias suggestions) |
 | `tests/` | pytest; no hardware needed |
 
 Commands: `uv sync`, `uv run jarvis devices | wake-test | listen | keys | tool ... | do "<command>" | eval-router`, `uv run pytest`.
@@ -167,7 +169,16 @@ Not verifiable here: Piper synthesis (the voice download is blocked in the build
 - Start at logon via Task Scheduler with `pythonw`, no console window.
 - Done when: it runs from logon for a full evening of gaming without a restart.
 
-## Phase 6: tuning and hardening
+## Phase 6 as built
+
+- **Offline:** fast-path commands never needed the internet. When Claude fails (no internet, key problem), "launch/start/fire up X", "open/close <app>" and "play X playlist" are resolved locally before giving up. Claude's connect timeout is 2.5 s so a dead connection is noticed quickly.
+- **Errors aloud:** every tool failure is a short sentence (Voicemeeter isn't running, I can't reach Spotify/Claude, Spotify wasn't open so I started it). A crashing command plays the fail chime and the loop carries on. If the mic disappears (no audio for 10 s or it won't open), Jarvis says so once, retries with back-off up to 30 s, and says when it's back; the tray turns red meanwhile.
+- **Whisper:** installed game names (most recently played first, `[stt] max_game_names`) are added to the vocabulary prompt. Common silence hallucinations ("Thank you.", "you") count as nothing heard.
+- **Tuning tools:** `uv run jarvis tune wake` compares wake scores of real commands with likely false triggers in `commands.jsonl` and suggests `[wake] threshold`. `uv run jarvis tune mishears` lists game names that failed to match, with a ready-to-paste `[games.aliases]` line.
+
+To do on the PC: use it for a few evenings, then run both tune commands and adjust `config.toml`.
+
+## Phase 6: tuning and hardening (original spec)
 
 Tune the wake threshold against real false triggers. Handle errors aloud: Voicemeeter closed, no Spotify device, no internet (fast-path commands must still work offline). Add game nicknames for names Whisper mishears.
 

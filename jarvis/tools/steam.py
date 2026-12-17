@@ -84,6 +84,7 @@ def _get(d: dict, name: str):
 class Game:
     app_id: str
     name: str
+    last_played: int = 0  # Unix time, from the manifest when Steam records it
 
 
 def find_steam_dir(override: str | None = None) -> Path:
@@ -131,7 +132,11 @@ def installed_games(steam_dir: Path) -> list[Game]:
                 continue
             app_id, name = _get(state, "appid"), _get(state, "name")
             if app_id and name and not _NOT_GAMES.search(name):
-                games[app_id] = Game(app_id, name)
+                try:
+                    last = int(_get(state, "LastPlayed") or 0)
+                except ValueError:
+                    last = 0
+                games[app_id] = Game(app_id, name, last)
     return sorted(games.values(), key=lambda g: g.name.lower())
 
 
@@ -161,6 +166,12 @@ class Steam:
             self._games = installed_games(self.steam_dir)
             log.info("Found %d installed Steam games in %s", len(self._games), self.steam_dir)
         return self._games
+
+    def vocabulary(self, limit: int = 30) -> list[str]:
+        """Game names for Whisper's prompt, most recently played first, symbols removed."""
+        recent = sorted(self.games(), key=lambda g: g.last_played, reverse=True)[:limit]
+        names = [re.sub(r"[™®©]", "", g.name).strip() for g in recent]
+        return names + [a for a in self.aliases if a.isalpha() and len(a) > 3]
 
     def find(self, name: str) -> Game:
         games = self.games()
