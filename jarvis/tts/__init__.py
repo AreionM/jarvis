@@ -102,7 +102,8 @@ def resolve(spoken: str, cfg: RepliesConfig) -> Choice | None:
         return None
     t = _ALIASES.get(t, t)
     if t == "local":
-        return Choice(cfg.fallback, cfg.voice_for(cfg.fallback))
+        local = cfg.fallback if cfg.fallback != "none" else "piper"
+        return Choice(local, cfg.voice_for(local))
     if t in ENGINES:
         return Choice(t, cfg.voice_for(t))
     if t in PRESETS:
@@ -137,6 +138,8 @@ class VoiceState:
             engine, voice = str(data["engine"]), str(data["voice"])
             if engine in ENGINES:
                 self.choice = Choice(engine, voice)
+                log.info("Using the voice you chose by command (%s); delete %s to go back to config.toml",
+                         self.choice.label, self.path)
         except (OSError, ValueError, KeyError):
             pass
 
@@ -144,7 +147,9 @@ class VoiceState:
         self.choice = choice
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"engine": choice.engine, "voice": choice.voice}), encoding="utf-8")
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"engine": choice.engine, "voice": choice.voice}), encoding="utf-8")
+            tmp.replace(self.path)
         except OSError as e:
             log.warning("Couldn't remember the voice choice: %s", e)
 

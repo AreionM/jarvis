@@ -173,7 +173,10 @@ def _voice_next(m):
     r"(?:use|try) (?:the )?(?P<name>kokoro|piper|eleven ?labs|cartesia|george|daniel|lewis|alan)",
 )
 def _voice_set(m):
-    return Call("voice", {"action": "set", "name": m.group("name").strip()})
+    name = m.group("name").strip()
+    if len(name) < 3 or name in {"the", "your", "my", "voice", "headphones", "speakers"}:
+        return None  # not a voice name: let Claude work out what was meant
+    return Call("voice", {"action": "set", "name": name})
 
 
 @rule(r"(?:which|what) voice (?:is this|are you using|is that)|what do you sound like")

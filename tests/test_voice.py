@@ -237,3 +237,12 @@ def test_compare_writes_samples_and_a_page(tmp_path):
     assert "kokoro bm_george" in text and "<audio" in text and "No ElevenLabs key." in text
     assert (tmp_path / "kokoro_bm_george_1.wav").stat().st_size > 44
     assert any("skipped elevenlabs" in m for m in msgs)
+
+
+@pytest.mark.parametrize("text", ["change voice to", "use the voice", "use my voice", "use headphones voice"])
+def test_junk_voice_names_go_to_claude(text):
+    assert fast_path(text) is None
+
+
+def test_local_works_even_with_no_fallback():
+    assert resolve("local", RepliesConfig(fallback="none")).engine == "piper"

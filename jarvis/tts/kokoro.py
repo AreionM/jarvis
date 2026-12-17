@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -39,6 +40,9 @@ def download_model(folder: Path = KOKORO_DIR, out=print) -> Path:
     return folder
 
 
+_LOADED: dict[tuple[str, str], object] = {}  # one model in memory however many voices you try
+
+
 class KokoroEngine:
     name = "kokoro"
 
@@ -47,7 +51,6 @@ class KokoroEngine:
         self.speed = speed
         self.model_path = folder / MODEL_FILE
         self.voices_path = folder / VOICES_FILE
-        self._kokoro = None
 
     def problem(self) -> str | None:
         if self.model_path.exists() and self.voices_path.exists():
@@ -55,20 +58,21 @@ class KokoroEngine:
         return "The Kokoro voice isn't downloaded. Run `uv run jarvis voice download kokoro`."
 
     def _load(self):
-        if self._kokoro is None:
+        key = (str(self.model_path), str(self.voices_path))
+        if key not in _LOADED:
             import onnxruntime as ort
             from kokoro_onnx import Kokoro
 
             opts = ort.SessionOptions()
             opts.intra_op_num_threads = THREADS
             session = ort.InferenceSession(str(self.model_path), opts, providers=["CPUExecutionProvider"])
-            self._kokoro = Kokoro.from_session(session, str(self.voices_path))
-            log.info("Kokoro loaded (voice %s)", self.voice)
-        return self._kokoro
+            _LOADED[key] = Kokoro.from_session(session, str(self.voices_path))
+            log.info("Kokoro loaded")
+        return _LOADED[key]
 
     def synthesize(self, text: str) -> tuple[np.ndarray, int]:
         try:
-            k = self._load()
+            k: Any = self._load()
             lang = "en-gb" if self.voice[:1] == "b" else "en-us"
             audio, rate = k.create(text, voice=self.voice, speed=self.speed, lang=lang)
         except Exception as e:

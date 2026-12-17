@@ -61,7 +61,7 @@ mode = "smart"
 # Who speaks: "piper" or "kokoro" (both run on this PC, no internet), or "elevenlabs" or
 # "cartesia" (cloud: nicest, need an API key from `uv run jarvis keys`).
 # You can also just say "change your voice to Kokoro" or "use the George voice"; Jarvis
-# remembers what you pick. Hear them all side by side: `uv run jarvis voice compare`.
+# remembers what you pick (in state/voice.json: delete it to go back to the settings here). Hear them all side by side: `uv run jarvis voice compare`.
 engine = "piper"
 # What speaks when a cloud voice can't be reached (no internet). Piper or Kokoro, or "none".
 fallback = "piper"
