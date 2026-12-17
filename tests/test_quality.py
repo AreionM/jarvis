@@ -137,7 +137,7 @@ def test_confirmed_close_logs_command_then_answer(loop):  # noqa: F811
     loop.handler.commands = type("Log", (), {"write": lambda self, **kw: written.append(kw)})()
     loop.commands = loop.handler.commands
     loop.handler._brain = type("B", (), {"decide": lambda self, t: Decision(calls=[Call("close_app", {"name": "notepad"})])})()
-    loop.stt = FakeSTT("close notepad", "yes")
+    loop.stt = FakeSTT("get rid of notepad", "yes")
     loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     assert [w["route"] for w in written] == ["claude", "confirm"]
     assert "brain" in written[0]["timings"] and written[1]["ok"] is True
