@@ -268,3 +268,16 @@ def test_speed_up_shortens_and_keeps_pitch():
     crossings = np.count_nonzero(np.diff(np.signbit(body)))
     assert crossings / 2 / (len(body) / rate) == pytest.approx(200, rel=0.03)
     assert speed_up(tone, rate, 1.0) is tone
+
+
+def test_cloud_error_includes_the_services_reason(monkeypatch):
+    from jarvis.tts import TTSError
+    from jarvis.tts.cloud import post
+
+    body = {"detail": {"status": "payment_required", "message": "Library voices need a paid plan."}}
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: httpx.Response(402, json=body))
+    with pytest.raises(TTSError, match=r"\(402\): Library voices need a paid plan\."):
+        post("https://x", "ElevenLabs", 1.0)
+    monkeypatch.setattr(httpx, "post", lambda url, **kw: httpx.Response(500, content=b"oops"))
+    with pytest.raises(TTSError, match=r"error \(500\)\.$"):
+        post("https://x", "ElevenLabs", 1.0)
