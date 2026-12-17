@@ -73,7 +73,23 @@ def _spawn(args: list[str]) -> None:
     flags = 0
     if sys.platform == "win32":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
-    subprocess.Popen(args, creationflags=flags, close_fds=True)
+    try:
+        subprocess.Popen(args, creationflags=flags, close_fds=True)
+    except OSError as e:
+        if getattr(e, "winerror", None) != NEEDS_ADMIN:
+            raise
+        # The app asks for admin rights (HWiNFO does). Let Windows show its "allow" prompt.
+        os.startfile(args[0], "open", subprocess.list2cmdline(args[1:]))  # type: ignore[attr-defined]
+
+
+NEEDS_ADMIN = 740  # ERROR_ELEVATION_REQUIRED
+
+
+class CloseDenied(Exception):
+    """taskkill was refused, usually because the app runs as admin."""
+
+
+TASKKILL_NOT_FOUND = 128
 
 
 def _close_process(process: str) -> bool:
@@ -84,7 +100,10 @@ def _close_process(process: str) -> bool:
         ["taskkill", "/IM", process], capture_output=True, text=True,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    return r.returncode == 0
+    if r.returncode in (0, TASKKILL_NOT_FOUND):
+        return r.returncode == 0
+    log.warning("taskkill %s failed (%s): %s", process, r.returncode, r.stderr.strip())
+    raise CloseDenied(process)
 
 
 class Apps:
@@ -129,6 +148,10 @@ class Apps:
             raise ToolError(f"I don't know which program {app.name} runs as. Add process = \"...\" in config.toml.")
         if not confirmed:
             return Result(True, f"Close {app.name}?", news=True, needs_confirmation=True, data={"app": app.name})
-        if not self._close(app.process):
+        try:
+            closed = self._close(app.process)
+        except CloseDenied as e:
+            raise ToolError(f"I couldn't close {app.name}. It runs as admin, so close it yourself.") from e
+        if not closed:
             return Result.done(f"{app.name} isn't running.", news=True, app=app.name)
         return Result.done(f"Closing {app.name}", app=app.name)

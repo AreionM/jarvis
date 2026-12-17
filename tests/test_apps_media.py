@@ -116,3 +116,41 @@ def test_nicknames_are_told_to_claude():
     open_app = next(d for d in Toolbox(cfg).definitions() if d["name"] == "open_app")
     assert "hardware monitor = hwinfo" in open_app["description"]
     assert open_app["input_schema"]["properties"]["name"]["enum"] == ["hwinfo"]
+
+
+def test_spawn_falls_back_to_windows_prompt_for_admin_apps(monkeypatch):
+    import jarvis.tools.apps as apps_mod
+
+    class NeedsAdmin(OSError):
+        winerror = apps_mod.NEEDS_ADMIN
+
+    def popen(*a, **k):
+        raise NeedsAdmin("elevation required")
+
+    started = []
+    monkeypatch.setattr(apps_mod.subprocess, "Popen", popen)
+    monkeypatch.setattr(apps_mod.os, "startfile", lambda *a: started.append(a), raising=False)
+    apps_mod._spawn(["C:\\HW\\HWiNFO64.EXE", "-x"])
+    assert started == [("C:\\HW\\HWiNFO64.EXE", "open", "-x")]
+
+
+def test_spawn_other_errors_still_raise(monkeypatch):
+    import jarvis.tools.apps as apps_mod
+
+    def popen(*a, **k):
+        raise FileNotFoundError("nope")
+
+    monkeypatch.setattr(apps_mod.subprocess, "Popen", popen)
+    with pytest.raises(FileNotFoundError):
+        apps_mod._spawn(["missing.exe"])
+
+
+def test_close_refused_says_so_by_app_name():
+    from jarvis.tools.apps import CloseDenied
+
+    def closer(process):
+        raise CloseDenied(process)
+
+    apps = Apps({"wiztree": "WizTree64.exe"}, closer=closer)
+    with pytest.raises(ToolError, match="couldn't close wiztree"):
+        apps.close("wiztree", confirmed=True)
