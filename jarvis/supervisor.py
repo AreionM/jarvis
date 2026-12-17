@@ -51,6 +51,37 @@ def supervise(
         delay = min(delay * 2, MAX_DELAY_S)
 
 
+def should_detach(platform: str, executable: str, foreground: bool, no_restart: bool) -> bool:
+    """True when `jarvis run` was started from a console window, which would close it with the window."""
+    if foreground or no_restart or platform != "win32":
+        return False
+    return not executable.lower().endswith("pythonw.exe")
+
+
+def detach_command(config_path: str, executable: str | None = None) -> list[str]:
+    """The same app, run by pythonw (no console) so closing PowerShell doesn't end it."""
+    from pathlib import Path
+
+    exe = Path(executable or sys.executable)
+    windowless = exe.with_name("pythonw.exe")
+    return [str(windowless if windowless.exists() else exe), "-m", "jarvis", "--config", config_path, "run"]
+
+
+def detach(command: list[str]) -> bool:
+    """Start `command` fully separate from this console. False if it couldn't be started."""
+    flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+             | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+    for extra in (breakaway, 0):  # leaving the terminal's job isn't always allowed
+        try:
+            subprocess.Popen(command, creationflags=flags | extra, close_fds=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except OSError as e:
+            log.debug("Detach failed with flags %s: %s", extra, e)
+    return False
+
+
 def _start(command: list[str]) -> int:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
