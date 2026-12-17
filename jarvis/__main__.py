@@ -84,6 +84,12 @@ def _voice_command(cfg, args) -> int:
     print(f"Spoke with {speaker.last_used}." if ok else "Couldn't speak; see logs/jarvis.log. Did you run `jarvis voice download`?")
     return 0 if ok else 1
 
+def wake_tools_default() -> float:
+    from .wake_tools import MAX_FALSE_PER_HOUR
+
+    return MAX_FALSE_PER_HOUR
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="Desktop voice assistant")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="path to config.toml")
@@ -118,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--commands", type=int, default=12, help='"hey Jarvis, <command>" takes')
     p = sub.add_parser("wake", help="measure the wake word on your clips, or train your voice check")
     p.add_argument("action", choices=["bench", "train"])
+    p.add_argument("--max-false-per-hour", type=float, default=wake_tools_default(),
+                   help="train: how many false wakes an hour you accept (higher = hears you more easily)")
     p.add_argument("--gain", action="store_true", help="bench: replay clips louder and leveled to see if boosting helps")
     p = sub.add_parser("replay", help="run your recorded commands through wake word, Whisper and the router")
     p = sub.add_parser("selftest", help="check that everything Jarvis needs is in place")
@@ -189,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "wake":
         from . import wake_tools
 
-        return wake_tools.run_bench(cfg, gain=args.gain) if args.action == "bench" else wake_tools.train_all(cfg)
+        return wake_tools.run_bench(cfg, gain=args.gain) if args.action == "bench" else wake_tools.train_all(cfg, max_false_per_hour=args.max_false_per_hour)
     if args.command == "replay":
         from .replay import run_replay
 
