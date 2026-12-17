@@ -1,0 +1,33 @@
+[project]
+name = "jarvis"
+version = "0.1.0"
+description = "Wake-word voice assistant for my desktop PC"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "sounddevice>=0.4.6",
+    # 0.4.x ships the "hey jarvis" and Silero VAD models inside the package,
+    # so nothing extra has to be downloaded for wake-word detection.
+    "openwakeword>=0.4,<0.5",
+    "onnxruntime>=1.17",
+    "faster-whisper>=1.1,<2",
+    "keyring>=25",
+]
+
+[project.scripts]
+jarvis = "jarvis.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["jarvis"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,50 @@
+"""Secrets live in Windows Credential Manager via keyring, never in files or env vars.
+
+Deliberately not ANTHROPIC_API_KEY as an environment variable: Claude Code would
+pick that up and bill your coding to the API instead of your subscription.
+"""
+
+from __future__ import annotations
+
+import getpass
+
+import keyring
+from keyring.errors import PasswordDeleteError
+
+SERVICE = "jarvis"
+
+KEYS = {
+    "anthropic_api_key": "Claude API key (from your personal Claude Console account)",
+    "spotify_client_id": "Spotify app Client ID (from the Spotify Developer Dashboard)",
+}
+
+
+def get(name: str) -> str | None:
+    if name not in KEYS:
+        raise KeyError(name)
+    return keyring.get_password(SERVICE, name)
+
+
+def is_set(name: str) -> bool:
+    return bool(get(name))
+
+
+def setup_interactive() -> None:
+    """Prompt for each key without echoing it, and store it in Credential Manager."""
+    print("Jarvis key setup. Input is hidden; nothing is printed or written to disk.\n")
+    for name, label in KEYS.items():
+        status = "set" if is_set(name) else "not set"
+        print(f"{label}: currently {status}.")
+        value = getpass.getpass("  Paste new value (Enter to keep, '-' to delete): ").strip()
+        if value == "-":
+            try:
+                keyring.delete_password(SERVICE, name)
+                print("  Deleted.\n")
+            except PasswordDeleteError:
+                print("  Nothing to delete.\n")
+        elif value:
+            keyring.set_password(SERVICE, name, value)
+            print("  Saved.\n")
+        else:
+            print("  Kept.\n")
+    print("Done. Stored under 'jarvis' in Windows Credential Manager.")

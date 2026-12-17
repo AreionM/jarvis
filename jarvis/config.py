@@ -1,0 +1,91 @@
+"""Loads config.toml into typed settings."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.toml"
+LOG_DIR = PROJECT_ROOT / "logs"
+
+
+@dataclass
+class AudioConfig:
+    input_device: str | None = None
+
+
+@dataclass
+class WakeConfig:
+    model: str = "hey_jarvis"
+    threshold: float = 0.5
+    cooldown_s: float = 1.5
+    chime: bool = True
+
+
+@dataclass
+class RecordConfig:
+    vad_threshold: float = 0.5
+    start_timeout_s: float = 4.0
+    end_silence_s: float = 0.7
+    max_s: float = 10.0
+
+
+@dataclass
+class SttConfig:
+    model: str = "small.en"
+    compute_type: str = "int8"
+    cpu_threads: int = 4
+    beam_size: int = 1
+    vocabulary: list[str] = field(default_factory=list)
+
+
+@dataclass
+class RepliesConfig:
+    mode: str = "smart"
+
+    def __post_init__(self) -> None:
+        if self.mode not in {"smart", "quiet", "talkative"}:
+            raise ValueError(f"replies.mode must be smart, quiet or talkative, not {self.mode!r}")
+
+
+@dataclass
+class Config:
+    audio: AudioConfig
+    wake: WakeConfig
+    record: RecordConfig
+    stt: SttConfig
+    replies: RepliesConfig
+    # Sections used from phase 3 on, kept as plain dicts until their tools exist.
+    voicemeeter: dict[str, str]
+    spotify: dict[str, Any]
+    apps: dict[str, str]
+    games: dict[str, Any]
+
+
+def _build(cls, data: dict[str, Any] | None):
+    data = data or {}
+    known = {f.name for f in fields(cls)}
+    unknown = set(data) - known
+    if unknown:
+        raise ValueError(f"Unknown setting(s) in [{cls.__name__}]: {', '.join(sorted(unknown))}")
+    return cls(**data)
+
+
+def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
+    path = Path(path)
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
+    return Config(
+        audio=_build(AudioConfig, raw.get("audio")),
+        wake=_build(WakeConfig, raw.get("wake")),
+        record=_build(RecordConfig, raw.get("record")),
+        stt=_build(SttConfig, raw.get("stt")),
+        replies=_build(RepliesConfig, raw.get("replies")),
+        voicemeeter=raw.get("voicemeeter", {}),
+        spotify=raw.get("spotify", {}),
+        apps=raw.get("apps", {}),
+        games=raw.get("games", {}),
+    )
