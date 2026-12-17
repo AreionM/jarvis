@@ -79,9 +79,15 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/startup.py` | Startup-folder shortcut: `pythonw -m jarvis run` at logon (Task Scheduler ONLOGON needs admin, so not used) |
 | `jarvis/offline.py` | When Claude can't be reached: "launch/open/close X" and "play X playlist" resolved locally |
 | `jarvis/tune.py` | `jarvis tune wake` (threshold from logged scores) and `jarvis tune mishears` (alias suggestions) |
+| `jarvis/timing.py` | `Stopwatch`: per-stage seconds (`record`, `stt`, `brain`, `tools`, `after_speech`, `reply`, `total`) logged as `timings` in `commands.jsonl` |
+| `jarvis/bench.py` | `jarvis bench`: wake/VAD per frame, idle CPU, RAM, startup, Whisper, routing against `BUDGETS`; history in `logs/bench.jsonl`. `--log` summarises real command timings |
+| `jarvis/selftest.py` | `jarvis selftest [--online] [--json] [--no-mic]`: PASS/WARN/FAIL for mic, models, keys, Spotify, Steam, Voicemeeter, apps, start at logon, one copy |
+| `.github/workflows/ci.yml` | Windows CI on every push/PR: `ruff check`, `mypy`, `pytest` |
 | `tests/` | pytest; no hardware needed |
 
-Commands: `uv sync`, `uv run jarvis devices | wake-test | listen | keys | tool ... | do "<command>" | eval-router`, `uv run pytest`.
+Commands: `uv sync`, `uv run jarvis devices | wake-test | listen | keys | tool ... | do "<command>" | eval-router | bench | selftest`, `uv run pytest`.
+
+Before every PR: `uv run ruff check .`, `uv run mypy`, `uv run pytest -q` (CI runs the same on Windows), then an independent reviewer pass (a separate Claude agent reviews the diff). Claude merges its own PRs once CI is green and sends Aaron a short summary.
 
 ## Conventions
 

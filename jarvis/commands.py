@@ -34,6 +34,8 @@ class Outcome:
     pending: Call | None = None
     seconds: float = 0.0
     usage: dict[str, int] = field(default_factory=dict)
+    # Seconds spent in Claude ("brain") and in the tools ("tools").
+    timings: dict[str, float] = field(default_factory=dict)
 
 
 class CommandHandler:
@@ -56,10 +58,16 @@ class CommandHandler:
         return self._brain
 
     def handle(self, text: str, **log_fields: Any) -> Outcome:
+        """Decide, act and log in one go."""
+        outcome = self.process(text)
+        self.log(outcome, **log_fields)
+        return outcome
+
+    def process(self, text: str) -> Outcome:
+        """Decide and act, without logging (the voice loop logs after the reply, with its timings)."""
         start = time.perf_counter()
         outcome = self._handle(text.strip())
         outcome.seconds = time.perf_counter() - start
-        self._log(outcome, log_fields)
         return outcome
 
     def _handle(self, text: str) -> Outcome:
@@ -74,16 +82,19 @@ class CommandHandler:
         if call is not None:
             return self._run(Outcome(text, "fast"), [call])
 
+        started = time.perf_counter()
         try:
             decision = self.brain.decide(text)
         except BrainError as e:
             # No Claude (offline, key problem): try the simple local version.
+            waited = {"brain": round(time.perf_counter() - started, 3)}  # time lost finding that out
             local = local_intent(text, self.toolbox)
             if local is not None:
                 log.info("Claude unavailable (%s); handled locally as %s", e, local)
-                return self._run(Outcome(text, "offline"), [local])
-            return Outcome(text, "error", reply=str(e), ok=False, news=True)
-        outcome = Outcome(text, "claude", usage=decision.usage)
+                return self._run(Outcome(text, "offline", timings=waited), [local])
+            return Outcome(text, "error", reply=str(e), ok=False, news=True, timings=waited)
+        outcome = Outcome(text, "claude", usage=decision.usage,
+                          timings={"brain": round(time.perf_counter() - started, 3)})
         if not decision.calls:
             outcome.reply, outcome.news = decision.reply, True
             outcome.ok = decision.reply != "Didn't catch that."
@@ -92,6 +103,7 @@ class CommandHandler:
 
     def _run(self, outcome: Outcome, calls: list[Call]) -> Outcome:
         messages = []
+        started = time.perf_counter()
         for call in calls:
             result = self.toolbox.run(call.name, call.args)
             outcome.results.append((call, result))
@@ -100,10 +112,11 @@ class CommandHandler:
             outcome.news |= result.news
             if result.needs_confirmation:
                 outcome.pending = Call(call.name, {**call.args, "confirmed": True})
+        outcome.timings["tools"] = round(time.perf_counter() - started, 3)
         outcome.reply = " ".join(m if m[-1] in ".?!" else m + "." for m in messages if m)
         return outcome
 
-    def _log(self, o: Outcome, extra: dict[str, Any]) -> None:
+    def log(self, o: Outcome, **extra: Any) -> None:
         if self.commands is None:
             return
         self.commands.write(
@@ -115,6 +128,7 @@ class CommandHandler:
             reply=o.reply,
             handle_s=round(o.seconds, 3),
             **({"usage": o.usage} if o.usage else {}),
+            **({} if "timings" in extra else {"timings": o.timings} if o.timings else {}),
         )
 
 

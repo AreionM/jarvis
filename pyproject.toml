@@ -21,6 +21,7 @@ dependencies = [
     "pystray>=0.19 ; sys_platform == 'win32'",
     "pynput>=1.7 ; sys_platform == 'win32'",
     "pillow>=10 ; sys_platform == 'win32'",
+    "psutil>=5.9",
 ]
 
 [project.scripts]
