@@ -60,12 +60,25 @@ def run_clip(wake: WakeWord, clip: Clip, audio: np.ndarray) -> ClipResult:
     return result
 
 
+def apply_gain(audio: np.ndarray, gain_db: float = 0.0, normalize_to_db: float | None = None) -> np.ndarray:
+    """Louder (or quieter) audio, clipping like a real mic would. normalize_to_db: scale the clip's
+    peak to that level instead (an upper bound on what automatic leveling could do)."""
+    a = audio.astype(np.float64)
+    if normalize_to_db is not None:
+        peak = float(np.abs(a).max())
+        if peak > 0:
+            a *= 32768 * 10 ** (normalize_to_db / 20) / peak
+    return np.clip(a * 10 ** (gain_db / 20), -32768, 32767).astype(np.int16)
+
+
 def replay_clips(cfg: Config, clips: list[Clip], root: Path | None = None,
-                 progress: Callable[[int, int], None] = lambda i, n: None) -> list[ClipResult]:
+                 progress: Callable[[int, int], None] = lambda i, n: None,
+                 gain_db: float = 0.0, normalize_to_db: float | None = None) -> list[ClipResult]:
     wake = from_config(cfg.wake, cooldown_s=0)
     results = []
     for i, clip in enumerate(clips):
-        results.append(run_clip(wake, clip, read_wav(clip.path(root))))
+        audio = apply_gain(read_wav(clip.path(root)), gain_db, normalize_to_db)
+        results.append(run_clip(wake, clip, audio))
         progress(i + 1, len(clips))
     return results
 

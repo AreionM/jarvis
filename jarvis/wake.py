@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 PACKAGE_DATA = Path(__file__).resolve().parent / "wake_data"
 BARE_JARVIS_HEAD = PACKAGE_DATA / "jarvis_bare_v1.npz"
 VERIFIER_PATH = MODELS_DIR / "wake" / "verifier.npz"  # yours, git-ignored
+PERSONAL_HEAD = MODELS_DIR / "wake" / "personal.npz"  # your own "Jarvis" detector, git-ignored
 FEATURE_FRAMES = 16  # openWakeWord embedding frames per window (about 1.3 s)
 
 
@@ -215,8 +216,18 @@ class WakeWord:
 def from_config(wake_cfg, cooldown_s: float | None = None) -> WakeWord:
     """Build the detector described by [wake] in config.toml."""
     bare = None
+    bare_threshold = wake_cfg.bare_threshold
+    if PERSONAL_HEAD.exists() and not wake_cfg.bare_jarvis:
+        log.info("Your trained detector is off because [wake] bare_jarvis = false.")
     if wake_cfg.bare_jarvis:
         bare = Head.load(BARE_JARVIS_HEAD)
+        if PERSONAL_HEAD.exists():  # trained on your voice by `jarvis wake train`: replaces the bundled one
+            try:
+                mine = Head.load(PERSONAL_HEAD)
+                mine(np.zeros((FEATURE_FRAMES, 96), np.float32))  # shape check
+                bare, bare_threshold = mine, float(mine.info.get("threshold", bare_threshold))
+            except Exception as e:
+                log.warning("Ignoring your trained detector (%s): %s. Run `jarvis wake train` again.", PERSONAL_HEAD, e)
     verifier = None
     if wake_cfg.verifier:
         if VERIFIER_PATH.exists():
@@ -230,7 +241,7 @@ def from_config(wake_cfg, cooldown_s: float | None = None) -> WakeWord:
             log.info("No personal voice check yet (run `jarvis wake train`); any voice can wake Jarvis.")
     return WakeWord(
         wake_cfg.model, wake_cfg.threshold, wake_cfg.cooldown_s if cooldown_s is None else cooldown_s,
-        bare_head=bare, bare_threshold=wake_cfg.bare_threshold,
+        bare_head=bare, bare_threshold=bare_threshold,
         verifier=verifier, verifier_threshold=wake_cfg.verifier_threshold,
         peak_frames=wake_cfg.peak_frames,
     )

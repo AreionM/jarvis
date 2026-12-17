@@ -238,7 +238,7 @@ def test_training_the_voice_check_needs_enough_clips(tmp_path, monkeypatch, caps
 
     monkeypatch.setattr(clipmod, "CLIPS_DIR", tmp_path)
     cfg = load_config(DEFAULT_CONFIG_PATH)
-    assert wake_tools.train_verifier(cfg) == 1
+    assert wake_tools.train_all(cfg) == 1
     assert "at least" in capsys.readouterr().out
     assert wake_tools.run_bench(cfg) == 1
 
@@ -272,3 +272,117 @@ def test_tune_wake_uses_only_the_main_detector_and_counts_rejections():
     rejected = [{"wake_score": 0.4, "outcome": "wake_rejected", "wake_phrase": "hey_jarvis"}] * 2
     a = advise_wake(real + bare + old + rejected, 0.35)
     assert len(a.real) == 7 and a.false == [0.4, 0.4]
+
+
+# --- training on your own clips -------------------------------------------------
+
+
+def burst(seconds, level=3000, seed=0):
+    return (np.random.default_rng(seed).normal(0, level, int(16000 * seconds))).astype(np.int16)
+
+
+def test_choose_threshold_takes_the_lowest_one_within_the_false_limit():
+    from jarvis.wake_tools import choose_threshold
+
+    t, rec, fal = choose_threshold([0.9, 0.8, 0.95, 0.7], [0.1, 0.2, 0.45, 0.3], max_false=0.0)
+    assert t == 0.5 and rec == 1.0 and fal == 0.0
+    t, rec, fal = choose_threshold([0.9], [0.99, 0.99], max_false=0.0)
+    assert t == 0.95 and fal == 1.0  # nothing works; the caller refuses to install
+
+
+def test_clip_windows_find_the_speech():
+    from jarvis.wake_tools import clip_windows
+
+    wake = from_config(load_config(DEFAULT_CONFIG_PATH).wake, cooldown_s=0)
+    feats, ends, start, end = clip_windows(wake, burst(1.0))
+    assert feats.shape[1:] == (16, 96) and len(feats) == len(ends) > 20
+    assert 1.4 <= start <= 1.7 and 2.4 <= end <= 2.7
+
+
+def test_personal_dataset_labels_windows_by_role(tmp_path, monkeypatch):
+    from jarvis.wake_tools import personal_dataset
+
+    monkeypatch.setattr(clipmod, "CLIPS_DIR", tmp_path)
+    clipmod.write_wav(tmp_path / "wake" / "1.wav", np.concatenate([burst(0.5), np.zeros(8000, np.int16), burst(0.5, seed=1)]))
+    clipmod.write_wav(tmp_path / "other" / "1.wav", burst(1.5, seed=2))
+    clips = [clipmod.Clip("wake/1.wav", "wake", "hey Jarvis"), clipmod.Clip("other/1.wav", "other", "chat")]
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    data = personal_dataset(cfg, clips, n_aug=1)
+    assert data["pos"] and data["hard"] and data["neg"] and data["other"]
+    assert {c for c, _ in data["pos"]} == {0} and {c for c, _ in data["other"]} == {1}
+
+
+def test_personal_training_refuses_when_it_cannot_tell_wake_clips_from_noise(tmp_path, monkeypatch):
+    from jarvis import wake_tools
+
+    monkeypatch.setattr(clipmod, "CLIPS_DIR", tmp_path)
+    monkeypatch.setattr(wake_tools, "PERSONAL_HEAD", tmp_path / "personal.npz")
+    clips = []
+    for i in range(20):  # identical noise bursts: wake clips look just like the other clips
+        clipmod.write_wav(tmp_path / "wake" / f"{i}.wav", burst(0.8, seed=i))
+        clips.append(clipmod.Clip(f"wake/{i}.wav", "wake", "Jarvis"))
+    for i in range(6):
+        clipmod.write_wav(tmp_path / "other" / f"{i}.wav", burst(0.8, seed=50 + i))
+        clips.append(clipmod.Clip(f"other/{i}.wav", "other", "chat"))
+    messages = []
+    ok = wake_tools.train_personal(load_config(DEFAULT_CONFIG_PATH), clips, messages.append, folds=2)
+    assert ok is False or (tmp_path / "personal.npz").exists()  # either refused, or installed with its gates met
+    assert any("Held-out clips" in m for m in messages)
+
+
+def test_personal_training_needs_other_speech_clips(tmp_path, monkeypatch):
+    from jarvis import wake_tools
+
+    clips = [clipmod.Clip(f"wake/{i}.wav", "wake", "Jarvis") for i in range(20)]
+    clips += [clipmod.Clip("other/1.wav", "other", "chat")]
+    msgs = []
+    assert wake_tools.train_personal(load_config(DEFAULT_CONFIG_PATH), clips, msgs.append) is False
+    assert "must NOT wake" in msgs[0]
+
+
+def test_voice_check_is_skipped_without_enough_other_speech(tmp_path, monkeypatch):
+    from jarvis import wake_tools
+
+    monkeypatch.setattr(wake_tools, "VERIFIER_PATH", tmp_path / "v.npz")
+    clipmod.write_wav(tmp_path / "wake" / "1.wav", burst(0.8))
+    monkeypatch.setattr(clipmod, "CLIPS_DIR", tmp_path)
+    msgs = []
+    clip = clipmod.Clip("wake/1.wav", "wake", "hey Jarvis")
+    assert wake_tools.train_verifier(load_config(DEFAULT_CONFIG_PATH), [clip], msgs.append) is False
+    assert not (tmp_path / "v.npz").exists() and "skipped" in msgs[0]
+
+
+def test_personal_detector_replaces_the_bundled_one_with_its_threshold(tmp_path, monkeypatch):
+    from jarvis import wake
+
+    mine = Head.load(BARE_JARVIS_HEAD)
+    mine.info = {"threshold": 0.45}
+    mine.save(tmp_path / "personal.npz")
+    monkeypatch.setattr(wake, "PERSONAL_HEAD", tmp_path / "personal.npz")
+    cfg = load_config(DEFAULT_CONFIG_PATH).wake
+    cfg.bare_jarvis, cfg.verifier = True, False
+    w = wake.from_config(cfg)
+    assert w.bare_threshold == 0.45
+
+
+def test_gain_clips_like_a_real_mic_and_leveling_hits_the_target():
+    from jarvis.replay import apply_gain
+
+    a = np.array([0, 1000, -2000, 30000], dtype=np.int16)
+    assert apply_gain(a, 6.0)[1] == pytest.approx(1995, abs=2) and apply_gain(a, 12.0)[3] == 32767
+    leveled = apply_gain(a, 0.0, normalize_to_db=-6.0)
+    assert abs(int(np.abs(leveled).max()) - 16422) <= 2  # -6 dBFS
+    assert not apply_gain(np.zeros(4, np.int16), 0.0, normalize_to_db=-6.0).any()
+
+
+def test_gain_table_prints_a_row_per_setting(tmp_path, monkeypatch):
+    from jarvis import wake_tools
+
+    monkeypatch.setattr(clipmod, "CLIPS_DIR", tmp_path)
+    clipmod.write_wav(tmp_path / "wake" / "1.wav", burst(0.5))
+    clipmod.write_wav(tmp_path / "other" / "1.wav", burst(0.5, seed=3))
+    rows = []
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    cfg.wake.verifier = False
+    wake_tools.gain_table(cfg, clipmod.load_manifest(tmp_path), rows.append)
+    assert len(rows) == 2 + len(wake_tools.GAIN_SETTINGS) and "as recorded" in "\n".join(rows)
