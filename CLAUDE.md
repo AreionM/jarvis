@@ -15,7 +15,11 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 | 5. Feedback and polish | **Mostly verified on the PC**: voice, reply modes, spoken yes/no close, Ctrl+Alt+M. Discord mute is on (not yet checked with a friend). **Still to check:** tray (`jarvis run`), Ctrl+Alt+J (heard nothing once), start at logon |
 | 6. Tuning and hardening | **Built, tests pass; the tuning itself needs a few days of real use** |
 
-**Next step:** Aaron runs `jarvis run` (tray), retries Ctrl+Alt+J, then `jarvis startup install` from his own terminal and signs out and in. After a few days of use, run the tuning commands ("Phase 6"), then work through "Improvements backlog".
+**Version: v1.0.5 "quality foundation" is complete and tagged `v1.0.5`** (CI, timings, `bench`, `selftest`, wake-word overhaul, personal wake detector, clips tools, voice engines from v1.2 work already merged). Next versions, in order: v1.1 faster and sturdier (shorter wait after speaking, instant exact-name opens, "on it" tick, auto-restart, ducking), v1.3 desktop tile (design in `docs/tile-design.md`), v1.4 gaming/music/PC extras, v1.5 conversation and memory, v1.6 briefings, v2.0 beyond the PC. Full list in project memory (roadmap).
+
+**Wake word on Aaron's clips (2026-12-17):** personal detector trained from his recordings (`models/wake/personal.npz`, local only); 70 of 72 wake clips wake, 2 of 142 should-not-wake clips fire. The voice check (`wake.verifier`) is off by default because it turned down real wakes. Retrain after more recordings with `jarvis wake train --max-false-per-hour 15`; try voice-check settings with `jarvis wake bench --verifier-threshold X`. Details in `docs/wake-word.md`. Still untested: Discord chatter and game audio as false-wake sources.
+
+**Next step:** Aaron uses it for a few days (tray, Ctrl+Alt+J, start at logon), then v1.1.
 
 Only one copy may run at a time: quit the tray app before running `jarvis listen` in a terminal, or both answer.
 
@@ -84,7 +88,7 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/tune.py` | `jarvis tune wake` (threshold from logged scores) and `jarvis tune mishears` (alias suggestions) |
 | `jarvis/wake.py` | `WakeWord`: `hey_jarvis` plus optional bare-"Jarvis" head and personal voice check; decides on the score peak (`peak_frames`), returns `Detection`; heads are plain `.npz` (`Head`) |
 | `jarvis/wake_train.py`, `jarvis/wake_tools.py` | numpy head training; `jarvis wake bench | train` |
-| `jarvis/clips.py`, `jarvis/replay.py` | `jarvis clips record|list`, `jarvis replay`: your own clips in `clips/` (git-ignored), replayed through the real pipeline |
+| `jarvis/clips.py`, `jarvis/replay.py` | `jarvis clips record|ambient|list`, `jarvis replay`: your own clips in `clips/` (git-ignored), replayed through the real pipeline |
 | `docs/wake-word.md` | Wake-word design, measurements and tuning |
 | `jarvis/timing.py` | `Stopwatch`: per-stage seconds (`record`, `stt`, `brain`, `tools`, `after_speech`, `reply`, `total`) logged as `timings` in `commands.jsonl` |
 | `jarvis/bench.py` | `jarvis bench`: wake/VAD per frame, idle CPU, RAM, startup, Whisper, routing against `BUDGETS`; history in `logs/bench.jsonl`. `--log` summarises real command timings |
