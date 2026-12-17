@@ -74,6 +74,11 @@ uv run jarvis tool media next                    # play, pause, next, previous
 uv run jarvis tool spotify login                 # once, opens the browser
 uv run jarvis tool spotify play "discover weekly"
 uv run jarvis tool spotify now
+uv run jarvis tool spotify search "dead presidents j cole" --dry-run   # show what it would pick
+uv run jarvis tool spotify search "j cole" --kind artist --shuffle
+uv run jarvis tool spotify search "middle child" --queue
+uv run jarvis tool spotify mine liked             # liked songs (also: top, recent)
+uv run jarvis tool spotify stats top_artists --period all_time   # also: recent, top_tracks
 uv run jarvis tool vm status                     # Voicemeeter gains and mutes
 uv run jarvis tool vm volume pc_audio --change -3
 uv run jarvis tool vm mute mic on
@@ -91,7 +96,9 @@ API keys are stored in Windows Credential Manager, never in files or environment
 uv run jarvis keys
 ```
 
-It asks for the Claude API key and the Spotify Client ID with hidden input. For Spotify, create an app in the Spotify Developer Dashboard with the redirect URI `http://127.0.0.1:8888/callback`, store its Client ID here, then run `uv run jarvis tool spotify login` once. The sign-in is saved in Credential Manager too.
+It asks for the Claude API key and the Spotify Client ID with hidden input. For Spotify, create an app in the Spotify Developer Dashboard with the redirect URI `http://127.0.0.1:8888/callback`, store its Client ID here, then run `uv run jarvis tool spotify login` once. The sign-in is saved in Credential Manager too. Jarvis asks Spotify for permission to control playback and read your playlists, liked songs, top artists and songs, and recently played. If you signed in before those last three were added, run `login` again.
+
+By voice, that means things like "play Dead Presidents", "put on some Kendrick", "play the album Forest Hills Drive", "add Middle Child to the queue", "play my liked songs", "what have I been listening to" and "who are my top artists this year". When Jarvis searches, it says what it picked, so a mishearing is obvious.
 
 ## Layout
 

@@ -113,6 +113,15 @@ class Toolbox:
     def _do_now_playing(self) -> Result:
         return self.spotify.now_playing()
 
+    def _do_play_music(self, query: str, kind: str = "any", shuffle: bool = False, queue: bool = False) -> Result:
+        return self.spotify.play_music(query, kind, shuffle, queue)
+
+    def _do_play_my_music(self, source: str, shuffle: bool = True) -> Result:
+        return self.spotify.play_my_music(source, shuffle)
+
+    def _do_my_listening(self, kind: str, period: str = "month") -> Result:
+        return self.spotify.listening(kind, period)
+
     def _do_set_volume(self, target: str, mode: str, db: float) -> Result:
         if mode == "change":
             return self.voicemeeter.set_volume(target, change_db=db)
@@ -159,7 +168,8 @@ class Toolbox:
             },
             {
                 "name": "play_playlist",
-                "description": "Play one of the user's saved Spotify playlists by name. Starts Spotify if needed.",
+                "description": "Play one of the user's own or followed Spotify playlists by name. Starts Spotify "
+                "if needed. For any other music use play_music.",
                 "input_schema": _schema(
                     {
                         "name": {"type": "string"},
@@ -171,6 +181,46 @@ class Toolbox:
                 "name": "now_playing",
                 "description": "Find out which song and artist are playing on Spotify.",
                 "input_schema": _schema({}),
+            },
+            {
+                "name": "play_music",
+                "description": "Search all of Spotify and play a song, artist, album or public playlist "
+                "('play Dead Presidents', 'put on some J. Cole', 'play the album 2014 Forest Hills Drive'). "
+                "Put the artist in the query when the user names one ('Dead Presidents J. Cole'). kind=any "
+                "if unclear. queue=true for 'add ... to the queue' (songs only). shuffle applies to artists, "
+                "albums and playlists.",
+                "input_schema": _schema(
+                    {
+                        "query": {"type": "string"},
+                        "kind": {"type": "string", "enum": ["any", "track", "artist", "album", "playlist"]},
+                        "shuffle": {"type": "boolean"},
+                        "queue": {"type": "boolean"},
+                    }
+                ),
+            },
+            {
+                "name": "play_my_music",
+                "description": "Play from the user's own listening: liked = their Liked Songs ('play my likes', "
+                "'my saved songs'); top = their most played songs this month ('play my favourites', 'something "
+                "I like'); recent = what they've been playing lately.",
+                "input_schema": _schema(
+                    {
+                        "source": {"type": "string", "enum": ["liked", "top", "recent"]},
+                        "shuffle": {"type": "boolean", "description": "true unless the user asks for in-order"},
+                    }
+                ),
+            },
+            {
+                "name": "my_listening",
+                "description": "Answer questions about the user's listening: recent = last few songs played "
+                "('what was that song earlier'); top_artists / top_tracks = their most played. period: "
+                "month (lately), half_year, all_time.",
+                "input_schema": _schema(
+                    {
+                        "kind": {"type": "string", "enum": ["recent", "top_artists", "top_tracks"]},
+                        "period": {"type": "string", "enum": ["month", "half_year", "all_time"]},
+                    }
+                ),
             },
         ]
         if targets:

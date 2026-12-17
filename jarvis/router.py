@@ -128,6 +128,11 @@ def _now_playing(m):
     return Call("now_playing", {})
 
 
+@rule(r"(?:play|put on|shuffle) (?:my )?(?:liked|saved|liked songs|saved songs|likes|favorite songs|favourite songs)(?: songs)?")
+def _liked(m):
+    return Call("play_my_music", {"source": "liked", "shuffle": True})
+
+
 @rule(r"(?:go to )?sleep|go to bed|stop listening")
 def _sleep(m):
     return Call("assistant", {"action": "sleep"})
