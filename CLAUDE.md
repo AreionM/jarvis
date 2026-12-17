@@ -23,7 +23,7 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **Next step:** Aaron checks v1.1 on the PC, then v1.3 desktop tile (`docs/tile-design.md`).
 
-Only one copy may run at a time: quit the tray app before running `jarvis listen` in a terminal, or both answer.
+Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to start if another is running (lock on `state/jarvis.lock`, `jarvis/instance.py`); quit the tray app before `jarvis listen`.
 
 ## The PC
 
