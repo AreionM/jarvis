@@ -113,6 +113,21 @@ class DiscordConfig:
 
 
 @dataclass
+class DuckingConfig:
+    enabled: bool = True
+    # Which Voicemeeter channels (names from [voicemeeter]) to lower while you talk to Jarvis.
+    targets: list[str] = field(default_factory=lambda: ["pc_audio"])
+    # How far to lower them while Jarvis listens, in dB (10 is about half as loud).
+    db: float = 12.0
+    # How far while Jarvis answers. Smaller, because its voice plays through the same channel.
+    reply_db: float = 6.0
+
+    def __post_init__(self) -> None:
+        if self.db < 0 or self.reply_db < 0:
+            raise ValueError("ducking.db and ducking.reply_db are how many dB to lower by, so 0 or more")
+
+
+@dataclass
 class Config:
     audio: AudioConfig
     wake: WakeConfig
@@ -121,6 +136,7 @@ class Config:
     replies: RepliesConfig
     hotkeys: HotkeysConfig
     discord: DiscordConfig
+    ducking: DuckingConfig
     # Sections used from phase 3 on, kept as plain dicts until their tools exist.
     voicemeeter: dict[str, str]
     spotify: dict[str, Any]
@@ -138,7 +154,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "voicemeeter", "spotify", "apps", "games", "steam"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -162,6 +178,7 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         replies=_build(RepliesConfig, raw.get("replies")),
         hotkeys=_build(HotkeysConfig, raw.get("hotkeys")),
         discord=_build(DiscordConfig, raw.get("discord")),
+        ducking=_build(DuckingConfig, raw.get("ducking")),
         voicemeeter=raw.get("voicemeeter", {}),
         spotify=raw.get("spotify", {}),
         apps=raw.get("apps", {}),
