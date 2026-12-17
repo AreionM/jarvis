@@ -61,8 +61,9 @@ class Config:
     # Sections used from phase 3 on, kept as plain dicts until their tools exist.
     voicemeeter: dict[str, str]
     spotify: dict[str, Any]
-    apps: dict[str, str]
+    apps: dict[str, Any]
     games: dict[str, Any]
+    steam: dict[str, Any] = field(default_factory=dict)
 
 
 def _build(cls, data: dict[str, Any] | None):
@@ -74,10 +75,22 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "voicemeeter", "spotify", "apps", "games", "steam"}
+
+
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
     path = Path(path)
     with path.open("rb") as f:
         raw = tomllib.load(f)
+    unknown = set(raw) - _SECTIONS
+    if unknown:
+        raise ValueError(f"Unknown section(s) in config.toml: {', '.join(sorted(unknown))}")
+    # Catch mistakes in the tool sections at start-up, not on the first voice command.
+    from .tools.apps import parse_apps
+    from .tools.voicemeeter import check_channels
+
+    check_channels(dict(raw.get("voicemeeter", {})))
+    parse_apps(raw.get("apps", {}))
     return Config(
         audio=_build(AudioConfig, raw.get("audio")),
         wake=_build(WakeConfig, raw.get("wake")),
@@ -88,4 +101,5 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         spotify=raw.get("spotify", {}),
         apps=raw.get("apps", {}),
         games=raw.get("games", {}),
+        steam=raw.get("steam", {}),
     )

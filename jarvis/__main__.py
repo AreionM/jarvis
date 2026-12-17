@@ -31,6 +31,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("wake-test", help="show live wake-word scores")
     sub.add_parser("listen", help="phase 2 loop: wake word, record, transcribe, print")
     sub.add_parser("keys", help="store API keys in Windows Credential Manager")
+    from .tools.cli import add_parser as add_tool_parser
+
+    add_tool_parser(sub)
     args = parser.parse_args(argv)
 
     _setup_logging(args.verbose)
@@ -52,6 +55,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     cfg = load_config(args.config)
+    if args.command == "tool":
+        from .tools.cli import run as run_tool
+
+        return run_tool(cfg, args)
     try:
         if args.command == "wake-test":
             from .listen import run_wake_test

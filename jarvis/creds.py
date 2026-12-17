@@ -18,11 +18,33 @@ KEYS = {
     "spotify_client_id": "Spotify app Client ID (from the Spotify Developer Dashboard)",
 }
 
+# Written by Jarvis itself (not asked for by `jarvis keys`).
+INTERNAL = {
+    "spotify_refresh_token": "Spotify sign-in, saved by `jarvis tool spotify login`",
+}
+
+
+def _check(name: str) -> None:
+    if name not in KEYS and name not in INTERNAL:
+        raise KeyError(name)
+
 
 def get(name: str) -> str | None:
-    if name not in KEYS:
-        raise KeyError(name)
+    _check(name)
     return keyring.get_password(SERVICE, name)
+
+
+def put(name: str, value: str) -> None:
+    _check(name)
+    keyring.set_password(SERVICE, name, value)
+
+
+def delete(name: str) -> None:
+    _check(name)
+    try:
+        keyring.delete_password(SERVICE, name)
+    except PasswordDeleteError:
+        pass
 
 
 def is_set(name: str) -> bool:

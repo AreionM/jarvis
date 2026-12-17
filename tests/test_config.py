@@ -36,3 +36,17 @@ def test_command_log_appends_json_lines(tmp_path):
     lines = (tmp_path / "commands.jsonl").read_text(encoding="utf-8").splitlines()
     assert [json.loads(line)["outcome"] for line in lines] == ["transcribed_only", "no_speech"]
     assert "ts" in json.loads(lines[0])
+
+
+def test_unknown_section_is_caught(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("[spotfy]\n")
+    with pytest.raises(ValueError, match="spotfy"):
+        load_config(p)
+
+
+def test_bad_voicemeeter_channel_is_caught_at_load(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('[voicemeeter]\nmic = "Strip 0"\n')
+    with pytest.raises(ValueError, match="Strip"):
+        load_config(p)
