@@ -216,3 +216,26 @@ def record_session(prompts: Iterable[Prompt], mic_name: str | None, root: Path |
             i += 1
     out(f"\nSaved {saved} clips in {root}.")
     return saved
+
+
+def record_ambient(mic, seconds: float, root: Path | None = None, chunk_s: float = 10.0,
+                   out: Callable[[str], None] = print) -> int:
+    """Record the mic for `seconds` as it is, in chunks of about 10 s saved as 'other' clips (text
+    'ambient'). Talk normally, read aloud, play, but never say the wake word: this is what Jarvis must
+    NOT wake on. Returns the number of clips saved."""
+    from .audio import FRAME_SAMPLES
+
+    root = root or CLIPS_DIR
+    frames_per_chunk = int(chunk_s * SAMPLE_RATE / FRAME_SAMPLES)
+    total_frames = int(seconds * SAMPLE_RATE / FRAME_SAMPLES)
+    saved, frames = 0, []
+    for i in range(total_frames):
+        frames.append(mic.read())
+        if len(frames) == frames_per_chunk or i == total_frames - 1:
+            name = next_name(root, "other")
+            write_wav(root / name, np.concatenate(frames))
+            add_to_manifest(Clip(name, "other", "ambient", "ambient"), root)
+            saved += 1
+            frames = []
+            out(f"  {saved}: {(i + 1) * FRAME_SAMPLES / SAMPLE_RATE:.0f} of {seconds:.0f} s")
+    return saved
