@@ -38,3 +38,26 @@ def test_exact_not_used_while_asleep(box):  # noqa: F811
     box.assistant.asleep = True
     o = CommandHandler(box, brain=Offline()).handle("launch hades")
     assert o.route == "asleep" and box.opened == []
+
+
+def test_tick_only_when_claude_is_called(box):  # noqa: F811
+    from jarvis.brain import Decision
+
+    ticks = []
+    brain = type("B", (), {"decide": lambda self, t: Decision(calls=[], reply="Hi.")})()
+    h = CommandHandler(box, brain=brain, on_thinking=lambda: ticks.append(1))
+    h.process("launch hades")  # exact: no Claude
+    h.process("skip")  # fast path
+    assert ticks == []
+    h.process("tell me a joke")
+    assert ticks == [1]
+
+
+def test_tick_failure_does_not_break_command(box):  # noqa: F811
+    from jarvis.brain import Decision
+
+    def boom():
+        raise RuntimeError("no audio")
+
+    brain = type("B", (), {"decide": lambda self, t: Decision(calls=[], reply="Hi.")})()
+    assert CommandHandler(box, brain=brain, on_thinking=boom).process("tell me a joke").reply == "Hi."

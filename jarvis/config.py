@@ -66,6 +66,8 @@ class SttConfig:
 @dataclass
 class RepliesConfig:
     mode: str = "smart"
+    # A soft tick when a command needs Claude (a few seconds), so you know it heard you.
+    thinking_tick: bool = True
     voice: str = "en_GB-alan-medium"  # the Piper voice
     volume: float = 0.8
     speed: float = 1.0
