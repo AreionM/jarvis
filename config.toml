@@ -60,6 +60,8 @@ max_game_names = 30
 # quiet = chimes only. talkative = speak every reply.
 # Switch by voice too: "quiet mode", "talk to me", "normal mode".
 mode = "smart"
+# A soft tick when a command needs Claude (it takes a few seconds), so you know it heard you.
+thinking_tick = true
 # Who speaks: "piper" or "kokoro" (both run on this PC, no internet), or "elevenlabs" or
 # "cartesia" (cloud: nicest, need an API key from `uv run jarvis keys`).
 # You can also just say "change your voice to Kokoro" or "use the George voice"; Jarvis

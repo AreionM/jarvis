@@ -44,7 +44,7 @@ class VoiceLoop:
         self.state = "starting"
         self.commands = CommandLog()
         self.toolbox = Toolbox(cfg)
-        self.handler = CommandHandler(self.toolbox, commands=self.commands)
+        self.handler = CommandHandler(self.toolbox, commands=self.commands, on_thinking=self._thinking)
         self.speaker = Speaker(cfg.replies, state=self.toolbox.voice_state)
 
     # -- controls (safe to call from other threads) ---------------------------
@@ -225,6 +225,10 @@ class VoiceLoop:
         if outcome.pending:
             self._confirm(mic, outcome)
         log.info("Command done in %.1fs", sw.elapsed())
+
+    def _thinking(self) -> None:
+        if self.cfg.replies.thinking_tick:
+            play_chime("tick")
 
     def respond(self, outcome: Outcome) -> None:
         reply = plan(self.toolbox.assistant.mode, outcome)

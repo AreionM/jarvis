@@ -243,6 +243,7 @@ CHIMES = {
     "wake": _tone([880, 1320]),
     "ok": _tone([1320]),
     "fail": _tone([660, 440]),
+    "tick": _tone([660], ms=40, volume=0.08),
 }
 
 

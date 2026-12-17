@@ -44,12 +44,15 @@ class CommandHandler:
         toolbox: Toolbox,
         brain: Brain | None = None,
         commands: CommandLog | None = None,
+        on_thinking: Callable[[], None] | None = None,
         make_brain: Callable[[Toolbox], Brain] | None = None,
     ):
         self.toolbox = toolbox
         self._brain = brain
         self._make_brain = make_brain or default_brain
         self.commands = commands
+        # Called just before a command is sent to Claude (the slow route).
+        self.on_thinking = on_thinking
 
     @property
     def brain(self) -> Brain:
@@ -87,6 +90,11 @@ class CommandHandler:
         if call is not None:
             return self._run(Outcome(text, "fast"), [call])
 
+        if self.on_thinking:
+            try:
+                self.on_thinking()
+            except Exception as e:  # a missing tick must never stop the command
+                log.debug("on_thinking failed: %s", e)
         started = time.perf_counter()
         try:
             decision = self.brain.decide(text)
