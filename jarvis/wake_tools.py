@@ -220,7 +220,7 @@ def choose_threshold(pos: list[float], curves: list[np.ndarray], seconds: float,
 
 
 def train_personal(cfg: Config, clips: list[Clip], out: Callable[[str], None] = print,
-                   folds: int = 5) -> bool:
+                   folds: int = 5, max_false_per_hour: float = MAX_FALSE_PER_HOUR) -> bool:
     """Fine-tune the bundled "Jarvis" detector on your wake clips. Installs it only if clips it
     wasn't trained on still wake it. Returns whether it was installed."""
     wake_idx = [i for i, c in enumerate(clips) if c.kind == "wake" and c.text.lower().rstrip(".!? ").endswith("jarvis")]
@@ -273,7 +273,7 @@ def train_personal(cfg: Config, clips: list[Clip], out: Callable[[str], None] = 
                     alike[ci] = float(curve.max())
                 else:
                     curves[ci] = curve
-    thr, rec, per_hour = choose_threshold(pos_scores, list(curves.values()), other_seconds)
+    thr, rec, per_hour = choose_threshold(pos_scores, list(curves.values()), other_seconds, max_false_per_hour)
     early = float(np.mean([h >= thr for h in hard_scores])) if hard_scores else 0.0
     out(f"Held-out clips: at threshold {thr} it wakes on {rec:.0%} of your wake clips, and would wake by "
         f"itself about {per_hour:.1f} times an hour on your other audio ({early:.0%} of wake clips fire early, "
@@ -283,9 +283,9 @@ def train_personal(cfg: Config, clips: list[Clip], out: Callable[[str], None] = 
         out(f"Sound-alike clips ({len(alike)}): it fires on {len(fired)}"
             + (f" ({', '.join(repr(t) for t in fired)})" if fired else "")
             + ". Some of that is expected; the stock detector also fires on 'hey Travis'.")
-    if rec < PERSONAL_MIN_RECALL or per_hour > MAX_FALSE_PER_HOUR:
+    if rec < PERSONAL_MIN_RECALL or per_hour > max_false_per_hour:
         out(f"That's not good enough to install (need {PERSONAL_MIN_RECALL:.0%} or more of your wake clips and "
-            f"{MAX_FALSE_PER_HOUR:.0f} or fewer false wakes an hour). Record more clips with different distances "
+            f"{max_false_per_hour:.0f} or fewer false wakes an hour). Record more clips with different distances "
             "and speeds (`jarvis clips record --room`) and more ordinary audio (`jarvis clips ambient`), "
             "then run this again.")
         return False
@@ -354,13 +354,14 @@ def train_verifier(cfg: Config, clips: list[Clip], out: Callable[[str], None] = 
     return True
 
 
-def train_all(cfg: Config, out: Callable[[str], None] = print) -> int:
+def train_all(cfg: Config, out: Callable[[str], None] = print,
+              max_false_per_hour: float = MAX_FALSE_PER_HOUR) -> int:
     clips = load_manifest()
     if len([c for c in clips if c.wakes]) < MIN_POSITIVES:
         out(f"Need at least {MIN_POSITIVES} wake clips of your voice in {CLIPS_DIR}. "
             "Run `uv run jarvis clips record`.")
         return 1
-    ok = train_personal(cfg, clips, out)
+    ok = train_personal(cfg, clips, out, max_false_per_hour=max_false_per_hour)
     train_verifier(cfg, clips, out)
     if ok:
         out("Run `uv run jarvis wake bench` to see the difference.")
