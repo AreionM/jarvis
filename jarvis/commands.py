@@ -11,7 +11,7 @@ from typing import Any
 
 from .brain import Brain, BrainError
 from .commandlog import CommandLog
-from .offline import local_intent
+from .offline import exact_intent, local_intent
 from .router import Call, clean, fast_path
 from .tools import Result, Toolbox
 
@@ -76,6 +76,11 @@ class CommandHandler:
             return Outcome(text, "empty", reply="Didn't catch that.", ok=False, news=True)
 
         call = fast_path(text)
+        if call is None and not self.toolbox.assistant.asleep:
+            try:
+                call = exact_intent(text, self.toolbox)
+            except Exception as e:  # never let a shortcut break the normal route
+                log.warning("Exact-name shortcut failed: %s", e)
         if self.toolbox.assistant.asleep and call != Call("assistant", {"action": "wake"}):
             return Outcome(text, "asleep", ok=False)
 
