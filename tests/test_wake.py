@@ -386,3 +386,10 @@ def test_gain_table_prints_a_row_per_setting(tmp_path, monkeypatch):
     cfg.wake.verifier = False
     wake_tools.gain_table(cfg, clipmod.load_manifest(tmp_path), rows.append)
     assert len(rows) == 2 + len(wake_tools.GAIN_SETTINGS) and "as recorded" in "\n".join(rows)
+
+
+def test_room_plan_records_everything_from_room_distances():
+    plan = clipmod.session_plan(30, 8, 6, seed=2, room=True)
+    assert {p.style for p in plan if p.kind == "wake"} == {"room", "room-sofa"}
+    assert {p.style for p in plan if p.kind != "wake"} == {"room"}
+    assert all(p.style in clipmod.STYLES for p in plan)

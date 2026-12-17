@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--log", action="store_true", help="instead, summarise timings of real commands")
     p = sub.add_parser("clips", help="record your own voice clips (kept on this PC) for testing the wake word")
     p.add_argument("action", choices=["record", "list"])
+    p.add_argument("--room", action="store_true",
+                   help="record everything from where you'd really call out in your room (far-field)")
     p.add_argument("--wake", type=int, default=24, help="wake-word takes to record")
     p.add_argument("--other", type=int, default=12, help="things that must NOT wake Jarvis")
     p.add_argument("--commands", type=int, default=12, help='"hey Jarvis, <command>" takes')
@@ -94,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{kind:<9}{sum(c.kind == kind for c in found)} clips")
             return 0
         cfg = load_config(args.config)
-        plan = clips.session_plan(args.wake, args.other, args.commands)
+        plan = clips.session_plan(args.wake, args.other, args.commands, room=args.room)
         clips.record_session(plan, cfg.audio.input_device)
         return 0
 
