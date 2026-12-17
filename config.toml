@@ -17,8 +17,9 @@ threshold = 0.35
 bare_jarvis = true
 bare_threshold = 0.6
 # Once you've run `uv run jarvis wake train` (needs clips from `jarvis clips record`),
-# a wake must also sound like you. Does nothing until then.
-verifier = true
+# a wake must also sound like you. Does nothing until then. Off by default: on Aaron's
+# clips it turned down real wakes (85% heard with it, 97% without) for one fewer false wake.
+verifier = false
 verifier_threshold = 0.5
 # After the wake word first crosses its threshold, Jarvis waits this many 80 ms frames
 # for the score to peak, then decides (and shows the peak, not the first frame).

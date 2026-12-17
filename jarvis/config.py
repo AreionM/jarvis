@@ -34,9 +34,11 @@ class WakeConfig:
     peak_frames: int = 2
 
     def __post_init__(self) -> None:
-        for name in ("threshold", "bare_threshold", "verifier_threshold"):
+        for name in ("threshold", "bare_threshold"):
             if not 0 < getattr(self, name) < 1:
                 raise ValueError(f"wake.{name} must be between 0 and 1")
+        if not 0 <= self.verifier_threshold < 1:
+            raise ValueError("wake.verifier_threshold must be from 0 (never turns a wake down) to below 1")
         if not 0 <= self.peak_frames <= 5:
             raise ValueError("wake.peak_frames should be 0 to 5")
 
