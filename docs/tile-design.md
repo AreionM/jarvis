@@ -1,0 +1,183 @@
+# Desktop tile: research and design (v1.3, phase 1)
+
+Status: design only. No app code yet; mockups go to Aaron for feedback first.
+
+## What the tile is
+
+A small always-available window that shows what Jarvis is doing, without
+needing the console: Jarvis state, Spotify now playing (with art), Steam
+status, recent commands and the replies quiet mode didn't speak, a small
+audio visualizer, and a pop-out console. It can be collapsed to a pill,
+moved anywhere (any monitor) and remembers where it was.
+
+The tile is a **view and a remote**, never a second brain. Jarvis
+(Python) keeps doing all listening, routing and tool calls. If the tile
+crashes or is closed, Jarvis carries on; if Jarvis is off, the tile says so
+and waits.
+
+## Shape of the build
+
+```
+Jarvis (Python, `jarvis run`)          Tile (Tauri 2: Rust host + one WebView2)
+  VoiceLoop / CommandHandler   <--->   Rust: socket client, art cache, window,
+  jarvis/tilebus.py (new)       NDJSON        full-screen watch, pause logic
+   - pushes events                     UI: plain TypeScript + CSS, no framework
+   - accepts a few requests                (Svelte only if it earns its place)
+```
+
+### Link between Jarvis and the tile
+
+- **Transport:** TCP on `127.0.0.1`, random free port, newline-delimited
+  JSON. Jarvis writes `{port, token}` to `%LOCALAPPDATA%\Jarvis\tile.json`
+  at start; the tile reads it and must send the token first. Stdlib only on
+  the Python side (`asyncio` streams), `std::net` / tokio on the Rust side.
+  A Windows named pipe would avoid the port, but Python's stdlib has no
+  public pipe server; localhost + token is the simpler safe option.
+- **Jarvis -> tile (events):** `state` (listening, working, speaking,
+  muted, asleep, error), `command` (heard text, tool, result, timing),
+  `reply` (text, spoken or quiet), `now_playing` (title, artist, album,
+  art URL, progress, duration, is_playing), `steam` (running game,
+  started at), `level` (visualizer bands, only while the tile asks for them).
+- **Tile -> Jarvis (requests):** `mute_listening`, `talk_now`,
+  `media` (play/pause/next/prev), `typed_command` (console input, goes
+  through the same `CommandHandler`, so the same narrow tools and the same
+  confirmations), `want_levels` on/off, `want_now_playing` on/off.
+- **No new powers:** the tile can't do anything a spoken command can't.
+- **Reconnects:** the tile retries every 2 s (backing off to 10 s) and shows
+  "Jarvis is off" meanwhile. Jarvis keeps a ring buffer of the last 50
+  events so a fresh tile can fill its history at once.
+- **Lifecycle:** `jarvis run` starts the tile exe when `[tile] enabled =
+  true`; the tray gets "Show tile". The tile never starts Jarvis.
+
+### Where the data comes from (and what it costs)
+
+- **Spotify:** Jarvis polls currently-playing only while the tile is
+  visible and wants it: every 5 s while playing, 15 s while paused, never
+  while the tile is paused. Progress ticks locally between polls. Album art
+  URL (`i.scdn.co`) is fetched once per album by the Rust side, cached on
+  disk (small 300 px size), and handed to the UI as a local image, so the
+  WebView never loads anything remote (strict CSP).
+- **Steam:** running game from `HKCU\Software\Valve\Steam\RunningAppID`
+  (a registry read every few seconds, nearly free), name from the library
+  scan Jarvis already has. Downloads and playtime wait for v1.4.
+- **Recent commands / quiet replies:** already produced by
+  `CommandHandler` and `commands.jsonl`; sent as events, nothing re-read.
+- **Visualizer:** Jarvis already computes 80 ms mic frames. While the tile
+  is visible it sends 12 bands at ~25 Hz from the mic while listening and
+  from Piper's output while speaking (cheap: one small FFT per frame).
+  Idle shows a still line, with no animation loop running. Music-reactive
+  mode (WASAPI loopback of everything playing) is possible later as an
+  opt-in, since it means analysing audio all evening.
+
+## Keeping it light
+
+Budgets to check with `jarvis bench`-style measurements on the PC:
+
+| What | Target |
+| --- | --- |
+| CPU, visible, idle | < 0.5 % of one core |
+| CPU, visible, visualizer running | < 2 % |
+| CPU, paused (hidden or game in front) | ~0 % (no timers, no polling) |
+| RAM, whole tree | Rust host ~10-15 MB; WebView2 is most of the rest. Aim for < 120 MB visible, lower when paused |
+| Start to first paint | < 600 ms |
+
+WebView2 (the Edge engine Tauri uses on Windows) is where the memory goes:
+every WebView2 has its own browser, renderer and GPU processes. So:
+
+1. **One window, one WebView.** The pop-out console is created on demand and
+   destroyed on close (not hidden), so it costs nothing when unused.
+2. **No framework runtime, no remote assets.** Plain TypeScript and CSS,
+   fonts bundled, under ~100 KB of UI. Strict CSP.
+3. **Draw only on change.** UI updates come from events. The visualizer is
+   the only `requestAnimationFrame` loop and runs only while levels arrive.
+   No CSS animation runs at idle (a "breathing" idle glow is a CSS animation
+   that the GPU process still ticks; it's limited to listening and working
+   states and stops when paused).
+4. **Cheap effects.** No CSS `backdrop-filter` blur over the desktop; for
+   the glass look use the native Windows Mica/Acrylic backdrop
+   (`window-vibrancy` crate), which the compositor draws. Shadows and
+   blurs are static.
+5. **Pause properly.** When paused, the Rust side tells the UI to stop
+   its loop, tells Jarvis to stop sending levels and now-playing polls, and
+   sets WebView2's `MemoryUsageTargetLevel` to Low (`ICoreWebView2_19`,
+   reached through Tauri's `with_webview` -> controller). Microsoft says
+   LOW may swap WebView memory to disk and that the app must set it back to
+   NORMAL on return. (`TrySuspend` is stronger but stops scripts, which
+   would also stop the socket; not worth it here.) Tauri's own
+   `background_throttling` option doesn't apply on Windows.
+6. **Release build hygiene:** `opt-level = "s"`, LTO, `panic = "abort"`,
+   strip symbols; WebView2 runtime is the one already on Windows
+   (no bundled runtime).
+
+### Pause setting
+
+`[tile] pause_when = "hidden_or_fullscreen"` (options: `never`, `hidden`,
+`hidden_or_fullscreen`). "Hidden" = minimised, collapsed to the tray, or
+completely covered. "Full-screen" is checked every 2 s by the Rust side:
+
+- `SHQueryUserNotificationState` returns `QUNS_RUNNING_D3D_FULL_SCREEN`
+  for exclusive full-screen games and `QUNS_BUSY` for full-screen apps.
+- Most games now run **borderless windowed**, which that API can miss, so
+  also check whether the foreground window covers its whole monitor (and
+  isn't the desktop or shell).
+- Extra option `fullscreen_scope = "same_monitor"` (default) or
+  `"any_monitor"`: with the tile on a second monitor, Aaron may want it to
+  keep running while he games on the main one.
+
+## Window behaviour
+
+- Frameless, rounded, no taskbar button (`skip_taskbar`), optional
+  always-on-top (pin button). Drag anywhere on the header to move;
+  snaps to screen edges and corners within 16 px.
+- **Collapse to pill:** one click (or a hotkey) shrinks it to a small pill
+  showing state and song; the pill is the same window resized, so no second
+  WebView.
+- **Remember position:** `tauri-plugin-window-state` saves position, size,
+  collapsed or not, pinned or not. On start, if the saved spot isn't on any
+  current monitor (monitor unplugged, resolution changed), move it to the
+  same corner of the primary monitor. Positions are stored in physical
+  pixels per monitor, so mixed DPI (e.g. 100 % + 125 %) stays right.
+- **Pop-out console:** separate window with the full log (commands, tool
+  calls, timings), a text box for typed commands, and filters. Closed =
+  destroyed.
+
+## Accessibility and polish
+
+- All controls are real buttons with keyboard focus; the tile works without
+  a mouse (Tab, Enter, Esc collapses).
+- Respects Windows "show animations" (prefers-reduced-motion): the
+  visualizer becomes a level bar, no glows.
+- State is never colour alone: each state has a word and an icon shape.
+
+## Directions for the look (mockups)
+
+1. **Glass:** quiet, native Windows 11 feel (Mica), big album art, soft type.
+2. **HUD:** instrument panel: thin rules, tabular numbers, a radial voice
+   ring, one hot accent. Sci-fi without the clichés.
+3. **Terminal:** retro phosphor CRT, monospace, the log is the hero; the
+   visualizer is an ASCII-style bar strip.
+
+The mockups live in the design canvas linked from the project thread.
+
+## Build plan after Aaron picks a look
+
+1. `jarvis/tilebus.py` + tests (protocol, ring buffer, token check), wired
+   through `VoiceLoop`'s existing `on_state` / `out` callbacks and the
+   command handler. No change to the wake-word or listen code.
+2. `tile/` Tauri app: window, socket client, art cache, pause logic.
+3. UI in the chosen look; pop-out console.
+4. Measurements against the budgets on the PC; separate CI job that builds
+   the tile only when `tile/` changes.
+
+## Sources
+
+- Microsoft, WebView2 performance:
+  https://learn.microsoft.com/microsoft-edge/webview2/concepts/performance
+- `ICoreWebView2_19` (MemoryUsageTargetLevel):
+  https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2_19
+- `SHQueryUserNotificationState`:
+  https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shqueryusernotificationstate
+- Tauri `WebviewAttributes` (background throttling unsupported on Windows,
+  `additional_browser_args`):
+  https://docs.rs/tauri-runtime/latest/tauri_runtime/webview/struct.WebviewAttributes.html
+- `tauri-plugin-window-state`: https://docs.rs/crate/tauri-plugin-window-state/latest
