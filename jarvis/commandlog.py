@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-
-
-def now() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
 from pathlib import Path
 from typing import Any
 
 from .config import LOG_DIR
+
+
+def now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 class CommandLog:
