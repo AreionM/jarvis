@@ -10,7 +10,7 @@ input_device = "fifine"
 model = "hey_jarvis"
 # 0-1. Raise it if Jarvis wakes by itself; lower it if it misses you.
 # `uv run jarvis wake-test` shows live scores to help pick a value.
-threshold = 0.5
+threshold = 0.35
 # Seconds to ignore the wake word after a command, so one "hey jarvis"
 # can't trigger twice.
 cooldown_s = 1.5
