@@ -35,7 +35,8 @@ vad_threshold = 0.5
 # Give up if you don't start talking within this many seconds of the wake word.
 start_timeout_s = 4.0
 # Stop recording after this much silence once you've started talking.
-end_silence_s = 0.7
+# Shorter feels faster; if Jarvis cuts you off mid-sentence, raise it (0.6-0.7).
+end_silence_s = 0.5
 # Hard cap on one command.
 max_s = 10.0
 
