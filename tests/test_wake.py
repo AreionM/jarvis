@@ -241,3 +241,34 @@ def test_training_the_voice_check_needs_enough_clips(tmp_path, monkeypatch, caps
     assert wake_tools.train_verifier(cfg) == 1
     assert "at least" in capsys.readouterr().out
     assert wake_tools.run_bench(cfg) == 1
+
+
+def test_a_rejected_wake_is_not_reported_again_for_the_same_phrase():
+    seen = []
+    w = FakeWake([{"hey_jarvis": 0.9}] * 6, verifier=FixedVerifier(0.1), peak_frames=0)
+    w.on_reject = lambda *a: seen.append(a)
+    feed(w, 6)
+    assert len(seen) == 1
+
+
+def test_damaged_voice_check_is_ignored(tmp_path, monkeypatch):
+    from jarvis import wake
+
+    bad = tmp_path / "verifier.npz"
+    np.savez(bad, mean=np.zeros(3), std=np.ones(3), W0=np.zeros((3, 2)), b0=np.zeros(2), W1=np.zeros((2, 1)),
+             b1=np.zeros(1))
+    monkeypatch.setattr(wake, "VERIFIER_PATH", bad)
+    cfg = load_config(DEFAULT_CONFIG_PATH).wake
+    cfg.verifier = True
+    assert wake.from_config(cfg).verifier is None
+
+
+def test_tune_wake_uses_only_the_main_detector_and_counts_rejections():
+    from jarvis.tune import advise_wake
+
+    real = [{"wake_score": 0.9, "route": "fast", "tools": [{"tool": "media"}], "wake_phrase": "hey_jarvis"}] * 6
+    bare = [{"wake_score": 0.65, "route": "fast", "tools": [{"tool": "media"}], "wake_phrase": "jarvis"}] * 6
+    old = [{"wake_score": 0.8, "route": "fast", "tools": [{"tool": "media"}]}]
+    rejected = [{"wake_score": 0.4, "outcome": "wake_rejected", "wake_phrase": "hey_jarvis"}] * 2
+    a = advise_wake(real + bare + old + rejected, 0.35)
+    assert len(a.real) == 7 and a.false == [0.4, 0.4]

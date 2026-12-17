@@ -194,6 +194,7 @@ class WakeWord:
                 self.rejected += 1
                 log.info("Wake (%s %.2f) rejected by your voice check (%.2f)", p.phrase, p.peak, v)
                 self.on_reject(p.phrase, p.peak, v)
+                self._ignore = max(self._ignore, 12)  # about 1 s: one spoken phrase, one rejection
                 return None
         return Detection(p.phrase, p.score, p.peak, v, p.frames)
 
@@ -219,7 +220,12 @@ def from_config(wake_cfg, cooldown_s: float | None = None) -> WakeWord:
     verifier = None
     if wake_cfg.verifier:
         if VERIFIER_PATH.exists():
-            verifier = Head.load(VERIFIER_PATH)
+            try:
+                verifier = Head.load(VERIFIER_PATH)
+                verifier(np.zeros((FEATURE_FRAMES, 96), np.float32))  # shape check
+            except Exception as e:  # a damaged file must not stop Jarvis from starting
+                log.warning("Ignoring your voice check (%s): %s. Run `jarvis wake train` again.", VERIFIER_PATH, e)
+                verifier = None
         else:
             log.info("No personal voice check yet (run `jarvis wake train`); any voice can wake Jarvis.")
     return WakeWord(

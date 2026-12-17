@@ -152,6 +152,7 @@ class VoiceLoop:
                 self.trigger.clear()
                 detection = None
             elif self.listening_muted:
+                self.wake.reset()  # drop any half-decided wake from before the mute
                 continue
             else:
                 detection = self.wake.detect(frame)

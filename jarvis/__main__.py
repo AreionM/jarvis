@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
 
         entries = tune.read_log()
         if args.what == "wake":
-            tune.print_wake(tune.advise_wake(entries, cfg.wake.threshold))
+            tune.print_wake(tune.advise_wake(entries, cfg.wake.threshold, cfg.wake.model))
         else:
             from .tools import Toolbox
 

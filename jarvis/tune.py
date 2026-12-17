@@ -56,13 +56,17 @@ def _pct(values: list[float], q: float) -> float:
     return values[i]
 
 
-def advise_wake(entries: Iterable[dict], current: float) -> WakeAdvice:
+def advise_wake(entries: Iterable[dict], current: float, model: str = "hey_jarvis") -> WakeAdvice:
+    """Suggests [wake] threshold from the scores of the main detector only (the bare "Jarvis"
+    detector has its own threshold). Older entries have no wake_phrase and count as the main one."""
     real, false = [], []
     for e in entries:
         score = e.get("wake_score")
         if not isinstance(score, (int, float)):
             continue  # typed command or hotkey
-        if _is_false_trigger(e):
+        if e.get("wake_phrase", model) != model:
+            continue
+        if e.get("outcome") == "wake_rejected" or _is_false_trigger(e):
             false.append(float(score))
         elif _is_real(e):
             real.append(float(score))
