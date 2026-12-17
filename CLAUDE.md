@@ -73,7 +73,10 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/evalset.py` | The 20 phrases for `jarvis eval-router` |
 | `jarvis/voiceloop.py` | `VoiceLoop`: wake word or hotkey -> record -> handle -> reply -> spoken yes/no for confirmations. Optional Discord mic mute while recording |
 | `jarvis/replies.py` | `plan(mode, outcome)` -> speak and/or chime; `is_yes()` |
-| `jarvis/speech.py` | Piper TTS (`piper_tts`), voice files in `models/piper/` (git-ignored) |
+| `jarvis/speech.py` | `Speaker`: plays the chosen voice engine; if a cloud one fails it uses the local fallback (cloud retried after 30 s) |
+| `jarvis/tts/` | Voice engines: `piper.py`, `kokoro.py` (local, models in `models/`, git-ignored), `elevenlabs.py`, `cartesia.py` (cloud, keys in Credential Manager). `__init__.py` has `VoiceState` (choice saved in `state/voice.json`), `resolve()` for spoken names and `PRESETS` |
+| `jarvis/tools/voice.py` | `voice` tool: "change your voice to Kokoro / George", "try another voice", "which voice is this" (fast-path rules in `router.py`) |
+| `jarvis/voicecompare.py` | `jarvis voice compare`: every usable voice saying the same lines, WAVs plus `voice-samples/index.html` |
 | `jarvis/tray.py` | pystray icon (colour = state) with Mute listening / Talk now / Quit |
 | `jarvis/hotkeys.py` | pynput global hotkeys from `[hotkeys]` |
 | `jarvis/startup.py` | Startup-folder shortcut: `pythonw -m jarvis run` at logon (Task Scheduler ONLOGON needs admin, so not used) |
@@ -214,6 +217,13 @@ Tune the wake threshold against real false triggers. Handle errors aloud: Voicem
 1. **v1.1 Follow-ups:** keep the last few exchanges for about 60 s; listen 5–8 s after each reply without the wake word.
 2. **v1.2 Long-term facts:** `remember`, `forget`, `list memories` tools; local SQLite (git-ignored); saved only when Aaron says "remember"; keep it to about 50 facts; only relevant facts sent to Claude.
 3. **v1.3 Habits:** plain code over `commands.jsonl`: last game played, usual playlist by time of day, common volume levels. Enables "launch what I played last" and "play my usual".
+
+## Reply voice engines (v1.2)
+
+- `[replies] engine` = piper | kokoro | elevenlabs | cartesia; `fallback` = piper | kokoro | none (must work offline); per-engine voices in `[replies.voices]`. `jarvis voice download [piper|kokoro]`, `voice set <name>`, `voice list elevenlabs|cartesia`, `voice compare`, `voice test`.
+- Cloud keys are optional (`creds.OPTIONAL`; `jarvis keys` lets you skip them). Cartesia needs a voice id from `voice list cartesia`; ElevenLabs defaults to the premade George voice id. Cartesia's `Cartesia-Version` header is a dated constant in `tts/cartesia.py`.
+- Kokoro uses `kokoro-onnx` with the int8 model (~90 MB) on 4 CPU threads; about 3x real time on the cloud sandbox. Not yet measured on the PC: `jarvis bench` now reports `tts_s`.
+- Not verified against the live ElevenLabs and Cartesia services (request shapes follow their docs and are unit tested).
 
 ## Expected resource use (not yet measured on the PC)
 

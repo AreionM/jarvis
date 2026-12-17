@@ -64,13 +64,35 @@ class SttConfig:
 @dataclass
 class RepliesConfig:
     mode: str = "smart"
-    voice: str = "en_GB-alan-medium"
+    voice: str = "en_GB-alan-medium"  # the Piper voice
     volume: float = 0.8
     speed: float = 1.0
+    # Which engine speaks: piper, kokoro (both on this PC), elevenlabs or cartesia (cloud).
+    engine: str = "piper"
+    # A local engine used when a cloud one can't be reached. "none" means chimes only.
+    fallback: str = "piper"
+    # Voice per engine, e.g. kokoro = "bm_george". Piper uses `voice` above unless listed here.
+    voices: dict[str, str] = field(default_factory=dict)
+    elevenlabs_model: str = "eleven_flash_v2_5"
+    cartesia_model: str = "sonic-3.6"
+    # Seconds to wait for a cloud voice before using the local fallback.
+    cloud_timeout_s: float = 4.0
+
+    def voice_for(self, engine: str) -> str:
+        defaults = {"piper": self.voice, "kokoro": "bm_george", "elevenlabs": "JBFqnCBsd6RMkjVDRZzb", "cartesia": ""}
+        return self.voices.get(engine) or defaults.get(engine, "")
 
     def __post_init__(self) -> None:
         if self.mode not in {"smart", "quiet", "talkative"}:
             raise ValueError(f"replies.mode must be smart, quiet or talkative, not {self.mode!r}")
+        engines = ("piper", "kokoro", "elevenlabs", "cartesia")
+        if self.engine not in engines:
+            raise ValueError(f"replies.engine must be one of {', '.join(engines)}, not {self.engine!r}")
+        if self.fallback not in ("piper", "kokoro", "none"):
+            raise ValueError("replies.fallback must be piper, kokoro or none (it has to work offline)")
+        unknown = set(self.voices) - set(engines)
+        if unknown:
+            raise ValueError(f"Unknown engine(s) in [replies.voices]: {', '.join(sorted(unknown))}")
         if not 0 < self.speed <= 3:
             raise ValueError("replies.speed should be between 0.5 (slow) and 2 (fast)")
 

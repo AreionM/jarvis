@@ -98,13 +98,27 @@ def check_whisper(cfg: Config) -> Check:
 
 def check_voice(cfg: Config) -> Check:
     from .speech import Speaker
+    from .tts import CLOUD_ENGINES
 
     sp = Speaker(cfg.replies)
-    if not sp.model_path.exists():
-        return Check("Voice", WARN, f"{cfg.replies.voice} not downloaded; replies are chimes only.",
-                     "Run `uv run jarvis voice download`.")
+    main = sp.state.choice
+    problem = sp.engine(main).problem()
+    fb = sp._fallback_choice()
+    fb_problem = sp.engine(fb).problem() if fb else "none set"
+    if problem and (fb_problem is not None):
+        return Check("Voice", WARN, f"{main.label} can't speak ({problem}) and there's no working fallback; replies are chimes only.",
+                     "Run `uv run jarvis voice download` (Piper) or `uv run jarvis voice download kokoro`.")
+    if problem:
+        return Check("Voice", WARN, f"{main.label} can't speak ({problem}); using {fb.label if fb else 'chimes'} instead.",
+                     "Fix that, or `uv run jarvis voice set piper`.")
     audio, _ = sp.synthesize("Test.")
-    return Check("Voice", PASS if len(audio) else FAIL, f"{cfg.replies.voice} ready.")
+    note = ""
+    if main.engine in CLOUD_ENGINES and fb_problem:
+        return Check("Voice", WARN, f"{main.label} ready, but the offline fallback ({fb_problem}) isn't, so with no internet replies are chimes.",
+                     "Run `uv run jarvis voice download`.")
+    if main.engine in CLOUD_ENGINES:
+        note = f" Offline fallback: {fb.label if fb else 'none'}."
+    return Check("Voice", PASS if len(audio) else FAIL, f"{main.label} ready.{note}")
 
 
 def check_keys(cfg: Config) -> Check:

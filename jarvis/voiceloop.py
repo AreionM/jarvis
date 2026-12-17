@@ -45,7 +45,7 @@ class VoiceLoop:
         self.commands = CommandLog()
         self.toolbox = Toolbox(cfg)
         self.handler = CommandHandler(self.toolbox, commands=self.commands)
-        self.speaker = Speaker(cfg.replies)
+        self.speaker = Speaker(cfg.replies, state=self.toolbox.voice_state)
 
     # -- controls (safe to call from other threads) ---------------------------
 
@@ -85,7 +85,7 @@ class VoiceLoop:
         self.vad = SpeechDetector(self.cfg.record.vad_threshold)
         self.stt = Transcriber(self._stt_config())
         if not self.speaker.available():
-            self.out("No voice downloaded yet, so replies are chimes. Run: uv run jarvis voice download")
+            self.out("No voice ready yet, so replies are chimes. Run: uv run jarvis voice download")
 
     def _stt_config(self):
         """The [stt] settings plus installed game names, so Whisper spells them right."""
