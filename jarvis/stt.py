@@ -36,6 +36,9 @@ class Transcriber:
             beam_size=self._beam_size,
             initial_prompt=self._prompt,
             condition_on_previous_text=False,
+            # One pass only: the default retries at higher temperatures when unsure, which can double the time.
+            temperature=0.0,
+            max_new_tokens=64,
             without_timestamps=True,
             vad_filter=False,  # we already trimmed to the spoken part
         )

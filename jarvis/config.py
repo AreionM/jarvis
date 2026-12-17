@@ -47,7 +47,7 @@ class WakeConfig:
 class RecordConfig:
     vad_threshold: float = 0.5
     start_timeout_s: float = 4.0
-    end_silence_s: float = 0.7
+    end_silence_s: float = 0.5
     max_s: float = 10.0
 
 
