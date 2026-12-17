@@ -217,6 +217,8 @@ def from_config(wake_cfg, cooldown_s: float | None = None) -> WakeWord:
     """Build the detector described by [wake] in config.toml."""
     bare = None
     bare_threshold = wake_cfg.bare_threshold
+    if PERSONAL_HEAD.exists() and not wake_cfg.bare_jarvis:
+        log.info("Your trained detector is off because [wake] bare_jarvis = false.")
     if wake_cfg.bare_jarvis:
         bare = Head.load(BARE_JARVIS_HEAD)
         if PERSONAL_HEAD.exists():  # trained on your voice by `jarvis wake train`: replaces the bundled one

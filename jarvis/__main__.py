@@ -56,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--commands", type=int, default=12, help='"hey Jarvis, <command>" takes')
     p = sub.add_parser("wake", help="measure the wake word on your clips, or train your voice check")
     p.add_argument("action", choices=["bench", "train"])
+    p.add_argument("--gain", action="store_true", help="bench: replay clips louder and leveled to see if boosting helps")
     p = sub.add_parser("replay", help="run your recorded commands through wake word, Whisper and the router")
     p = sub.add_parser("selftest", help="check that everything Jarvis needs is in place")
     p.add_argument("--online", action="store_true", help="also contact Claude (one tiny request) and Spotify")
@@ -111,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "wake":
         from . import wake_tools
 
-        return wake_tools.run_bench(cfg) if args.action == "bench" else wake_tools.train_all(cfg)
+        return wake_tools.run_bench(cfg, gain=args.gain) if args.action == "bench" else wake_tools.train_all(cfg)
     if args.command == "replay":
         from .replay import run_replay
 

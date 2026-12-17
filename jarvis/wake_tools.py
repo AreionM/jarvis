@@ -18,24 +18,51 @@ import numpy as np
 from .audio import FRAME_SAMPLES
 from .clips import CLIPS_DIR, Clip, load_manifest, read_wav
 from .config import Config
+from .replay import ClipResult, frames_of, replay_clips, says_hey
 from .replay import format_report as _format_report
-from .replay import frames_of, replay_clips
 from .wake import BARE_JARVIS_HEAD, PERSONAL_HEAD, VERIFIER_PATH, Head, WakeWord, from_config
 from .wake_train import predict, train_head
 
 MIN_POSITIVES = 20
 MIN_RECALL = 0.95  # held-out share of your wake clips the voice check must keep
+MIN_OTHER_CLIPS = 6  # other-speech clips needed to trust the false-wake check
 MIN_NEGATIVE_WINDOWS = 30  # other speech needed before a voice check can learn anything
 PERSONAL_MIN_RECALL = 0.85
 PERSONAL_MAX_FALSE = 0.10
 FRAME_S = FRAME_SAMPLES / 16000
 
 
-def run_bench(cfg: Config, out: Callable[[str], None] = print) -> int:
+GAIN_SETTINGS: list[tuple[str, float, float | None]] = [
+    ("-6 dB", -6.0, None), ("as recorded", 0.0, None), ("+6 dB", 6.0, None), ("+12 dB", 12.0, None),
+    ("+18 dB", 18.0, None), ("leveled to -6 dBFS", 0.0, -6.0), ("leveled to -12 dBFS", 0.0, -12.0),
+]
+
+
+def gain_table(cfg: Config, clips: list[Clip], out: Callable[[str], None] = print) -> None:
+    """Does a louder (or leveled) signal wake Jarvis on more of your clips? One row per setting."""
+    out("Would boosting the audio going into the wake word help? Each row replays all clips with that change.\n")
+    out(f"{'setting':<22}{'wake clips':>12}{'hey/okay':>10}{'Jarvis alone':>14}{'false wakes':>13}")
+    for label, gain, norm in GAIN_SETTINGS:
+        results = replay_clips(cfg, clips, gain_db=gain, normalize_to_db=norm)
+        wake_r = [r for r in results if r.clip.wakes]
+        other = [r for r in results if not r.clip.wakes]
+        hey = [r for r in wake_r if says_hey(r.clip)]
+        bare = [r for r in wake_r if not says_hey(r.clip)]
+
+        def rate(rs: list[ClipResult]) -> str:
+            return f"{sum(r.woke for r in rs) / len(rs):.0%}" if rs else "-"
+
+        out(f"{label:<22}{rate(wake_r):>12}{rate(hey):>10}{rate(bare):>14}{rate(other):>13}")
+
+
+def run_bench(cfg: Config, out: Callable[[str], None] = print, gain: bool = False) -> int:
     clips = load_manifest()
     if not clips:
         out(f"No clips in {CLIPS_DIR}. Record some with `uv run jarvis clips record`.")
         return 1
+    if gain:
+        gain_table(cfg, clips, out)
+        return 0
     out(f"Replaying {len(clips)} clips through the wake word (settings from config.toml)...")
     results = replay_clips(cfg, clips, progress=lambda i, n: None)
     out(_format_report(results, cfg))
@@ -90,10 +117,10 @@ def personal_dataset(cfg: Config, clips: list[Clip], n_aug: int = 5, seed: int =
                      ) -> dict[str, list[tuple[int, np.ndarray]]]:
     """Windows grouped by role, each tagged with its clip index (so folds split by clip):
     pos = the moment "Jarvis" ends in a wake clip; hard = the same clip just before that
-    (the "hey" or "okay" alone); neg = silence after it and every window of your other speech."""
+    (the "hey" or "okay" alone); neg = silence around it; other = every window of your other speech."""
     wake = from_config(cfg.wake, cooldown_s=0)
     rng = np.random.default_rng(seed)
-    data: dict[str, list[tuple[int, np.ndarray]]] = {"pos": [], "hard": [], "neg": []}
+    data: dict[str, list[tuple[int, np.ndarray]]] = {"pos": [], "hard": [], "neg": [], "other": []}
     for ci, clip in enumerate(clips):
         raw = read_wav(clip.path())
         for audio in augment(raw, rng, n_aug if clip.kind == "wake" else max(1, n_aug // 2)):
@@ -104,13 +131,13 @@ def personal_dataset(cfg: Config, clips: list[Clip], n_aug: int = 5, seed: int =
                 for f, t in zip(feats, ends, strict=True):
                     if end - 0.1 <= t <= end + 0.35:
                         data["pos"].append((ci, f))
-                    elif start + 0.15 <= t < end - 0.35:
+                    elif start + 0.15 <= t < end - 0.35 and clip.text.lower().strip(" .!?,") != "jarvis":
                         data["hard"].append((ci, f))
                     elif t > end + 1.3 or t < start:
                         data["neg"].append((ci, f))
             else:
                 for f in feats[::2]:
-                    data["neg"].append((ci, f))
+                    data["other"].append((ci, f))
         progress(ci + 1, len(clips))
     return data
 
@@ -138,8 +165,9 @@ def _clip_scores(head: Head, items: list[tuple[int, np.ndarray]]) -> dict[int, f
 def _fit(data: dict[str, list[tuple[int, np.ndarray]]], keep: Callable[[int], bool], init: Head,
          epochs: int = 30, seed: int = 0) -> Head:
     sel = {k: [(c, f) for c, f in v if keep(c)] for k, v in data.items()}
-    X = np.array([f for k in ("pos", "hard", "neg") for _, f in sel[k]])
-    y = np.array([1] * len(sel["pos"]) + [0] * (len(sel["hard"]) + len(sel["neg"])))
+    roles = ("pos", "hard", "neg", "other")
+    X = np.array([f for k in roles for _, f in sel[k]])
+    y = np.array([1] * len(sel["pos"]) + [0] * sum(len(sel[k]) for k in roles[1:]))
     return train_head(X, y, epochs=epochs, lr=1e-3, pos_weight=2.0, seed=seed, init=init)
 
 
@@ -166,12 +194,16 @@ def train_personal(cfg: Config, clips: list[Clip], out: Callable[[str], None] = 
     if len(wake_idx) < MIN_POSITIVES:
         out(f"Need at least {MIN_POSITIVES} clips of you saying a wake phrase; found {len(wake_idx)}.")
         return False
+    if len(other_idx) < MIN_OTHER_CLIPS:
+        out(f"Need at least {MIN_OTHER_CLIPS} clips of things that must NOT wake Jarvis (normal talk, "
+            f"sound-alikes) to check it doesn't wake by itself; found {len(other_idx)}. Record more.")
+        return False
     out(f"Your detector: {len(wake_idx)} wake clips, {len(other_idx)} other clips. Reading them (a minute or two)...")
     use = [clips[i] for i in wake_idx + other_idx]
     data = personal_dataset(cfg, use)
     n_wake = len(wake_idx)
     out(f"Windows: {len(data['pos'])} 'Jarvis' endings, {len(data['hard'])} partial phrases, "
-        f"{len(data['neg'])} other.")
+        f"{len(data['neg']) + len(data['other'])} other.")
     base = Head.load(BARE_JARVIS_HEAD)
 
     # Held-out check: each fold trains without some clips and scores them.
@@ -184,8 +216,10 @@ def train_personal(cfg: Config, clips: list[Clip], out: Callable[[str], None] = 
         held_out = k
         head = _fit(data, partial(_outside_fold, fold_of, held_out), base)
         held = {kind: [(c, f) for c, f in items if fold_of[c] == held_out] for kind, items in data.items()}
-        pos_scores += list(_clip_scores(head, held["pos"]).values())
-        neg_scores += list(_clip_scores(head, held["neg"]).values())
+        got = _clip_scores(head, held["pos"])
+        # a held-out wake clip that produced no window counts as a miss, not as missing data
+        pos_scores += [got.get(c, 0.0) for c in range(len(wake_idx)) if fold_of[c] == held_out]
+        neg_scores += list(_clip_scores(head, held["other"]).values())
         hard_scores += list(_clip_scores(head, held["hard"]).values())
     thr, rec, fal = choose_threshold(pos_scores, neg_scores)
     early = float(np.mean([h >= thr for h in hard_scores])) if hard_scores else 0.0
@@ -246,7 +280,10 @@ def train_verifier(cfg: Config, clips: list[Clip], out: Callable[[str], None] = 
     rng = np.random.default_rng(0)
     X = np.array([w for _, w in pos] + [w for _, w in neg])
     y = np.array([1] * len(pos) + [0] * len(neg))
-    test = rng.random(len(y)) < 0.2
+    # hold out whole clips (their gain and noise variants stay together)
+    pos_test = rng.random(len(pos_clips)) < 0.2
+    neg_test = rng.random(len(neg_clips)) < 0.2
+    test = np.array([bool(pos_test[i]) for i, _ in pos] + [bool(neg_test[i]) for i, _ in neg])
     head = train_head(X[~test], y[~test], hidden=16, epochs=40, pos_weight=2.0)
     p = predict(head, X[test])
     recall = float(np.mean(p[y[test] == 1] >= cfg.wake.verifier_threshold)) if (y[test] == 1).any() else 0.0
