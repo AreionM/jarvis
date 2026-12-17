@@ -1,6 +1,6 @@
 # Desktop tile: research and design (v1.3, phase 1)
 
-Status: design only. No app code yet; mockups go to Aaron for feedback first.
+Status: design approved (H, Redline 2.1). No app code yet.
 
 ## What the tile is
 
@@ -180,13 +180,34 @@ from it (style ideas only, no logos, screens or assets copied):
   with an underline, cyan key prompts along the bottom, small tick marks
   at the edges, a faint grid and a red glow in the background.
 
+## Decisions (Aaron, 2026-12-17)
+
+Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
+
+- Every state, each with a word and a colour: listening (cyan), working,
+  speaking, **confirm** (gold, with YES and NO buttons as well as the spoken
+  answer), muted, asleep, **offline** (Jarvis not running: tile dims, keeps
+  the last known song and game) and **mic lost** (bright red banner).
+- **CPU / GPU / link readout** in the tile header (also in the wide bar).
+- **Scrollable log:** about 10 rows visible, scroll back through history.
+  The tile keeps the latest ~200 events in memory; scrolling past that loads
+  older ones from `logs/commands.jsonl` in pages, on request only. Only the
+  visible rows are drawn (a windowed list), so a long history costs nothing
+  while idle. Quiet replies get a cyan marker.
+- **Sizes:** full tile (default), compact (no log), pill (two widths) and
+  a wide bar for the edge of a second monitor. All the same window resized.
+- **Notices:** small pop-ups for what quiet mode didn't say out loud, and
+  for errors (in red). They appear **only when the tile is a pill or
+  compact**; on the full tile the log already shows them. They fade after
+  about 6 s.
+
 ## Build plan after Aaron picks a look
 
 1. `jarvis/tilebus.py` + tests (protocol, ring buffer, token check), wired
    through `VoiceLoop`'s existing `on_state` / `out` callbacks and the
    command handler. No change to the wake-word or listen code.
 2. `tile/` Tauri app: window, socket client, art cache, pause logic.
-3. UI in the chosen look; pop-out console.
+3. UI in the chosen look (H): states, sizes, notices, scrollable log; pop-out console.
 4. Measurements against the budgets on the PC; separate CI job that builds
    the tile only when `tile/` changes.
 
