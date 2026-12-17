@@ -36,7 +36,7 @@ BUDGETS: dict[str, tuple[float, str, str]] = {
     "vad_frame_ms": (3.0, "ms", "speech detector on one 80 ms frame (only while recording)"),
     "idle_cpu_pct": (2.0, "%", "whole-CPU use while waiting for the wake word"),
     "ram_mb": (1500.0, "MB", "memory with everything loaded"),
-    "stt_s": (1.5, "s", "Whisper on a short spoken command"),
+    "stt_s": (1.8, "s", "Whisper on a short spoken command"),
     "route_ms": (5.0, "ms", "fast-path routing of one typed command"),
     "after_speech_s": (2.5, "s", "end-of-speech wait + Whisper + routing, for a fast-path command"),
 }

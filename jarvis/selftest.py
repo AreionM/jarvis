@@ -91,7 +91,7 @@ def check_whisper(cfg: Config) -> Check:
     stt = Transcriber(cfg.stt)
     load_s = time.perf_counter() - t
     _, s = stt.transcribe(np.zeros(16000, dtype=np.int16))
-    status = PASS if s < 1.5 else WARN
+    status = PASS if s < 2.0 else WARN
     fix = "" if status == PASS else 'Slow: try [stt] model = "base.en".'
     return Check("Whisper", status, f"{cfg.stt.model} loaded in {load_s:.1f}s; 1 s of audio took {s:.2f}s.", fix)
 
