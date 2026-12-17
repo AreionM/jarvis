@@ -1,4 +1,4 @@
-"""ElevenLabs (cloud). Flash v2.5 is its quick, low-latency model. Key: `jarvis keys`."""
+"""ElevenLabs (cloud). Flash v2.5 and v4 Turbo are its quick, low-latency models. Key: `jarvis keys`."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import numpy as np
 from .. import creds
 from . import TTSError
 from .cloud import SAMPLE_RATE, key_problem, pcm16_to_float, post
+from .stretch import speed_up
 
 KEY = "elevenlabs_api_key"
 URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice}"
@@ -17,7 +18,7 @@ VOICES_URL = "https://api.elevenlabs.io/v1/voices"
 class ElevenLabsEngine:
     name = "elevenlabs"
 
-    def __init__(self, voice: str, speed: float = 1.0, model: str = "eleven_flash_v2_5", timeout_s: float = 4.0):
+    def __init__(self, voice: str, speed: float = 1.0, model: str = "eleven_v4_turbo", timeout_s: float = 4.0):
         self.voice = voice
         self.speed = speed
         self.model = model
@@ -31,11 +32,16 @@ class ElevenLabsEngine:
         if not key:
             raise TTSError("No ElevenLabs key.")
         body: dict = {"text": text, "model_id": self.model}
-        if self.speed != 1.0:
+        # Eleven v4 has no speed setting, so for those models we speed the audio up ourselves.
+        own_speed = self.model.startswith("eleven_v4")
+        if self.speed != 1.0 and not own_speed:
             body["voice_settings"] = {"speed": min(1.2, max(0.7, self.speed))}
         data = post(URL.format(voice=self.voice), "ElevenLabs", self.timeout_s,
                     params={"output_format": f"pcm_{SAMPLE_RATE}"}, headers={"xi-api-key": key}, json=body)
-        return pcm16_to_float(data), SAMPLE_RATE
+        audio = pcm16_to_float(data)
+        if own_speed and self.speed != 1.0:
+            audio = speed_up(audio, SAMPLE_RATE, self.speed)
+        return audio, SAMPLE_RATE
 
 
 def list_voices() -> list[tuple[str, str]]:

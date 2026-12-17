@@ -73,7 +73,7 @@ class RepliesConfig:
     fallback: str = "piper"
     # Voice per engine, e.g. kokoro = "bm_george". Piper uses `voice` above unless listed here.
     voices: dict[str, str] = field(default_factory=dict)
-    elevenlabs_model: str = "eleven_flash_v2_5"
+    elevenlabs_model: str = "eleven_v4_turbo"
     cartesia_model: str = "sonic-3.6"
     # Seconds to wait for a cloud voice before using the local fallback.
     cloud_timeout_s: float = 4.0

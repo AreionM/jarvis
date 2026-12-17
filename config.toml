@@ -71,6 +71,8 @@ voice = "en_GB-alan-medium"
 # Kokoro needs `uv run jarvis voice download kokoro` once (about 120 MB). British male
 # voices: bm_george, bm_daniel, bm_lewis, bm_fable. For the cloud voices, `uv run jarvis
 # voice list elevenlabs` (or cartesia) shows the ids to paste here.
+# ElevenLabs model: "eleven_v4_turbo" (default, fast) or "eleven_flash_v2_5". Speed works with both.
+# elevenlabs_model = "eleven_v4_turbo"
 # 0-1, on top of Voicemeeter's own volume.
 volume = 0.8
 # 1 is normal; 1.2 is a bit faster.
