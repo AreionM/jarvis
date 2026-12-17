@@ -98,6 +98,19 @@ push_to_talk = "<ctrl>+<alt>+j"     # press, then say a command (no "hey Jarvis"
 # word itself still goes through: Jarvis can't know it's coming.)
 mute_mic_while_listening = true
 
+[ducking]
+# Lower the PC audio while you talk to Jarvis and while it answers, then put it back
+# exactly as it was (so you can hear yourself and the answer over a game or music).
+# Needs Voicemeeter. If you change the volume yourself meanwhile, your change stays.
+enabled = true
+# Which channels to lower (names from [voicemeeter] below).
+targets = ["pc_audio"]
+# How many dB to lower while Jarvis listens (10 is about half as loud).
+db = 12
+# How many dB while Jarvis answers. Smaller, because its voice plays through the same
+# channel and would get quieter too.
+reply_db = 6
+
 # ---- Tools (phase 3) ---------------------------------------------------------
 
 [voicemeeter]
@@ -105,7 +118,7 @@ mute_mic_while_listening = true
 # Only these five names can be changed by voice. Until Spotify's output is moved
 # to the AUX input, "music" changes an empty channel; you can point it at
 # "Strip[3]" for now so "turn the music down" lowers all PC audio instead.
-mic = "Strip[0]"          # Stereo Input 1: Fifine
+mic = "Strip[0]"          # Stereo Input 1: your microphone
 pc_audio = "Strip[3]"     # Voicemeeter Input: all Windows audio
 music = "Strip[4]"        # Voicemeeter AUX Input: Spotify, once moved there
 speakers = "Bus[0]"       # A1

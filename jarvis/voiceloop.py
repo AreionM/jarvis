@@ -17,6 +17,7 @@ from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, Status, play_
 from .commandlog import CommandLog
 from .commands import CommandHandler, Outcome
 from .config import Config
+from .ducking import Ducker
 from .replies import is_yes, plan
 from .speech import Speaker
 from .timing import Stopwatch
@@ -46,6 +47,7 @@ class VoiceLoop:
         self.toolbox = Toolbox(cfg)
         self.handler = CommandHandler(self.toolbox, commands=self.commands, on_thinking=self._thinking)
         self.speaker = Speaker(cfg.replies, state=self.toolbox.voice_state)
+        self.ducker = Ducker(cfg.ducking, self.toolbox.voicemeeter)
 
     # -- controls (safe to call from other threads) ---------------------------
 
@@ -74,6 +76,7 @@ class VoiceLoop:
     # -- main loop ----------------------------------------------------------
 
     def load(self) -> None:
+        self.ducker.recover()  # sound left low by a crash
         self.out("Loading models (the first run downloads the speech model, about 250 MB)...")
         from .stt import Transcriber
 
@@ -165,6 +168,7 @@ class VoiceLoop:
                 log.exception("Command failed")
                 play_chime("fail")
             finally:
+                self.ducker.restore()
                 mic.clear()  # drop audio that queued up while busy (and our own voice)
                 self.wake.start_cooldown()
                 self._idle_state()
@@ -183,6 +187,7 @@ class VoiceLoop:
         sw = Stopwatch()
         if self.cfg.wake.chime:
             play_chime("wake")
+        self.ducker.duck()
         if detection is None:
             self.out("[hotkey] listening...")
             wake: dict = {"wake_score": None}
@@ -232,6 +237,8 @@ class VoiceLoop:
 
     def respond(self, outcome: Outcome) -> None:
         reply = plan(self.toolbox.assistant.mode, outcome)
+        if reply.speak:
+            self.ducker.duck(self.cfg.ducking.reply_db)
         if reply.speak and self.speaker.say(reply.speak):
             return
         if reply.chime:
@@ -240,6 +247,7 @@ class VoiceLoop:
     def _confirm(self, mic: MicStream, outcome: Outcome) -> None:
         assert outcome.pending
         mic.clear()
+        self.ducker.duck()
         rec = self._record(mic, start_timeout_s=5.0)
         answer = "" if rec.status is Status.NO_SPEECH else self.stt.transcribe(rec.audio)[0]
         self.out(f"  answer: {answer or '(nothing)'}")
