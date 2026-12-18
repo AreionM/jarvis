@@ -177,6 +177,13 @@ SCHEMA: tuple[Item, ...] = (
     _i("record.end_silence_s", "Listening", "Pause that ends a command (seconds)",
        "How long you must be quiet before Jarvis decides you're done. Shorter feels faster; "
        "if it cuts you off mid-sentence, make this longer.", "float", min=0.2, max=2.0, restart=False),
+    _i("record.short_end_silence_s", "Listening", "Pause allowed after a short start (seconds)",
+       "While you've only said a word or two, Jarvis waits this long before deciding you're done, "
+       "so a pause after \"Jarvis\" doesn't cut you off.", "float", min=0.2, max=2.5, restart=False,
+       advanced=True),
+    _i("record.short_speech_s", "Listening", "What counts as a short start (seconds)",
+       "How much speech Jarvis needs before it uses the normal pause.", "float", min=0.0, max=2.0,
+       restart=False, advanced=True),
     _i("record.max_s", "Listening", "Longest command (seconds)",
        "Jarvis stops listening after this long, however much you are still saying.", "float",
        min=3.0, max=30.0, restart=False),

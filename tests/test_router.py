@@ -1,7 +1,7 @@
 import pytest
 
 from jarvis.evalset import CASES, judge, run_eval
-from jarvis.router import Call, clean, fast_path
+from jarvis.router import Call, clean, fast_path, strip_wake
 
 
 def test_clean_strips_wake_word_and_politeness():
@@ -65,3 +65,18 @@ def test_judge():
     assert judge(case, [Call("media", {"action": "next"})])
     assert not judge(case, [Call("media", {"action": "pause"})])
     assert not judge(case, [])
+
+
+@pytest.mark.parametrize("heard, left", [
+    ("Jarvis, play music.", "play music."),
+    ("Hey Jarvis.", ""),
+    ("Jarvis", ""),
+    ("okay jarvis pause the music", "pause the music"),
+    ("Jarvis. Hey Jarvis, pause", "pause"),
+    ("  hey, Jarvis! skip", "skip"),
+    ("Play Jarvis mix", "Play Jarvis mix"),  # only a leading wake word goes
+    ("Jarvises", "Jarvises"),
+    ("turn it down", "turn it down"),
+])
+def test_strip_wake(heard, left):
+    assert strip_wake(heard) == left

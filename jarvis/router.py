@@ -33,6 +33,24 @@ _WHAT = r"(?:the |my )?(?P<what>volume|sound|audio|it|games?|pc|computer|everyth
 _STEP = r"(?: (?:a )?(?P<step>lot|bunch|ton|bit|little|little bit|touch|tad))?"
 
 
+_WAKE_WORDS = r"(?:jarvis's|jarvis|jervis|jarvus|javis)"
+_LEADING_WAKE = re.compile(
+    rf"^\W*(?:(?:hey|hi|ok|okay|yo)\W+)?{_WAKE_WORDS}\b[\s,.!?:;-]*", re.IGNORECASE)
+
+
+def strip_wake(text: str) -> str:
+    """Drop a leading "hey/okay Jarvis" that leaked into the transcript, keeping the
+    command's own words and capitals: "Jarvis, play music." -> "play music."
+    A bare "Jarvis" (the wake word and nothing else) becomes ""."""
+    t = text.strip()
+    for _ in range(2):  # "Jarvis. Hey Jarvis, pause" -> "pause"
+        stripped = _LEADING_WAKE.sub("", t, count=1)
+        if stripped == t:
+            break
+        t = stripped.strip()
+    return t
+
+
 def clean(text: str) -> str:
     t = text.lower()
     t = re.sub(r"[^a-z0-9' ]+", " ", t)

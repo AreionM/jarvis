@@ -22,6 +22,12 @@ HALLUCINATIONS = {"you", "thank you", "thanks", "thanks for watching", "thank yo
                   "so", "uh", "um", "hmm", "i", "the"}
 
 
+def is_empty(text: str) -> bool:
+    """Nothing usable: no words left, or one of Whisper's silence phrases ("Thank you.")."""
+    bare = " ".join(re.sub(r"[^a-z' ]+", " ", text.lower()).split())
+    return not clean(text) or bare in HALLUCINATIONS
+
+
 @dataclass
 class Outcome:
     text: str
@@ -74,8 +80,7 @@ class CommandHandler:
         return outcome
 
     def _handle(self, text: str) -> Outcome:
-        bare = " ".join(re.sub(r"[^a-z' ]+", " ", text.lower()).split())
-        if not clean(text) or bare in HALLUCINATIONS:
+        if is_empty(text):
             return Outcome(text, "empty", reply="Didn't catch that.", ok=False, news=True)
 
         call = fast_path(text)

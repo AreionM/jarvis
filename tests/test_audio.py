@@ -108,3 +108,53 @@ def test_wake_word_stays_quiet_on_silence():
 def test_wake_word_rejects_unknown_model():
     with pytest.raises(ValueError, match="hey_jarvis"):
         WakeWord("hey_computer", threshold=0.5, cooldown_s=1.5)
+
+
+# --- a pause right after the wake word -----------------------------------------
+
+
+def test_short_speech_waits_longer_before_ending():
+    ep = Endpointer(FRAME_S, 4.0, 0.5, 10.0, short_speech_s=0.6, short_end_silence_s=0.9)
+    # 0.24 s of speech ("play"), then a 0.64 s pause: a plain 0.5 s rule would have ended it.
+    status, _ = run(ep, "sss" + "." * 8 + "s" * 10)
+    assert status is Status.CONTINUE
+    # After enough speech the normal 0.5 s ends it.
+    assert run(ep, "." * 7)[0] is Status.DONE
+
+
+def test_short_speech_still_ends_after_the_long_pause():
+    ep = Endpointer(FRAME_S, 4.0, 0.5, 10.0, short_speech_s=0.6, short_end_silence_s=0.9)
+    status, elapsed = run(ep, "ss" + "." * 20)
+    assert status is Status.DONE
+    assert elapsed == pytest.approx((2 + 12) * FRAME_S)  # 0.9 s rounds up to 12 frames
+
+
+class ScriptedVAD:
+    def __init__(self, pattern):
+        self.pattern = list(pattern)
+
+    def reset(self):
+        pass
+
+    def is_speech(self, frame):
+        return self.pattern.pop(0) == "s" if self.pattern else False
+
+
+class CountingMic:
+    def __init__(self):
+        self.reads = 0
+
+    def read(self, timeout=2.0):
+        self.reads += 1
+        return np.zeros(FRAME_SAMPLES, dtype=np.int16)
+
+
+def test_preroll_is_kept_but_does_not_start_the_command():
+    # The preroll is the tail of "Jarvis" (speech); then you pause for 2 s, then speak.
+    preroll = [np.ones(FRAME_SAMPLES, dtype=np.int16)] * 2
+    vad = ScriptedVAD("ss" + "." * 25 + "s" * 10 + "." * 20)
+    mic = CountingMic()
+    rec = record_command(mic, vad, Endpointer(FRAME_S, 4.0, 0.5, 10.0), preroll=preroll)
+    assert rec.status is Status.DONE
+    assert mic.reads > 25  # it waited through the pause for the command
+    assert rec.audio[:FRAME_SAMPLES].max() == 1  # the preroll audio is still at the front

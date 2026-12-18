@@ -193,7 +193,7 @@ def test_requests_run_in_order_and_coalesce(rig):
     gate.set()
     assert worker.flush(2)
     mutes = [v for p, v in mixer.log if p == "Strip[0].Mute"]
-    assert mutes == [1.0, 1.0]  # the first, then only the last queued
+    assert mutes == [1.0]  # the first; the last queued (also "on") had nothing left to do
     assert mixer.get("Strip[3].Gain") == -5.0  # queued ducks were cancelled by restore
     assert not any(p == "Strip[3].Gain" and v != -5.0 for p, v in mixer.log[1:])
 
@@ -232,6 +232,22 @@ def test_recover_after_crash(tmp_path):
     assert worker.flush(2)
     assert mixer.get("Strip[3].Gain") == -5.0 and not state.exists()
     worker.close()
+
+
+def test_mic_you_muted_stays_muted(rig):
+    worker, mixer, _ = rig
+    mixer.set("Strip[0].Mute", 1.0)  # you muted it before the wake word
+    worker.mute_mic(True)
+    worker.mute_mic(False)
+    assert worker.flush(2)
+    assert mixer.get("Strip[0].Mute") == 1.0
+
+
+def test_unmute_without_mute_does_nothing(rig):
+    worker, mixer, _ = rig
+    worker.mute_mic(False)
+    assert worker.flush(2)
+    assert not any(p == "Strip[0].Mute" for p, _ in mixer.log)
 
 
 def test_closed_worker_ignores_requests(rig):

@@ -10,6 +10,9 @@ API (every call returns at once, never raises, and is safe from any thread):
     worker.recover()         # at start: put back sound a crash left low (queued like the rest)
     worker.close()           # flush briefly, then stop the thread
 
+The mic is only unmuted if this worker muted it: if you had muted it yourself before
+the wake word, it stays muted afterwards.
+
 Requests run in the order they were made, one at a time. Redundant requests that haven't
 started yet are merged: only the last mute_mic counts, only the last duck counts, and a
 restore cancels ducks queued before it. Each success is logged at INFO with its time
@@ -40,6 +43,7 @@ class MixerWorker:
         self._cv = threading.Condition()
         self._busy = False
         self._closed = False
+        self._mic_muted_by_us = False
         self._thread = threading.Thread(target=self._run, name="mixer-worker", daemon=True)
         self._thread.start()
 
@@ -106,11 +110,16 @@ class MixerWorker:
         t0 = self._clock()
         if kind == "mute":
             on = bool(arg)
+            if on == self._mic_muted_by_us:
+                return  # already where we want it
             try:
+                if on and self.vm.is_muted(self.mic):
+                    return  # muted by you already: leave it, and leave it muted afterwards
                 self.vm.mute(self.mic, on)
             except Exception as e:
                 log.warning("Couldn't %s the mic: %s", "mute" if on else "unmute", e)
                 return
+            self._mic_muted_by_us = on
             log.info("Mic %s in %s", "muted" if on else "unmuted", _ms(self._clock() - t0))
         elif kind == "duck":
             if not self.ducker.cfg.enabled:

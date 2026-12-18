@@ -126,6 +126,14 @@ class WakeWord:
         self.rejected = 0  # detections the verifier turned down (for logs and tuning)
         # Called with (phrase, peak, verifier score) when the voice check turns a wake down.
         self.on_reject: Callable[[str, float, float], None] = lambda phrase, peak, v: None
+        # Called with the phrase on the first frame over the threshold, before the peak wait,
+        # so the caller can act at once (mute the mic for Discord). It may still be turned down.
+        self.on_candidate: Callable[[str], None] = lambda phrase: None
+
+    @property
+    def deciding(self) -> bool:
+        """True while a possible wake is waiting for its score to peak."""
+        return self._pending is not None
 
     # -- scoring --------------------------------------------------------------
 
@@ -166,6 +174,10 @@ class WakeWord:
         # Prefer the main model when both fire; its scores are the ones tuned over time.
         phrase, s = max(fired, key=lambda ps: (ps[0] != "jarvis", ps[1]))
         self._pending = _Pending(phrase, s, s, self.features(), [])
+        try:
+            self.on_candidate(phrase)
+        except Exception:  # a hook must never break detection
+            log.exception("on_candidate failed")
         if self.peak_frames <= 0:
             return self._decide()
         return None
