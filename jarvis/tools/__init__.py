@@ -47,6 +47,12 @@ class Toolbox:
                 self._made[key] = make()
             return self._made[key]
 
+    def forget(self, *keys: str) -> None:
+        """Drop built tools so the next use builds them from the current config."""
+        with self._lock:
+            for key in keys:
+                self._made.pop(key, None)
+
     @property
     def steam(self):
         from .steam import Steam
@@ -139,14 +145,36 @@ class Toolbox:
     def _do_my_listening(self, kind: str, period: str = "month") -> Result:
         return self.spotify.listening(kind, period)
 
+    def music_on_spotify(self) -> bool:
+        """Music volume means Spotify's own slider ([spotify] music_volume = "spotify", the
+        default) rather than the Voicemeeter strip named music."""
+        return str(self.cfg.spotify.get("music_volume", "spotify")).lower() == "spotify"
+
     def _do_set_volume(self, target: str, mode: str, db: float) -> Result:
+        if target == "music" and self.music_on_spotify():  # the fast path's "turn the music down"
+            if mode == "change":
+                # The same words as for decibels: a small step (3 dB) is 10 points, "a lot" 33.
+                return self.spotify.change_volume(round(db * 10 / 3) or (5 if db > 0 else -5))
+            if mode == "level":  # 0 dB is full, each -10 dB about a third quieter
+                return self.spotify.set_volume(round(max(0.0, min(100.0, 100 * 10 ** (db / 30)))))
+            raise ToolError("Volume mode must be change or level.")
         if mode == "change":
             return self.voicemeeter.set_volume(target, change_db=db)
         if mode == "level":
             return self.voicemeeter.set_volume(target, level_db=db)
         raise ToolError("Volume mode must be change or level.")
 
+    def _do_music_volume(self, mode: str, amount: float) -> Result:
+        if mode == "change":
+            return self.spotify.change_volume(round(amount))
+        if mode == "level":
+            return self.spotify.set_volume(round(amount))
+        raise ToolError("Volume mode must be change or level.")
+
     def _do_mute(self, target: str, on: bool) -> Result:
+        if target == "music" and self.music_on_spotify():
+            # The music isn't on its own mixer channel, so "mute the music" pauses Spotify.
+            return self.media("pause" if on else "play")
         return self.voicemeeter.mute(target, on)
 
     def _do_output(self, where: str) -> Result:
@@ -174,7 +202,9 @@ class Toolbox:
         from .voice import ACTIONS as VOICE_ACTIONS
         from .voicemeeter import OUTPUTS
 
-        targets = [t for t in ("mic", "pc_audio", "music", "speakers", "headphones") if t in self.cfg.voicemeeter]
+        vm_targets = [t for t in ("mic", "pc_audio", "music", "speakers", "headphones") if t in self.cfg.voicemeeter]
+        # With music on Spotify's own volume, Claude uses music_volume for it instead.
+        targets = [t for t in vm_targets if not (t == "music" and self.music_on_spotify())]
         tools: list[dict[str, Any]] = [
             {
                 "name": "launch_game",
@@ -244,7 +274,19 @@ class Toolbox:
                 ),
             },
         ]
-        if targets:
+        if self.music_on_spotify():
+            tools.append(
+                {
+                    "name": "music_volume",
+                    "description": "Spotify's own volume, in percent. mode=change adds amount points (a small "
+                    "step is 10, 'a lot' is 30; negative is quieter). mode=level sets it (0-100). Use this "
+                    "for any music or Spotify volume.",
+                    "input_schema": _schema(
+                        {"mode": {"type": "string", "enum": ["change", "level"]}, "amount": {"type": "number"}}
+                    ),
+                }
+            )
+        if vm_targets:
             tools += [
                 {
                     "name": "set_volume",
@@ -266,7 +308,7 @@ class Toolbox:
                     "description": "Mute or unmute a Voicemeeter channel. mute(mic) stops friends on Discord "
                     "hearing the user; Jarvis still hears them.",
                     "input_schema": _schema(
-                        {"target": {"type": "string", "enum": targets}, "on": {"type": "boolean"}}
+                        {"target": {"type": "string", "enum": vm_targets}, "on": {"type": "boolean"}}
                     ),
                 },
             ]

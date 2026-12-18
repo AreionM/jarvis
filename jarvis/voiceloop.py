@@ -12,11 +12,21 @@ import threading
 from collections.abc import Callable
 
 from . import commandlog
-from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, Status, play_chime, record_command
+from .audio import (
+    FRAME_S,
+    SAMPLE_RATE,
+    Endpointer,
+    MicStream,
+    SpeechDetector,
+    Status,
+    play_chime,
+    record_command,
+)
 from .commandlog import CommandLog
 from .commands import CommandHandler, Outcome, is_empty
 from .config import Config
 from .ducking import Ducker
+from .levels import LevelFeed, bands
 from .mixerworker import MixerWorker
 from .replies import is_yes, plan
 from .router import strip_wake
@@ -26,6 +36,10 @@ from .tools import Toolbox
 from .wake import Detection, from_config
 
 log = logging.getLogger(__name__)
+
+# Tools whose news shows as a music notice on the tile.
+MUSIC_TOOLS = frozenset({"play_playlist", "play_music", "play_my_music", "now_playing", "my_listening",
+                         "music_volume"})
 
 class MicLost(Exception):
     pass
@@ -47,12 +61,16 @@ class VoiceLoop:
         self.trigger = threading.Event()  # push-to-talk / "Talk now"
         self.listening_muted = False
         self.tile_answer: bool | None = None  # a Yes/No from the tile during a confirmation
+        self._notices = 0  # numbers the tile's pop-up notices so they stack
+        # The tile sets this while its visualizer is showing; levels cost nothing otherwise.
+        self.levels_on: Callable[[], bool] = lambda: False
         self.busy = threading.Lock()  # one command at a time, spoken or typed
         self.state = "starting"
         self.commands = CommandLog()
         self.toolbox = Toolbox(cfg)
         self.handler = CommandHandler(self.toolbox, commands=self.commands, on_thinking=self._thinking)
         self.speaker = Speaker(cfg.replies, state=self.toolbox.voice_state, cache=VoiceCache())
+        self.speaker.levels = self._voice_levels
         self._mixworker: MixerWorker | None = None
         self._early_mute = False  # mic muted on a wake candidate that may yet be turned down
 
@@ -228,13 +246,26 @@ class VoiceLoop:
             if mic.dropped_frames:
                 log.debug("Dropped %d mic frames so far", mic.dropped_frames)
 
+    def _emit_level(self, values: list[float]) -> None:
+        self.on_event("level", bands=values)
+
+    def _mic_level(self, frame) -> None:
+        try:
+            self._emit_level(bands(frame, SAMPLE_RATE))
+        except Exception:
+            log.debug("Mic level failed", exc_info=True)
+
+    def _voice_levels(self, rate: int) -> LevelFeed | None:
+        return LevelFeed(self._emit_level, rate) if self.levels_on() else None
+
     def _record(self, mic: MicStream, start_timeout_s: float | None = None, preroll=None, short_wait: bool = True):
         r = self.cfg.record
         endpointer = Endpointer(FRAME_S, start_timeout_s or r.start_timeout_s, r.end_silence_s, r.max_s,
                                 r.short_speech_s if short_wait else 0.0, r.short_end_silence_s)
         self._mute_mic(True)
         try:
-            return record_command(mic, self.vad, endpointer, preroll=preroll)
+            return record_command(mic, self.vad, endpointer, preroll=preroll,
+                                  on_frame=self._mic_level if self.levels_on() else None)
         finally:
             self._mute_mic(False)  # friends hear you again while Jarvis works and answers
 
@@ -358,10 +389,28 @@ class VoiceLoop:
             self._set_state("speaking")
         if text and outcome.news:
             self.on_event("reply", text=text, spoken=bool(reply.speak))
+        self._notice(outcome, spoken=bool(reply.speak))
         if reply.speak and self.speaker.say(reply.speak):
             return
         if reply.chime:
             play_chime(reply.chime)
+
+    def _notice(self, outcome: Outcome, spoken: bool) -> None:
+        """Pop-up for the compact, banner and pill tiles (the full tile's log already shows it):
+        problems always, news only when it wasn't said out loud (quiet mode)."""
+        text = outcome.reply
+        if outcome.route in ("asleep", "empty") or outcome.pending or not text:
+            return
+        tool = outcome.results[0][0].name if outcome.results else None
+        if not outcome.ok:
+            level, title = "error", "That didn't work"
+        elif outcome.news and not spoken:
+            level = "spotify" if tool in MUSIC_TOOLS else "steam" if tool == "launch_game" else "quiet"
+            title = {"spotify": "Music", "steam": "Game"}.get(level, "Jarvis")
+        else:
+            return
+        self._notices += 1
+        self.on_event("notice", id=f"cmd-{self._notices}", level=level, title=title, text=text, sticky=False)
 
     def _confirm(self, mic: MicStream, outcome: Outcome) -> None:
         assert outcome.pending

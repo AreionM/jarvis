@@ -109,7 +109,7 @@ class FakeSpotifyAPI:
             return httpx.Response(204)
         if path == "/me/playlists":
             return httpx.Response(200, json={"items": self.playlists, "next": None})
-        if path in ("/me/player", "/me/player/shuffle", "/me/player/play"):
+        if path in ("/me/player", "/me/player/shuffle", "/me/player/play", "/me/player/volume"):
             if not self.devices:
                 return httpx.Response(404, json={"error": {"status": 404, "reason": "NO_ACTIVE_DEVICE"}})
             return httpx.Response(204)

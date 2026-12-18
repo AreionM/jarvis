@@ -217,3 +217,23 @@ def test_traffic_log_never_has_token(link, tmp_path, monkeypatch):
     text = (tmp_path / "tile.jsonl").read_text(encoding="utf-8")
     assert '"kind": "state"' in text and '"name": "ping"' in text
     assert link.bus.token not in text
+
+
+def test_settings_without_restart_apply_at_once(link):
+    record, ducking = link.cfg.record, link.cfg.ducking  # objects the voice loop and ducker hold
+    call(link, "set_setting", {"key": "record.start_timeout_s", "value": 9.0})
+    call(link, "set_setting", {"key": "ducking.db", "value": 20.0})
+    assert link.cfg.record is record and record.start_timeout_s == 9.0
+    assert link.cfg.ducking is ducking and ducking.db == 20.0
+
+
+def test_restart_settings_wait_for_a_restart(link):
+    before = link.cfg.stt.model
+    assert call(link, "set_setting", {"key": "stt.model", "value": "base.en"})["restart"] is True
+    assert link.cfg.stt.model == before
+
+
+def test_reply_mode_from_settings_applies_now(link):
+    link.loop.toolbox.assistant = type("A", (), {"mode": "smart"})()
+    call(link, "set_setting", {"key": "replies.mode", "value": "quiet"})
+    assert link.loop.toolbox.assistant.mode == "quiet"

@@ -23,6 +23,8 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **v1.3 desktop tile is merged** (PR #34: `jarvis/tilebus.py`, `jarvis/tile.py`, `jarvis/tilesettings.py`, `tile/`; contract in `tile/PROTOCOL.md`). The first PC test felt slow, so the **speed pass** (`docs/speed.md`) followed: speech recognition is Parakeet through sherpa-onnx (`[stt] engine`, `jarvis stt download`, about 0.16 s instead of Whisper's 1.9 s). Voicemeeter calls are cached and run on `MixerWorker`. The mic mutes on the first wake frame. A leaked "Jarvis" is stripped from the transcript, and Jarvis listens again if nothing is left. Short speech waits a longer pause. Replies use a voice cache plus ElevenLabs streaming, and the Claude connection is kept warm.
 
+**Test-day fixes (2026-12-18):** "turn the music down" changes Spotify's own volume (`[spotify] music_volume = "spotify"`, or `"mixer"` for the old Voicemeeter AUX channel; Claude gets a `music_volume` tool in percent). Jarvis waits 7 s (was 4 s) for you to start talking after the wake word. The tile now gets pop-up notices for failed commands and for news that wasn't spoken (quiet mode); before, only the yes/no confirm made one. The tile's visualizer now moves with your voice while you give a command and with Jarvis's voice while it answers (`jarvis/levels.py`, only while the tile shows bars). Settings that say they apply at once now do (`tilesettings.apply_live`), and tile settings save from the console again.
+
 **Next step:** Aaron runs `uv sync` and `jarvis stt download`, then tests the speed pass with the tile (`docs/speed.md`, "Checking it on the PC").
 
 Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to start if another is running (lock on `state/jarvis.lock`, `jarvis/instance.py`); quit the tray app before `jarvis listen`.
@@ -64,6 +66,7 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/config.py` | Typed config loading |
 | `jarvis/audio.py` | Mic stream (prefers WASAPI with auto-convert, then MME), VAD, endpointing, recording, chimes |
 | `jarvis/stt.py` | `load_transcriber`: Parakeet TDT 0.6B v2 int8 via sherpa-onnx (default, model in `models/stt/`, `jarvis stt download`), or faster-whisper (vocabulary as `initial_prompt`; used when Parakeet isn't downloaded) |
+| `jarvis/levels.py` | Visualizer bands for the tile: `bands()` per block, `LevelFeed` for Jarvis's voice in step with playback |
 | `jarvis/mixerworker.py` | Voicemeeter mic mute and ducking on a background thread (merged requests, timings logged); only unmutes a mic it muted |
 | `docs/speed.md` | Where the time went on the PC, what changed, STT comparison, how to check |
 | `jarvis/listen.py` | `listen` loop and `wake-test` |

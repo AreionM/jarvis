@@ -1,6 +1,6 @@
 // The scrollable log: windowed (only ~16 row nodes exist), loads older pages at the end,
 // and offers "Fix what I heard" on each row.
-import { h, setText } from './dom';
+import { errorText, h, setText } from './dom';
 import { hhmm, nearEnd, rowNote, windowRange, ROW_H, type Row } from './log';
 import type { AppState } from './state';
 import type { App } from './app';
@@ -142,7 +142,7 @@ export class LogView {
         setTimeout(() => this.closeFix(), 1800);
       } catch (e) {
         msg.className = 'msg err';
-        msg.textContent = e instanceof Error ? e.message : 'That did not work.';
+        msg.textContent = errorText(e);
         save.disabled = false;
       }
     };

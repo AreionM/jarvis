@@ -10,7 +10,7 @@ from jarvis.config import DEFAULT_CONFIG_PATH, PROJECT_ROOT, load_config
 from jarvis.replies import Reply, is_yes, plan
 from jarvis.router import Call
 from jarvis.startup import shortcut_spec
-from jarvis.tools import Toolbox
+from jarvis.tools import Result, Toolbox
 from jarvis.tools.apps import Apps
 from jarvis.tools.media import Media
 from jarvis.tools.voicemeeter import Voicemeeter
@@ -257,3 +257,52 @@ def test_close_puts_mic_and_sound_back(loop):
     loop.mixworker.close()
     assert loop.mixer.get("Strip[0].Mute") == 0.0
     assert loop.mixer.get("Strip[3].Gain") == 0.0
+
+
+def _events(loop):
+    seen = []
+    loop.on_event = lambda kind, **data: seen.append((kind, data))
+    return seen
+
+
+def test_quiet_mode_news_pops_up_on_the_tile(loop):
+    seen = _events(loop)
+    loop.toolbox.assistant.mode = "quiet"
+    play = Call("play_music", {"query": "x"})
+    loop.respond(Outcome("play x", "claude", results=[(play, Result(True, "Playing X by Y."))],
+                         reply="Playing X by Y.", news=True))
+    notices = [d for k, d in seen if k == "notice"]
+    assert notices == [{"id": "cmd-1", "level": "spotify", "title": "Music", "text": "Playing X by Y.",
+                        "sticky": False}]
+
+
+def test_spoken_news_and_routine_commands_make_no_notice(loop):
+    seen = _events(loop)
+    loop.respond(NEWS)  # smart mode says it out loud
+    loop.respond(ROUTINE)
+    assert [k for k, _ in seen if k == "notice"] == []
+
+
+def test_problems_always_pop_up(loop):
+    seen = _events(loop)
+    loop.respond(FAILED)
+    notices = [d for k, d in seen if k == "notice"]
+    assert notices[0]["level"] == "error" and notices[0]["text"] == "Voicemeeter isn't running."
+
+
+def test_nothing_heard_makes_no_notice(loop):
+    seen = _events(loop)
+    loop.respond(Outcome("", "empty", reply="Didn't catch that.", ok=False, news=True))
+    assert [k for k, _ in seen if k == "notice"] == []
+
+
+def test_mic_levels_reach_the_tile_only_while_wanted(loop):
+    seen = _events(loop)
+    loop.stt = FakeSTT("turn it down", "turn it down")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert not [k for k, _ in seen if k == "level"]
+    loop.levels_on = lambda: True
+    loop.vad = FakeVAD()
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    levels = [d["bands"] for k, d in seen if k == "level"]
+    assert levels and all(len(b) == 12 for b in levels)

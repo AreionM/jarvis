@@ -145,3 +145,24 @@ def test_unknown_playlist():
     sp, _ = make(FakeSpotifyAPI())
     with pytest.raises(ToolError, match="couldn't find a playlist"):
         sp.play_playlist("polka classics")
+
+
+def test_change_volume_works_during_an_ad_and_clamps():
+    api = FakeSpotifyAPI()
+    api.current = {"is_playing": True, "item": None, "device": {"volume_percent": 95}}
+    api.devices = [PC]
+    sp, _ = make(api)
+    assert sp.change_volume(10).message == "Spotify volume 100%"
+    put = [c for c in api.calls if c[0] == "PUT" and c[1].endswith("/me/player/volume")][-1]
+    assert put[2]["volume_percent"] == "100"
+
+
+def test_change_volume_says_why_it_cant():
+    api = FakeSpotifyAPI()
+    api.current = None
+    sp, _ = make(api)
+    with pytest.raises(ToolError, match="isn't playing"):
+        sp.change_volume(-10)
+    api.current = {"is_playing": True, "item": None, "device": {"volume_percent": None}}
+    with pytest.raises(ToolError, match="doesn't let me"):
+        sp.change_volume(-10)

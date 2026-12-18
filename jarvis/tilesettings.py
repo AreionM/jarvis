@@ -16,6 +16,7 @@ Nothing here is wired into the voice loop.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -161,7 +162,7 @@ SCHEMA: tuple[Item, ...] = (
        min=0, max=5, advanced=True),
     _i("wake.cooldown_s", "Wake word", "Pause after a command (seconds)",
        "Seconds to ignore the wake word after a command, so one \"hey Jarvis\" can't count twice.",
-       "float", min=0.0, max=10.0, restart=False),
+       "float", min=0.0, max=10.0),
     _i("wake.chime", "Wake word", "Chime when it hears the wake word",
        "Play a short sound when Jarvis wakes, so you know it is listening.", "bool"),
     # --- Listening
@@ -307,6 +308,9 @@ SCHEMA: tuple[Item, ...] = (
        "Playlists you own or follow are found by name. Add one here to give it a nickname or "
        "to reach one Spotify hides from apps. Paste the share link or the id.", "map",
        restart=False),
+    _i("spotify.music_volume", "Spotify", "Music volume controls",
+       "What \"turn the music down\" changes: Spotify's own volume, or the music channel "
+       "in your audio mixer.", "choice", choices=("spotify", "mixer")),
     _i("steam.path", "Steam", "Steam folder",
        "Leave empty and Jarvis finds Steam itself.", "text", optional=True),
     # --- General
@@ -484,6 +488,8 @@ def _read(item: Item, cfg: Config) -> Any:
         return dict(cfg.spotify.get("playlists", {}))
     if k == "steam.path":
         return str(cfg.steam.get("path", ""))
+    if k == "spotify.music_volume":
+        return str(cfg.spotify.get("music_volume", "spotify"))
     if k.startswith("replies.voices."):
         return cfg.replies.voices.get(k.rsplit(".", 1)[1], "")
     if k.startswith("voicemeeter."):
@@ -701,6 +707,30 @@ def set_setting(key: str, value: Any, path: Path | str = DEFAULT_CONFIG_PATH) ->
 
     changed = _edit(path, lambda doc: _apply(doc, item, clean))
     return {"ok": True, "restart": item.restart if changed else False}
+
+
+def apply_live(live: Any, path: Path | str, key: str) -> str | None:
+    """Copy one changed setting from config.toml into the running config. Only that setting moves,
+    so a pending restart-only change in the same section stays pending. Dataclass sections are
+    changed in place (the ducker and speaker hold them); dict sections are swapped for a new dict
+    so a reader on another thread never sees one half updated.
+    Returns the section name, or None when there is nothing to apply (start at logon)."""
+    section, _, rest = key.partition(".")
+    if section not in {f.name for f in dataclasses.fields(live)} or not rest:
+        return None
+    leaf = rest.split(".")[0]
+    new = getattr(load_config(path), section)
+    old = getattr(live, section)
+    if isinstance(old, dict):
+        updated = dict(old)
+        if leaf in new:
+            updated[leaf] = new[leaf]
+        else:
+            updated.pop(leaf, None)
+        setattr(live, section, updated)
+    else:
+        setattr(old, leaf, getattr(new, leaf))
+    return section
 
 
 def _edit(path: Path, change: Callable[[Any], None]) -> bool:

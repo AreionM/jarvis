@@ -278,6 +278,16 @@ class Spotify:
         self._check(self._call("PUT", "/me/player/volume", params={"volume_percent": percent}))
         return Result.done(f"Spotify volume {percent}%", percent=percent)
 
+    def change_volume(self, delta_pct: int) -> Result:
+        """Spotify's own volume up or down by delta_pct points, from where it is now."""
+        r = self._call("GET", "/me/player")
+        if r.status_code == 204 or not r.content:
+            raise ToolError("Spotify isn't playing on a device I can reach.")
+        now = (self._check(r).json().get("device") or {}).get("volume_percent")
+        if now is None:
+            raise ToolError("This Spotify device doesn't let me change its volume.")
+        return self.set_volume(int(now) + int(delta_pct))
+
     def is_playing(self) -> bool | None:
         """True/False if Spotify reports a state, None if it can't tell."""
         if not self.is_connected():

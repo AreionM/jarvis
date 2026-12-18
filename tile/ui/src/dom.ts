@@ -79,3 +79,10 @@ export function fmtElapsed(startIso: string | null | undefined, nowMs: number): 
   const h = Math.floor(mins / 60);
   return h ? `${h} H ${mins % 60} M` : `${mins} M`;
 }
+
+/** A readable message from a failed call: Tauri commands reject with a plain string, not an Error. */
+export function errorText(e: unknown): string {
+  if (e instanceof Error && e.message) return e.message;
+  if (typeof e === 'string' && e.trim()) return e;
+  return 'That did not work.';
+}
