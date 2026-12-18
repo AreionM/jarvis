@@ -255,3 +255,27 @@ def test_closed_worker_ignores_requests(rig):
     worker.close()
     worker.mute_mic(True)
     assert mixer.get("Strip[0].Mute") == 0.0
+
+
+def test_warm_reads_without_changing_anything(rig):
+    worker, mixer, _ = rig
+    before = list(mixer.log)
+    worker.warm()
+    assert worker.flush(2)
+    assert mixer.log == before
+
+
+def test_warm_never_raises(tmp_path):
+    class Broken:
+        def get(self, p):
+            raise RuntimeError("closed")
+
+        def set(self, p, v):
+            raise RuntimeError("closed")
+
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    vm = Voicemeeter(cfg.voicemeeter, mixer=Broken())
+    worker = MixerWorker(vm, Ducker(DuckingConfig(), vm, tmp_path / "d.json"))
+    worker.warm()
+    assert worker.flush(2)
+    worker.close()

@@ -106,6 +106,7 @@ class VoiceLoop:
 
     def load(self) -> None:
         self.mixworker.recover()  # sound left low by a crash
+        self.mixworker.warm()  # log in now, so the first mic mute is instant
         self.out("Loading models (the first run downloads the speech model, about 250 MB)...")
         from .stt import load_transcriber
 
