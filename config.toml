@@ -88,6 +88,8 @@ voice = "en_GB-alan-medium"
 volume = 0.8
 # 1 is normal; 1.15 is a bit faster (1.3 is quick). Works with every voice.
 speed = 1.15
+# Start playing an ElevenLabs reply as the first audio arrives, instead of after all of it.
+stream = true
 # To pick a voice per engine, add this below (it must stay after the lines above):
 # [replies.voices]
 # kokoro = "bm_george"

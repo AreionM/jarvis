@@ -8,6 +8,7 @@ command costs one small cached request (about $0.0003-0.0006).
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -85,6 +86,22 @@ class Brain:
             )
         return self._client
 
+    last_contact = 0.0  # monotonic time of the last request that reached Claude
+
+    def warm(self) -> bool:
+        """Open the connection to Claude ahead of a command (TLS and all) with a free
+        token count of the real system prompt and tools. Never raises."""
+        try:
+            self._get_client().messages.count_tokens(
+                model=self.model, system=self.system, tools=self.tools,
+                messages=[{"role": "user", "content": "hello"}],
+            )
+        except Exception as e:  # no key, no internet: the command itself will say so
+            log.info("Couldn't warm up Claude: %s", e)
+            return False
+        self.last_contact = time.monotonic()
+        return True
+
     def decide(self, text: str) -> Decision:
         import anthropic
 
@@ -112,6 +129,7 @@ class Brain:
         except anthropic.APIConnectionError as e:  # includes timeouts
             raise BrainError("I can't reach Claude right now.") from e
 
+        self.last_contact = time.monotonic()
         decision = Decision(usage=_usage(response))
         if getattr(response, "stop_reason", None) == "refusal":
             decision.reply = "I can't do that."

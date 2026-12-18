@@ -91,6 +91,8 @@ class RepliesConfig:
     cartesia_model: str = "sonic-3.6"
     # Seconds to wait for a cloud voice before using the local fallback.
     cloud_timeout_s: float = 4.0
+    # Start playing a cloud reply as soon as the first audio arrives (ElevenLabs).
+    stream: bool = True
 
     def voice_for(self, engine: str) -> str:
         defaults = {"piper": self.voice, "kokoro": "bm_george", "elevenlabs": "JBFqnCBsd6RMkjVDRZzb", "cartesia": ""}

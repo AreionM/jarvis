@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -59,12 +60,35 @@ class CommandHandler:
         self.commands = commands
         # Called just before a command is sent to Claude (the slow route).
         self.on_thinking = on_thinking
+        self._brain_lock = threading.Lock()
+        self._warming = False
 
     @property
     def brain(self) -> Brain:
-        if self._brain is None:
-            self._brain = self._make_brain(self.toolbox)
-        return self._brain
+        with self._brain_lock:  # the warm-up thread and a command may ask at once
+            if self._brain is None:
+                self._brain = self._make_brain(self.toolbox)
+            return self._brain
+
+    def warm_brain(self, if_idle_s: float = 0.0) -> None:
+        """Open the connection to Claude in the background, so the next command that needs
+        it doesn't pay for setting it up. Skipped if Claude was reached in the last if_idle_s."""
+        brain = self._brain
+        if self._warming or (brain is not None and time.monotonic() - getattr(brain, "last_contact", 0.0) < if_idle_s):
+            return
+        self._warming = True
+
+        def work() -> None:
+            try:
+                warm = getattr(self.brain, "warm", None)
+                if warm is not None:
+                    warm()
+            except Exception as e:  # e.g. no key yet
+                log.info("Claude warm-up skipped: %s", e)
+            finally:
+                self._warming = False
+
+        threading.Thread(target=work, name="claude-warm", daemon=True).start()
 
     def handle(self, text: str, **log_fields: Any) -> Outcome:
         """Decide, act and log in one go."""

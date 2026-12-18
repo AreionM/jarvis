@@ -130,3 +130,48 @@ def test_brain_failure_becomes_reply():
 
     o = CommandHandler(make_box(), brain=Broken()).handle("launch helldivers")
     assert o.route == "error" and not o.ok and "key isn't set" in o.reply
+
+
+# --- warming the connection ahead of a command ---------------------------------
+
+
+class CountingClient(FakeClient):
+    def __init__(self, fail=False):
+        super().__init__()
+        self.counts, self.fail = [], fail
+
+    def count_tokens(self, **kw):
+        if self.fail:
+            raise RuntimeError("offline")
+        self.counts.append(kw)
+        return SimpleNamespace(input_tokens=2500)
+
+
+def test_warm_counts_tokens_with_the_real_prompt():
+    client = CountingClient()
+    brain = brain_with(client)
+    assert brain.warm() and brain.last_contact > 0
+    kw = client.counts[0]
+    assert kw["system"] == brain.system and kw["tools"] == brain.tools and kw["model"] == brain.model
+    assert client.requests == []  # nothing billed
+
+
+def test_warm_never_raises():
+    assert brain_with(CountingClient(fail=True)).warm() is False
+
+
+def test_handler_warms_in_background_and_skips_when_fresh():
+    import time
+
+    client = CountingClient()
+    handler = CommandHandler(make_box(), brain=brain_with(client))
+    handler.warm_brain()
+    for _ in range(100):
+        if client.counts:
+            break
+        time.sleep(0.01)
+    assert len(client.counts) == 1
+    time.sleep(0.05)
+    handler.warm_brain(if_idle_s=60)  # just reached Claude: nothing to do
+    time.sleep(0.05)
+    assert len(client.counts) == 1

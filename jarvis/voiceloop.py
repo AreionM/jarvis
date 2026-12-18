@@ -20,7 +20,7 @@ from .ducking import Ducker
 from .mixerworker import MixerWorker
 from .replies import is_yes, plan
 from .router import strip_wake
-from .speech import Speaker
+from .speech import Speaker, VoiceCache
 from .timing import Stopwatch
 from .tools import Toolbox
 from .wake import Detection, from_config
@@ -52,7 +52,7 @@ class VoiceLoop:
         self.commands = CommandLog()
         self.toolbox = Toolbox(cfg)
         self.handler = CommandHandler(self.toolbox, commands=self.commands, on_thinking=self._thinking)
-        self.speaker = Speaker(cfg.replies, state=self.toolbox.voice_state)
+        self.speaker = Speaker(cfg.replies, state=self.toolbox.voice_state, cache=VoiceCache())
         self._mixworker: MixerWorker | None = None
         self._early_mute = False  # mic muted on a wake candidate that may yet be turned down
 
@@ -75,6 +75,8 @@ class VoiceLoop:
         if not self.listening_muted:
             self._early_mute = True
             self._mute_mic(True)
+            # While you speak, make sure the line to Claude is open (free, skipped if fresh).
+            self.handler.warm_brain(if_idle_s=60.0)
 
     # -- controls (safe to call from other threads) ---------------------------
 
@@ -115,6 +117,8 @@ class VoiceLoop:
             self.out("Any voice can wake Jarvis. To make it yours: uv run jarvis wake train")
         self.vad = SpeechDetector(self.cfg.record.vad_threshold)
         self.stt = load_transcriber(self._stt_config(), out=self.out)
+        self.handler.warm_brain()  # connect to Claude now, not on the first command
+        self.speaker.prewarm()  # common replies made ahead of time, in the background
         if not self.speaker.available():
             self.out("No voice ready yet, so replies are chimes. Run: uv run jarvis voice download")
 

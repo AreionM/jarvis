@@ -250,6 +250,9 @@ SCHEMA: tuple[Item, ...] = (
     _i("replies.cloud_timeout_s", "Replies", "How long to wait for an online voice (seconds)",
        "After this long, Jarvis uses the offline voice instead.", "float", min=1.0, max=15.0,
        advanced=True),
+    _i("replies.stream", "Replies", "Start speaking straight away",
+       "Play an online voice's reply as it arrives instead of waiting for the whole sentence.",
+       "bool", advanced=True),
     # --- Hotkeys
     _i("hotkeys.mute_listening", "Hotkeys", "Mute listening",
        "Stops and starts Jarvis hearing the wake word. Works everywhere, even in a game. "
