@@ -69,3 +69,9 @@ def test_speaker_feeds_levels_only_when_asked(tmp_path):
     sp.levels = lambda rate: LevelFeed(sent.append, rate, tick_s=0.01)
     sp.say("hello")
     assert sent and sent[-1] == [0.0] * N_BANDS
+
+
+def test_int16_mic_frames_are_scaled():
+    quiet = (tone(1000) * 200).astype(np.int16)  # about -50 dBFS: a low bar, not a full one
+    loud = (tone(1000) * 60000).astype(np.int16)
+    assert max(bands(quiet, 16000)) < 0.5 < max(bands(loud, 16000))

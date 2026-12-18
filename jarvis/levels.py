@@ -22,7 +22,10 @@ FLOOR_DB, TOP_DB = -60.0, -12.0  # quieter than FLOOR is an empty bar, TOP and l
 
 def bands(audio: np.ndarray, rate: int, n: int = N_BANDS) -> list[float]:
     """Loudness in n log-spaced bands between 80 Hz and 8 kHz (or half the rate), each 0..1."""
-    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    raw = np.asarray(audio).reshape(-1)
+    x = raw.astype(np.float32)
+    if np.issubdtype(raw.dtype, np.integer):  # the mic gives int16 frames
+        x /= 32768.0
     if x.size < 32:
         return [0.0] * n
     x = x * np.hanning(x.size).astype(np.float32)
