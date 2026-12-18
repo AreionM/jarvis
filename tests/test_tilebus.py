@@ -213,6 +213,12 @@ def test_history_missing_file(tmp_path):
     assert history_page(tmp_path / "none.jsonl") == {"items": [], "more": False}
 
 
+def test_history_handles_windows_line_endings(tmp_path):
+    p = tmp_path / "commands.jsonl"
+    p.write_bytes(b'{"ts": "2026-12-17T21:00:00-06:00", "text": "a"}\r\n{"ts": "2026-12-17T21:00:01-06:00", "text": "b"}\r\n')
+    assert [r["text"] for r in history_page(p)["items"]] == ["b", "a"]
+
+
 def test_history_reads_across_blocks(tmp_path):
     p = tmp_path / "commands.jsonl"
     write_log(p, 400)

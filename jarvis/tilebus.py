@@ -332,6 +332,6 @@ def _lines_backwards(path: Any, block: int = 64 * 1024):
             rest = lines[0]
             for line in reversed(lines[1:]):
                 if line.strip():
-                    yield line.decode("utf-8", errors="replace")
+                    yield line.rstrip(b"\r").decode("utf-8", errors="replace")
         if rest.strip():
-            yield rest.decode("utf-8", errors="replace")
+            yield rest.rstrip(b"\r").decode("utf-8", errors="replace")
