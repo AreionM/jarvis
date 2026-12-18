@@ -360,6 +360,122 @@ pub fn notice_rect(m: &Monitor, logical: (f64, f64)) -> Rect {
     corner_rect(Corner::TopRight, w, h, m)
 }
 
+// -- free resize: forms, snapping, limits -----------------------------------------
+
+/// Height (logical px) where the pill forms give way to compact, and compact to full.
+const FORM_BOUNDS: [f64; 2] = [110.0, 440.0];
+/// Width (logical px) where a short tile is a mini pill rather than a pill.
+const PILL_WIDTH_BOUND: f64 = 230.0;
+/// A boundary has to be crossed by this much before the form changes, so it never flickers at the line.
+pub const FORM_HYSTERESIS: f64 = 10.0;
+/// While resizing, a size this close (logical px) to a preset sticks to it. Alt turns it off.
+pub const SIZE_SNAP: f64 = 12.0;
+/// Smallest size: the mini pill.
+pub const MIN_LOGICAL: (f64, f64) = (140.0, 32.0);
+/// Largest size, before the screen's own limit.
+pub const MAX_LOGICAL: (f64, f64) = (900.0, 1600.0);
+
+/// The floating forms, smallest first: a resize steps through them.
+pub const LADDER: [Layout; 4] = [Layout::MiniPill, Layout::Pill, Layout::Compact, Layout::Full];
+
+/// Which form a free-sized window (logical px) is, given the form it is now.
+/// A boundary is only crossed once the size is `FORM_HYSTERESIS` past it. A banner counts as compact.
+pub fn form_for(w: f64, h: f64, current: Layout) -> Layout {
+    let mut tier: usize = match current {
+        Layout::MiniPill | Layout::Pill => 0,
+        Layout::Full => 2,
+        _ => 1,
+    };
+    loop {
+        if tier < 2 && h >= FORM_BOUNDS[tier] + FORM_HYSTERESIS {
+            tier += 1;
+        } else if tier > 0 && h < FORM_BOUNDS[tier - 1] - FORM_HYSTERESIS {
+            tier -= 1;
+        } else {
+            break;
+        }
+    }
+    match tier {
+        2 => Layout::Full,
+        1 => Layout::Compact,
+        _ => {
+            let was_mini = current == Layout::MiniPill;
+            let bound = if was_mini {
+                PILL_WIDTH_BOUND + FORM_HYSTERESIS
+            } else {
+                PILL_WIDTH_BOUND - FORM_HYSTERESIS
+            };
+            // Coming from a taller form there is no history: use the plain boundary.
+            let from_pill_form = matches!(current, Layout::MiniPill | Layout::Pill);
+            let bound = if from_pill_form { bound } else { PILL_WIDTH_BOUND };
+            if w >= bound {
+                Layout::Pill
+            } else {
+                Layout::MiniPill
+            }
+        }
+    }
+}
+
+/// Presets a free resize sticks to, per axis (logical px).
+fn snap_values(axis_height: bool) -> Vec<f64> {
+    LADDER
+        .iter()
+        .map(|l| {
+            let (w, h) = l.logical_size();
+            if axis_height {
+                h
+            } else {
+                w
+            }
+        })
+        .collect()
+}
+
+/// Stick a size (logical px) to the nearest preset on each axis within `SIZE_SNAP`.
+pub fn snap_size(w: f64, h: f64) -> (f64, f64) {
+    fn one(v: f64, presets: Vec<f64>) -> f64 {
+        presets
+            .into_iter()
+            .filter(|p| (v - p).abs() <= SIZE_SNAP)
+            .min_by(|a, b| (v - a).abs().total_cmp(&(v - b).abs()))
+            .unwrap_or(v)
+    }
+    (one(w, snap_values(false)), one(h, snap_values(true)))
+}
+
+/// Smallest and largest window size (physical px) on a monitor: the mini pill up to the work area
+/// minus the margin (and never beyond `MAX_LOGICAL`).
+pub fn size_limits(m: &Monitor) -> ((u32, u32), (u32, u32)) {
+    let min = (px(MIN_LOGICAL.0, m.scale), px(MIN_LOGICAL.1, m.scale));
+    let margin = px(MARGIN, m.scale);
+    let max = (
+        px(MAX_LOGICAL.0, m.scale)
+            .min(m.work.w.saturating_sub(2 * margin))
+            .max(min.0),
+        px(MAX_LOGICAL.1, m.scale)
+            .min(m.work.h.saturating_sub(2 * margin))
+            .max(min.1),
+    );
+    (min, max)
+}
+
+/// A free size (logical px) clamped into the limits on `m`, as physical px.
+pub fn clamp_size(w: f64, h: f64, m: &Monitor) -> (u32, u32) {
+    let (min, max) = size_limits(m);
+    (
+        px(w, m.scale).clamp(min.0, max.0),
+        px(h, m.scale).clamp(min.1, max.1),
+    )
+}
+
+/// A remembered size for a form, in logical px (so it survives a change of scaling).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedSize {
+    pub w: f64,
+    pub h: f64,
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -557,5 +673,80 @@ pub mod tests {
         assert_eq!((n.w, n.h), (450, 500));
         assert_eq!(n.right(), ms[1].work.right() - 20);
         assert_eq!(n.y, 20);
+    }
+
+    #[test]
+    fn forms_follow_height_with_hysteresis() {
+        // Growing: compact until 10 past the line, then full; and not back until 10 under it.
+        assert_eq!(form_for(420.0, 445.0, Layout::Compact), Layout::Compact);
+        assert_eq!(form_for(420.0, 451.0, Layout::Compact), Layout::Full);
+        assert_eq!(form_for(420.0, 435.0, Layout::Full), Layout::Full);
+        assert_eq!(form_for(420.0, 429.0, Layout::Full), Layout::Compact);
+        // Pill <-> compact.
+        assert_eq!(form_for(320.0, 115.0, Layout::Pill), Layout::Pill);
+        assert_eq!(form_for(320.0, 121.0, Layout::Pill), Layout::Compact);
+        assert_eq!(form_for(320.0, 105.0, Layout::Compact), Layout::Compact);
+        assert_eq!(form_for(320.0, 99.0, Layout::Compact), Layout::Pill);
+        // Mini pill by width.
+        assert_eq!(form_for(200.0, 40.0, Layout::Pill), Layout::MiniPill);
+        assert_eq!(form_for(235.0, 40.0, Layout::MiniPill), Layout::MiniPill);
+        assert_eq!(form_for(241.0, 40.0, Layout::MiniPill), Layout::Pill);
+        // Several boundaries in one jump, and the presets map to themselves.
+        assert_eq!(form_for(420.0, 800.0, Layout::MiniPill), Layout::Full);
+        assert_eq!(form_for(140.0, 32.0, Layout::Full), Layout::MiniPill);
+        for l in LADDER {
+            let (w, h) = l.logical_size();
+            assert_eq!(form_for(w, h, l), l, "{l:?}");
+        }
+    }
+
+    #[test]
+    fn no_flicker_walking_across_every_boundary() {
+        // Sweep the height up and down in 1 px steps: the form may change at most once per boundary
+        // each way, never back and forth.
+        let mut form = Layout::MiniPill;
+        let mut changes = 0;
+        for h in 30..=900 {
+            let f = form_for(320.0, h as f64, form);
+            if f != form {
+                changes += 1;
+                form = f;
+            }
+        }
+        for h in (30..=900).rev() {
+            let f = form_for(320.0, h as f64, form);
+            if f != form {
+                changes += 1;
+                form = f;
+            }
+        }
+        // mini -> pill (the width is 320), pill -> compact -> full, then back down: 5 changes, none twice.
+        assert_eq!(changes, 5);
+    }
+
+    #[test]
+    fn sizes_snap_to_presets_within_twelve_pixels() {
+        assert_eq!(snap_size(428.0, 790.0), (420.0, 800.0));
+        assert_eq!(snap_size(300.0, 180.0), (300.0, 170.0));
+        assert_eq!(snap_size(330.0, 50.0), (320.0, 44.0));
+        assert_eq!(snap_size(380.0, 400.0), (380.0, 400.0));
+        // Nearest wins when two are close (44 and 32 are 12 apart).
+        assert_eq!(snap_size(150.0, 37.0), (140.0, 32.0));
+    }
+
+    #[test]
+    fn size_limits_follow_the_screen() {
+        let ms = two();
+        let ((min_w, min_h), (max_w, max_h)) = size_limits(&ms[0]);
+        assert_eq!((min_w, min_h), (140, 32));
+        assert_eq!((max_w, max_h), (900, 1392 - 32));
+        // Smaller screen: the work area wins. 125 %: limits scale.
+        let ((mw, _), (xw, xh)) = size_limits(&ms[1]);
+        assert_eq!(mw, 175);
+        assert_eq!((xw, xh), (1125, 1020 - 40));
+        let tiny = mon("T", 0, 0, 500, 400, 1.0, true);
+        assert_eq!(size_limits(&tiny).1 .0, 468);
+        assert_eq!(clamp_size(5000.0, 5000.0, &tiny), (468, 400 - 48 - 32));
+        assert_eq!(clamp_size(1.0, 1.0, &tiny), (140, 32));
     }
 }

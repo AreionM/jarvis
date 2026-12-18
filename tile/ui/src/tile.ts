@@ -5,6 +5,7 @@ import { Viz } from './viz';
 import { LogView } from './logview';
 import * as A from './actions';
 import { openMenu } from './menu';
+import { mountResizeGrips } from './resize';
 import { edgeFor } from './drag';
 import { lineFor, progressNow, viewState, wordFor, type AppState } from './state';
 import type { Layout } from './types';
@@ -19,6 +20,14 @@ function iconBtn(name: string, label: string, onClick: () => void, extra = ''): 
   return h('button', { class: `btn ${extra}`.trim(), attrs: { type: 'button', 'aria-label': label, title: label }, on: { click: onClick } }, icon(name));
 }
 
+/** Smaller / larger buttons for a form; the tooltips name where they go. */
+function sizeBtns(cur: Layout, ...which: Array<'down' | 'up'>): HTMLButtonElement[] {
+  return which.flatMap((w) => {
+    const to = A.stepTarget(cur, w === 'down' ? -1 : 1);
+    if (!to) return [];
+    return [iconBtn(w === 'down' ? 'minus' : 'expand', `${w === 'down' ? 'Smaller' : 'Larger'}: ${A.FORM_NAMES[to]}`, () => void A.setLayout(to))];
+  });
+}
 function art(size: '' | 's44' | 's64', mock: boolean) {
   const el = h('div', { class: `art ${size}`.trim(), attrs: { 'aria-hidden': 'true' } }, h('div', { class: 'sun' }), h('div', { class: 'sea' }));
   let img: HTMLImageElement | null = null;
@@ -114,7 +123,7 @@ const mkFull: Mk = (app) => {
   const link = statCell('link', 'VOICE LINK'); const cpu = statCell('cpu', 'CPU'); const gpu = statCell('gpu', 'GPU');
   const pinBtn = iconBtn('pin', 'Keep on top', () => void toggleTop(), '');
   const hdr = h('div', { class: 'hdr dragzone', attrs: { 'data-drag': '' } }, link.el, cpu.el, gpu.el, h('div', { class: 'sp' }), pinBtn,
-    iconBtn('console', 'Open console', () => void A.openConsole()), iconBtn('minus', 'Collapse to pill', () => void A.setLayout('pill')));
+    iconBtn('console', 'Open console', () => void A.openConsole()), ...sizeBtns('full', 'down'));
   const word = h('div', { class: 'word' }); const line = h('div', { class: 'sline' });
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
   const status = h('div', { class: 'status dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'top' }, h('div', { class: 'sp', text: 'JARVIS // STATUS' }), h('div', { text: 'SYS.01' })), word, line, vizEl);
@@ -188,7 +197,7 @@ const mkFull: Mk = (app) => {
 
 const mkCompact: Mk = (app) => {
   const word = h('div', { class: 'word' }); const line = h('div', { class: 'sline' });
-  const top = h('div', { class: 'c-top dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'grow' }, word, line), iconBtn('expand', 'Expand to full tile', () => void A.setLayout('full')));
+  const top = h('div', { class: 'c-top dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'grow' }, word, line), ...sizeBtns('compact', 'down', 'up'));
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
   const viz = new Viz(vizEl, 28);
   const a = art('s44', app.bridge.mock);
@@ -249,8 +258,7 @@ const mkBanner: Mk = (app) => {
 
 const mkPill: Mk = () => {
   const word = h('div', { class: 'pword' }); const song = h('div', { class: 'pill-song' });
-  const el = h('div', { class: 'tile layout-pill dragzone', attrs: { 'data-drag': '' } }, word, song, iconBtn('up', 'Expand', () => void A.setLayout('full')));
-  el.addEventListener('dblclick', (e) => { if (!(e.target as HTMLElement).closest('button')) void A.setLayout('full'); });
+  const el = h('div', { class: 'tile layout-pill dragzone', attrs: { 'data-drag': '' } }, word, song, ...sizeBtns('pill', 'down', 'up'));
   return {
     el,
     update(s) {
@@ -264,7 +272,6 @@ const mkPill: Mk = () => {
 const mkMini: Mk = () => {
   const word = h('div', { class: 'pword' });
   const el = h('div', { class: 'tile layout-mini_pill dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'dot' }), word);
-  el.addEventListener('dblclick', () => void A.setLayout('full'));
   return { el, update(s) { setText(word, wordFor(s)); } };
 };
 
@@ -322,6 +329,7 @@ export async function startTile(root: HTMLElement): Promise<App> {
   app.onTick(() => { if (app.active && view) view.update(app.store.state, true); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) view?.viz?.stop(); });
   mount(app.store.state);
+  mountResizeGrips(app);
   app.sync();
   return app;
 }
@@ -330,12 +338,29 @@ export async function startTile(root: HTMLElement): Promise<App> {
 function wireWindow(el: HTMLElement) {
   let edge: 'top' | 'bottom' | null = null;
   const stopPrev = () => { if (edge) { edge = null; void A.dockPreview(null); } };
+  let lastDown = 0; let lastX = 0; let lastY = 0;
   el.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     const t = e.target as HTMLElement;
     if (t.closest('button, input, select, textarea, a, .logbox, .fix') || !t.closest('[data-drag]')) return;
-    void A.startDrag();
+    // Double press on the dragging area: the full tile, and back. The window drag only starts once the mouse
+    // has moved a few pixels (below), so a plain click or double-click never enters Windows' drag loop,
+    // which would swallow the second press.
+    const now = performance.now();
+    if (now - lastDown < 400 && Math.abs(e.clientX - lastX) < 8 && Math.abs(e.clientY - lastY) < 8 && appRef) {
+      lastDown = 0;
+      void A.toggleFull(appRef.store.state.layout);
+      return;
+    }
+    lastDown = now; lastX = e.clientX; lastY = e.clientY;
+    const sx = e.screenX; const sy = e.screenY;
+    let started = false;
     const move = (m: MouseEvent) => {
+      if (!started) {
+        if (Math.hypot(m.screenX - sx, m.screenY - sy) < 4) return;
+        started = true;
+        void A.startDrag();
+      }
       const e2 = edgeFor(window.screenY + m.clientY, (screen as unknown as { availTop?: number }).availTop ?? 0, screen.availHeight);
       if (e2 !== edge) { edge = e2; void A.dockPreview(e2); }
     };

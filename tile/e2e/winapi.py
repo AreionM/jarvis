@@ -170,6 +170,38 @@ def drag(x0: int, y0: int, x1: int, y1: int, steps: int = 25, hold: bool = False
         _send(_mouse(LEFT_UP))
 
 
+def drag_path(points: list[tuple[float, float]], step_s: float = 0.02, hold: bool = False) -> None:
+    """Press at the first point, move through the rest, release (unless hold)."""
+    move(*points[0])
+    time.sleep(0.1)
+    _send(_mouse(LEFT_DOWN))
+    time.sleep(0.1)
+    for p in points[1:]:
+        move(*p)
+        time.sleep(step_s)
+    time.sleep(0.15)
+    if not hold:
+        _send(_mouse(LEFT_UP))
+
+
+def key_down(name: str) -> None:
+    _send(INPUT(1, _U(ki=KEYBDINPUT(VK[name], 0, 0, 0, 0))))
+
+
+def key_up(name: str) -> None:
+    _send(INPUT(1, _U(ki=KEYBDINPUT(VK[name], 0, 2, 0, 0))))
+
+
+def double_click(x: int, y: int) -> None:
+    move(x, y)
+    time.sleep(0.05)
+    for _ in range(2):
+        _send(_mouse(LEFT_DOWN))
+        time.sleep(0.03)
+        _send(_mouse(LEFT_UP))
+        time.sleep(0.05)
+
+
 def mouse_up() -> None:
     _send(_mouse(LEFT_UP))
 
@@ -232,3 +264,54 @@ def save_png(path: str, bgra: bytes, w: int, h: int) -> None:
 def shot(path: str, x: int, y: int, w: int, h: int, pad: int = 0) -> None:
     x, y, w, h = x - pad, y - pad, w + 2 * pad, h + 2 * pad
     save_png(path, grab(x, y, w, h), w, h)
+
+
+# ---- processes: CPU time and memory of the tile and the WebView2 processes under it ---------------
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ProcessID", wt.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wt.DWORD), ("cntThreads", wt.DWORD), ("th32ParentProcessID", wt.DWORD), ("pcPriClassBase", wt.LONG),
+                ("dwFlags", wt.DWORD), ("szExeFile", wt.WCHAR * 260)]
+
+
+class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+    _fields_ = [("cb", wt.DWORD), ("PageFaultCount", wt.DWORD), ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+
+
+def process_tree(root: int) -> list[int]:
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)
+    e = PROCESSENTRY32W()
+    e.dwSize = ctypes.sizeof(e)
+    parents: dict[int, list[int]] = {}
+    ok = k32.Process32FirstW(snap, ctypes.byref(e))
+    while ok:
+        parents.setdefault(e.th32ParentProcessID, []).append(e.th32ProcessID)
+        ok = k32.Process32NextW(snap, ctypes.byref(e))
+    k32.CloseHandle(snap)
+    out, todo = [], [root]
+    while todo:
+        p = todo.pop()
+        out.append(p)
+        todo += parents.get(p, [])
+    return out
+
+
+def usage(pids: list[int]) -> tuple[float, float]:
+    """(CPU seconds used so far, working set in MB) summed over the processes."""
+    cpu, mem = 0.0, 0
+    for pid in pids:
+        h = k32.OpenProcess(0x1000 | 0x0400 | 0x0010, False, pid)  # QUERY_LIMITED | QUERY | VM_READ
+        if not h:
+            continue
+        c, x, kt, ut = wt.FILETIME(), wt.FILETIME(), wt.FILETIME(), wt.FILETIME()
+        if k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(x), ctypes.byref(kt), ctypes.byref(ut)):
+            cpu += ((kt.dwHighDateTime << 32 | kt.dwLowDateTime) + (ut.dwHighDateTime << 32 | ut.dwLowDateTime)) / 1e7
+        pmc = PROCESS_MEMORY_COUNTERS()
+        pmc.cb = ctypes.sizeof(pmc)
+        if ctypes.WinDLL("psapi").GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
+            mem += pmc.WorkingSetSize
+        k32.CloseHandle(h)
+    return cpu, mem / 1048576

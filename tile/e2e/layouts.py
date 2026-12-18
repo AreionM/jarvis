@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -35,9 +35,11 @@ PORT = 9229
 LAYOUTS = ["full", "compact", "banner_top", "banner_bottom", "pill", "mini_pill"]
 SIZES = {"full": (420, 800), "compact": (320, 170), "banner_top": (1192, 96), "banner_bottom": (1192, 96),
          "pill": (320, 44), "mini_pill": (140, 32)}
-SETTINGS = Path(os.environ.get("LOCALAPPDATA", "")) / "Jarvis" / "tile-settings.json"
+# The tile runs with its own LOCALAPPDATA, so the real settings file and WebView2 profile are never touched.
+SANDBOX = OUT / "localappdata"
+SETTINGS = SANDBOX / "Jarvis" / "tile-settings.json"
 RESULTS: list[dict] = []
-MARGIN = 12  # geometry.rs MARGIN (logical)
+MARGIN = 16  # geometry.rs MARGIN (logical)
 
 
 def record(case: str, ok: bool | None, detail: str = "", **extra) -> None:
@@ -57,7 +59,8 @@ class Tile:
 
     # -- lifecycle ---------------------------------------------------------------------------
     def start(self) -> None:
-        env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}")
+        SANDBOX.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}", LOCALAPPDATA=str(SANDBOX))
         self.proc = subprocess.Popen([str(self.exe)], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
         assert self.proc.stdin
@@ -554,6 +557,320 @@ def case_window_flags(t: Tile) -> None:
     record("C10/D11 topmost, tool window (no taskbar/Alt+Tab), cannot maximize or minimize", not bad, "; ".join(bad) if bad else "ok", failures=bad)
 
 
+# -- free resize --------------------------------------------------------------------------------
+
+
+def park(t: Tile, layout: str, dx: int = 0, dy: int = 0) -> dict:
+    """Put the tile in `layout` at its preset size, away from the screen edges, so every drag has room."""
+    t.set_layout(layout, 0.4)
+    i = t.info()
+    mon = monitor_of(i, W.monitors())
+    s = i["dpi"] / 96
+    pw, ph = round(SIZES[layout][0] * s), round(SIZES[layout][1] * s)
+    wx, wy, ww, wh = mon["work"]
+    x = wx + (ww - pw) // 2 + dx
+    y = wy + (wh - ph) // 2 + dy
+    W.u32.SetWindowPos(t.hwnd, 0, x, y, pw, ph, 0x0004 | 0x0010)  # NOZORDER | NOACTIVATE
+    time.sleep(0.9)  # long enough for the shell to settle and save
+    return t.info()
+
+
+GRIP = 4  # px inside the edge: well within the 8 px grips
+
+HANDLES = {  # name: (grabs left, right, top, bottom)
+    "east": (0, 1, 0, 0), "west": (1, 0, 0, 0), "north": (0, 0, 1, 0), "south": (0, 0, 0, 1),
+    "northeast": (0, 1, 1, 0), "northwest": (1, 0, 1, 0), "southeast": (0, 1, 0, 1), "southwest": (1, 0, 0, 1),
+}
+
+
+def grip_point(i: dict, handle: str) -> tuple[int, int]:
+    lft, r, tp, b = HANDLES[handle]
+    s = i["dpi"] / 96
+    g = int(GRIP * s)
+    x = i["x"] + g if lft else i["x"] + i["w"] - g if r else i["x"] + i["w"] // 2
+    y = i["y"] + g if tp else i["y"] + i["h"] - g if b else i["y"] + i["h"] // 2
+    return x, y
+
+
+def case_resize_edges(t: Tile) -> None:
+    """Every edge and corner, growing and shrinking: the grabbed edges follow the mouse, the others stay."""
+    bad: list[str] = []
+    for handle, (lft, r, tp, b) in HANDLES.items():
+        for dx, dy in ((60, 45), (-50, -35)):
+            i0 = park(t, "compact")
+            gx, gy = grip_point(i0, handle)
+            sx, sy = (1 if r else -1 if lft else 0), (1 if b else -1 if tp else 0)
+            tx, ty = gx + sx * abs(dx) * (1 if dx > 0 else -1), gy + sy * abs(dy) * (1 if dy > 0 else -1)
+            W.drag(gx, gy, tx, ty, steps=20)
+            time.sleep(0.6)
+            i1 = t.info()
+            exp_dw = (tx - gx) * sx
+            exp_dh = (ty - gy) * sy
+            if abs((i1["w"] - i0["w"]) - exp_dw) > 3 or abs((i1["h"] - i0["h"]) - exp_dh) > 3:
+                bad.append(f"{handle} {dx:+d},{dy:+d}: size {i0['w']}x{i0['h']} -> {i1['w']}x{i1['h']}, expected change {exp_dw},{exp_dh}")
+            # the edges that were not grabbed stay put
+            if not lft and abs(i1["x"] - i0["x"]) > 2:
+                bad.append(f"{handle}: left edge moved {i0['x']} -> {i1['x']}")
+            if not tp and abs(i1["y"] - i0["y"]) > 2:
+                bad.append(f"{handle}: top edge moved {i0['y']} -> {i1['y']}")
+            f = t.page_fit()
+            if f["sw"] > f["iw"] + 1 or f["sh"] > f["ih"] + 1:
+                bad.append(f"{handle} {dx:+d}: content overflows {f['sw']}x{f['sh']} in {f['iw']}x{f['ih']}")
+            if t.any_menu():
+                bad.append(f"{handle}: a menu appeared")
+    record("R1 all 8 edges and corners resize with the real mouse, both ways, without moving the other edges", not bad, "; ".join(bad[:5]) if bad else "16 drags", failures=bad)
+
+
+def case_resize_forms(t: Tile) -> None:
+    """Walk the bottom edge across both thresholds up and down: one change per boundary, with hysteresis."""
+    bad: list[str] = []
+    i = park(t, "compact")
+    s = i["dpi"] / 96
+    gx, gy = grip_point(i, "south")
+    h0 = i["h"]
+
+    def walk(h_from: int, h_to: int) -> list[tuple[int, str]]:
+        seen: list[tuple[int, str]] = []
+        step = 3 if h_to > h_from else -3
+        pts = [(gx, gy + (h - h0)) for h in range(h_from, h_to + step, step)]
+        W.drag_path(pts[:1], hold=True)
+        for p in pts[1:]:
+            W.move(*p)
+            time.sleep(0.03)
+            j = t.info()
+            seen.append((round(j["h"] / s), t.layout()))
+        W.mouse_up()
+        time.sleep(0.5)
+        return seen
+
+    up = walk(h0, int(520 * s))
+    changes_up = [(h, lft) for (h, lft), (_, prev) in zip(up[1:], up[:-1], strict=False) if lft != prev]
+    j = t.info()
+    gx, gy = grip_point(j, "south")
+    h0 = j["h"]
+    down = walk(h0, int(60 * s))
+    changes_down = [(h, lft) for (h, lft), (_, prev) in zip(down[1:], down[:-1], strict=False) if lft != prev]
+    t.shot("resize-forms-end")
+    if [lft for _, lft in changes_up] != ["full"]:
+        bad.append(f"growing 170->520: changes {changes_up}")
+    elif not 446 <= changes_up[0][0] <= 460:
+        bad.append(f"compact->full at height {changes_up[0][0]}, expected about 450")
+    if [lft for _, lft in changes_down] != ["compact", "pill"]:
+        bad.append(f"shrinking 520->60: changes {changes_down}")
+    else:
+        if not 425 <= changes_down[0][0] <= 434:
+            bad.append(f"full->compact at height {changes_down[0][0]}, expected about 430")
+        if not 94 <= changes_down[1][0] <= 100:
+            bad.append(f"compact->pill at height {changes_down[1][0]}, expected about 100")
+    record("R2 the form follows the height with hysteresis (compact/full at ~450 up, ~430 down; pill at ~100)", not bad, "; ".join(bad) if bad else f"up {changes_up}, down {changes_down}", failures=bad)
+
+
+def case_resize_width_forms(t: Tile) -> None:
+    """Pill <-> mini pill by width."""
+    bad = []
+    i = park(t, "pill")
+    s = i["dpi"] / 96
+    gx, gy = grip_point(i, "east")
+    w0 = i["w"]
+    seen = []
+    pts = [(gx - d, gy) for d in range(0, int(w0 - 120 * s), 4)]
+    W.drag_path(pts[:1], hold=True)
+    for p in pts[1:]:
+        W.move(*p)
+        time.sleep(0.03)
+        seen.append((round(t.info()["w"] / s), t.layout()))
+    W.mouse_up()
+    time.sleep(0.5)
+    ch = [(w, lft) for (w, lft), (_, pv) in zip(seen[1:], seen[:-1], strict=False) if lft != pv]
+    if [lft for _, lft in ch] != ["mini_pill"] or not 216 <= ch[0][0] <= 232:
+        bad.append(f"pill narrowing 320->140: changes {ch}")
+    record("R2 pill becomes mini pill below about 220 wide", not bad, "; ".join(bad) if bad else str(ch), failures=bad)
+
+
+def case_resize_snap(t: Tile) -> None:
+    """Near a preset the size sticks (also while holding); Alt resizes freely."""
+    bad = []
+    i = park(t, "full")
+    s = i["dpi"] / 96
+    gx, gy = grip_point(i, "east")
+    W.drag_path([(gx, gy), (gx + int(8 * s), gy)], hold=True)
+    during = t.info()["w"]
+    W.mouse_up()
+    time.sleep(0.5)
+    after = t.info()["w"]
+    if abs(during - 420 * s) > 1 or abs(after - 420 * s) > 1:
+        bad.append(f"+8 px near the 420 preset: during {during}, after {after} (expected {round(420 * s)})")
+    i = park(t, "full")
+    gx, gy = grip_point(i, "east")
+    W.key_down("alt")
+    W.drag_path([(gx, gy), (gx + int(8 * s), gy)])
+    W.key_up("alt")
+    time.sleep(0.5)
+    free = t.info()["w"]
+    if abs(free - (420 * s + 8 * s)) > 2:
+        bad.append(f"with Alt the width should be free (428), got {free}")
+    # away from any preset nothing snaps
+    i = park(t, "full")
+    gx, gy = grip_point(i, "east")
+    W.drag(gx, gy, gx + int(40 * s), gy)
+    time.sleep(0.5)
+    w = t.info()["w"]
+    if abs(w - 460 * s) > 2:
+        bad.append(f"+40 px (no preset near) should give 460, got {w}")
+    record("R3 sizes stick to presets within 12 px, Alt resizes freely, nothing snaps elsewhere", not bad, "; ".join(bad) if bad else "ok", failures=bad)
+
+
+def case_resize_limits(t: Tile) -> None:
+    bad = []
+    mons = W.monitors()
+    i = park(t, "compact")
+    mon = monitor_of(i, mons)
+    s = i["dpi"] / 96
+    gx, gy = grip_point(i, "southeast")
+    W.drag(gx, gy, gx + 3000, gy + 3000, steps=40)
+    time.sleep(1.4)  # resize ends, then the tile is pulled back fully onto the screen
+    j = t.info()
+    max_w = min(900 * s, mon["work"][2] - 2 * 16 * s)
+    max_h = min(1600 * s, mon["work"][3] - 2 * 16 * s)
+    if j["w"] > max_w + 1 or j["h"] > max_h + 1:
+        bad.append(f"grew past the limit: {j['w']}x{j['h']} (max {round(max_w)}x{round(max_h)})")
+    if not inside(j, mon["bounds"]):
+        bad.append(f"grew off the screen: {j}")
+    gx, gy = grip_point(j, "southeast")
+    W.drag(gx, gy, gx - 3000, gy - 3000, steps=40)
+    time.sleep(0.6)
+    k = t.info()
+    if k["w"] < 140 * s - 1 or k["h"] < 32 * s - 1:
+        bad.append(f"shrank below the mini pill: {k['w']}x{k['h']}")
+    if k["w"] > 140 * s + 2 or k["h"] > 32 * s + 2:
+        bad.append(f"shrinking all the way should stop at the minimum 140x32, got {k['w']}x{k['h']}")
+    if t.layout() != "mini_pill":
+        bad.append(f"at the minimum the form should be mini_pill, got {t.layout()}")
+    record("R4 size is limited: mini pill at the smallest, work area (and 900x1600) at the largest", not bad, "; ".join(bad) if bad else f"max {j['w']}x{j['h']}, min {k['w']}x{k['h']}", failures=bad)
+
+
+def case_resize_memory(t: Tile) -> None:
+    bad = []
+    i = park(t, "full")
+    s = i["dpi"] / 96
+    gx, gy = grip_point(i, "southeast")
+    W.drag(gx, gy, gx + int(50 * s), gy - int(63 * s))  # 470 x 737: far from every preset
+    time.sleep(1.0)
+    a = t.info()
+    t.set_layout("compact", 0.5)
+    t.set_layout("full", 0.5)
+    b = t.info()
+    if (b["w"], b["h"]) != (a["w"], a["h"]):
+        bad.append(f"full came back {b['w']}x{b['h']} after compact, was {a['w']}x{a['h']}")
+    t.stop()
+    time.sleep(1.0)
+    t.start()
+    t.set_layout("compact", 0.5)
+    t.set_layout("full", 0.5)
+    c = t.info()
+    if (c["w"], c["h"]) != (a["w"], a["h"]):
+        bad.append(f"after a restart full is {c['w']}x{c['h']}, was {a['w']}x{a['h']}")
+    record("R5 each form's size is remembered (switching forms and after a restart)", not bad, "; ".join(bad) if bad else f"{a['w']}x{a['h']}", failures=bad)
+
+
+def case_size_buttons(t: Tile) -> None:
+    bad = []
+
+    def press(label_start: str) -> str | None:
+        r = t.cdp.eval("""(p=>{const b=[...document.querySelectorAll('button')].find(e=>(e.getAttribute('aria-label')||'').startsWith(p)); if(!b) return null; const r=b.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2,label:b.getAttribute('aria-label')}})(""" + json.dumps(label_start) + ")")
+        if not r:
+            return None
+        i = t.info()
+        sc = i["dpi"] / 96
+        W.click(int(i["x"] + r["x"] * sc), int(i["y"] + r["y"] * sc))
+        time.sleep(0.6)
+        return r["label"]
+
+    t.set_layout("full", 0.5)
+    walk_down = [("full", "compact", "Smaller: compact"), ("compact", "pill", "Smaller: pill"), ("pill", "mini_pill", "Smaller: mini pill")]
+    for frm, to, label in walk_down:
+        got = press("Smaller")
+        if got != label or t.layout() != to:
+            bad.append(f"{frm}: Smaller button label {got!r}, layout {t.layout()} (want {label!r} -> {to})")
+    walk_up = [("mini_pill", "pill", "Larger: pill"), ("pill", "compact", "Larger: compact"), ("compact", "full", "Larger: full tile")]
+    t.set_layout("mini_pill", 0.5)
+    # the mini pill has no buttons: double-click goes to full and back
+    i = t.info()
+    W.double_click(i["x"] + i["w"] // 2, i["y"] + i["h"] // 2)
+    time.sleep(0.7)
+    if t.layout() != "full":
+        bad.append(f"double-click on the mini pill gave {t.layout()}, expected full")
+    i = t.info()
+    gx, gy = header_point(t)
+    W.double_click(gx, gy)
+    time.sleep(0.7)
+    if t.layout() != "mini_pill":
+        bad.append(f"double-click on the full header should go back to mini_pill, got {t.layout()}")
+    t.set_layout("pill", 0.5)
+    for frm, to, label in walk_up[1:]:
+        got = press("Larger")
+        if got != label or t.layout() != to:
+            bad.append(f"{frm}: Larger button label {got!r}, layout {t.layout()} (want {label!r} -> {to})")
+    record("R6 smaller/larger buttons step one form and name their target; double-click toggles full", not bad, "; ".join(bad) if bad else "ok", failures=bad)
+
+
+def case_resources(t: Tile) -> None:
+    """CPU while idle, while dragging, and no growth after 100 layout switches and 30 menu opens."""
+    bad: list[str] = []
+    pids = lambda: W.process_tree(t.proc.pid)  # noqa: E731
+
+    def cpu_pct(seconds: float, action=None) -> float:
+        c0, _ = W.usage(pids())
+        t0 = time.time()
+        if action:
+            action()
+        rest = seconds - (time.time() - t0)
+        if rest > 0:
+            time.sleep(rest)
+        c1, _ = W.usage(pids())
+        return 100 * (c1 - c0) / (time.time() - t0)
+
+    def heap_mb() -> float:
+        t.cdp.call("HeapProfiler.collectGarbage")
+        return t.cdp.call("Runtime.getHeapUsage")["usedSize"] / 1048576
+
+    park(t, "full")
+    time.sleep(2)
+    idle0 = cpu_pct(4)
+    heap0 = heap_mb()
+    _, mem0 = W.usage(pids())
+    order = ["pill", "full", "compact", "mini_pill", "full", "banner_top", "compact", "banner_bottom", "pill", "full"]
+    for n in range(100):
+        t.cdp.eval(f"window.__TAURI__.core.invoke('set_layout', {{layout: {json.dumps(order[n % len(order)])}}})", await_promise=False)
+        time.sleep(0.12)
+    park(t, "full")
+    for _n in range(30):
+        i = t.info()
+        W.click(i["x"] + i["w"] // 2, i["y"] + i["h"] // 2, right=True)
+        time.sleep(0.5)
+        W.key("esc")
+        time.sleep(0.25)
+    time.sleep(6)  # let WebView2 trim and settle
+    idle1 = min(cpu_pct(4), cpu_pct(4))  # best of two quiet windows: a stray background task is not a leak
+    heap1 = heap_mb()
+    _, mem1 = W.usage(pids())
+    i = park(t, "full")
+    gx, gy = grip_point(i, "southeast")
+    pts = [(gx + int(120 * math.sin(k / 6)), gy + int(100 * math.sin(k / 9))) for k in range(150)]
+    drag_cpu = cpu_pct(4.5, lambda: W.drag_path(pts, step_s=0.03))
+    if idle1 > 2.0:
+        bad.append(f"idle CPU {idle1:.1f}% of a core after the switches (budget 2%)")
+    if heap1 - heap0 > 3.0:
+        bad.append(f"JS heap grew {heap1 - heap0:.1f} MB (budget 3 MB)")
+    if mem1 - mem0 > 80:
+        bad.append(f"working set grew {mem1 - mem0:.0f} MB (budget 80 MB)")
+    if drag_cpu > 60:
+        bad.append(f"CPU while resizing {drag_cpu:.0f}% of a core (budget 60%)")
+    record("E17 no growth after 100 switches and 30 menu opens; idle CPU near zero", not bad,
+           "; ".join(bad) if bad else f"idle {idle0:.1f}% -> {idle1:.1f}%, heap {heap0:.1f} -> {heap1:.1f} MB, memory {mem0:.0f} -> {mem1:.0f} MB, resizing {drag_cpu:.0f}%",
+           failures=bad)
+
+
 def case_console_clean(t: Tile) -> None:
     t.console()
     record("E19 no JS errors during the run", not t.console_errors, "; ".join(t.console_errors[:3]) if t.console_errors else "no errors", errors=t.console_errors[:20])
@@ -563,6 +880,9 @@ CASES = {
     "pairs": case_layout_pairs, "flash": case_no_flash, "rapid": case_rapid, "anchor": case_anchor,
     "menu": case_menu, "menuclose": case_menu_close_paths, "menuchoice": case_menu_choice,
     "drag": case_drag_dock, "headeronly": case_header_only, "flags": case_window_flags,
+    "redges": case_resize_edges, "rforms": case_resize_forms, "rwidth": case_resize_width_forms,
+    "rsnap": case_resize_snap, "rlimits": case_resize_limits, "rmemory": case_resize_memory, "rbuttons": case_size_buttons,
+    "resources": case_resources,
     "memory": case_memory, "gonemonitor": case_gone_monitor, "corrupt": case_corrupt_settings,
 }
 
@@ -583,11 +903,8 @@ def main() -> int:
     a = ap.parse_args()
     stop_jarvis()
     OUT.mkdir(parents=True, exist_ok=True)
-    backup = None
     if SETTINGS.exists():
-        backup = OUT / "tile-settings.backup.json"
-        shutil.copy2(SETTINGS, backup)
-        SETTINGS.unlink()  # start from defaults
+        SETTINGS.unlink()  # every run starts from the defaults
     t = Tile(Path(a.exe))
     try:
         t.start()
@@ -602,11 +919,7 @@ def main() -> int:
     finally:
         if not a.keep_open:
             t.stop()
-        time.sleep(0.5)
-        if backup and backup.exists():
-            shutil.copy2(backup, SETTINGS)
-        elif SETTINGS.exists() and backup is None:
-            SETTINGS.unlink()
+
     (OUT / "results.json").write_text(json.dumps(RESULTS, indent=1), encoding="utf8")
     lines = [f"# Tile e2e results ({time.strftime('%Y-%m-%d %H:%M')})", ""]
     lines += [f"- **{r['status']}** {r['case']}: {r['detail']}" for r in RESULTS]

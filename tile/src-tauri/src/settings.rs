@@ -4,7 +4,7 @@
 //! ever go here. A missing or broken file means defaults; unknown fields
 //! are ignored so older and newer tiles can share the file.
 
-use crate::geometry::{Layout, SavedPos};
+use crate::geometry::{Layout, SavedPos, SavedSize};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -53,6 +53,8 @@ pub struct TileSettings {
     pub positions: BTreeMap<String, SavedPos>,
     /// The last non-banner layout, used when a banner is dragged off its edge.
     pub last_floating: Layout,
+    /// Per-form sizes (logical px) by `form@monitor`, from free resizing.
+    pub sizes: BTreeMap<String, SavedSize>,
 }
 
 impl Default for TileSettings {
@@ -68,6 +70,7 @@ impl Default for TileSettings {
             remember_position: true,
             positions: BTreeMap::new(),
             last_floating: Layout::Full,
+            sizes: BTreeMap::new(),
         }
     }
 }
@@ -91,6 +94,7 @@ impl TileSettings {
         if let Some(o) = v.as_object_mut() {
             o.remove("positions");
             o.remove("last_floating");
+            o.remove("sizes");
         }
         v
     }
@@ -120,6 +124,7 @@ impl TileSettings {
                 self.remember_position = parse(key, value)?;
                 if !self.remember_position {
                     self.positions.clear();
+                    self.sizes.clear();
                 }
             }
             _ => return Err(format!("Unknown tile setting: {key}")),
@@ -132,6 +137,24 @@ impl TileSettings {
             return None;
         }
         self.positions.get(layout.as_str())
+    }
+
+    fn size_key(layout: Layout, monitor: &str) -> String {
+        format!("{}@{}", layout.as_str(), monitor)
+    }
+
+    /// The size the user gave this form on this monitor, if remembered (logical px).
+    pub fn size(&self, layout: Layout, monitor: &str) -> Option<SavedSize> {
+        if !self.remember_position || layout.is_banner() {
+            return None;
+        }
+        self.sizes.get(&Self::size_key(layout, monitor)).copied()
+    }
+
+    pub fn save_size(&mut self, layout: Layout, monitor: &str, size: SavedSize) {
+        if self.remember_position && !layout.is_banner() {
+            self.sizes.insert(Self::size_key(layout, monitor), size);
+        }
     }
 
     pub fn save_position(&mut self, layout: Layout, pos: SavedPos) {

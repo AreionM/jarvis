@@ -16,6 +16,8 @@ function entries(app: App, topOn: boolean, toggleTop: () => Promise<void>): Entr
   const muted = s.jarvis.state === 'muted';
   return [
     { label: 'Layout', sub: LAYOUTS.map((l) => ({ label: LAYOUT_NAMES[l], radio: true, checked: l === s.layout, run: () => void A.setLayout(l) })) },
+    ...(A.stepTarget(s.layout, 1) ? [{ label: `Larger: ${A.FORM_NAMES[A.stepTarget(s.layout, 1)!]}`, run: () => void A.stepLayout(s.layout, 1) }] : []),
+    ...(A.stepTarget(s.layout, -1) ? [{ label: `Smaller: ${A.FORM_NAMES[A.stepTarget(s.layout, -1)!]}`, run: () => void A.stepLayout(s.layout, -1) }] : []),
     { label: 'Always on top', checked: topOn, run: () => void toggleTop() },
     { label: 'Open console', run: () => void A.openConsole() },
     { label: muted ? 'Listen again' : 'Mute listening', run: () => void A.muteListening(!muted) },

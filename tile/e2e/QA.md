@@ -60,3 +60,23 @@ another Windows version). The latest results are in `logs/tile-e2e/summary.md`
     switches and 100 menu opens.
 18. Keyboard and accessibility: the menu is fully usable by keyboard; focus is visible; Escape always gets out.
 19. No JS console errors or Rust panics during the whole run.
+
+## F. Free resize (added with v1.3.2)
+
+20. Every edge and corner resizes with real mouse input, growing and shrinking, and the edges that were not
+    grabbed stay put (16 drags). **AUTO** (R1)
+21. The form follows the size with hysteresis: compact/full at about 450 going up and 430 going down, pill at about
+    100, mini pill below about 220 wide; exactly one change per boundary on a slow 3 px walk both ways. **AUTO** (R2)
+22. Sizes within 12 px of a preset stick to it, also while the button is held; Alt resizes freely; nothing snaps
+    elsewhere. **AUTO** (R3)
+23. Limits: shrinking stops at the mini pill (140 x 32, despite Windows' own 39 px floor); growing stops at the
+    work area / 900 x 1600; after a resize the tile is fully on screen. **AUTO** (R4)
+24. Each form's size is remembered when switching forms and after a restart. **AUTO** (R5); per monitor and across
+    scaling changes: **MANUAL** (needs a second monitor / another DPI)
+25. Smaller / larger buttons step one form and their tooltips name the target; a double press on the header
+    toggles full and back (and a click or double-click never starts a window drag). **AUTO** (R6)
+26. No white flash or stale frame during live resize; animation feel; reduced-motion: **MANUAL** (watch it; the
+    page background is transparent and relayout is CSS-only, so there is no JS size loop)
+27. CPU while resizing stays low (about 35-55 % of one core while dragging continuously for 4.5 s; idle 0-0.4 %
+    after 100 switches). **AUTO** (E17)
+28. Resizing across monitors of different scaling, and the grips at 125 / 150 %: **MANUAL**

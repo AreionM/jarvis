@@ -70,3 +70,24 @@ on Linux against the real `tilebus.py`; none of this has run on Windows yet.
    main screen doesn't pause it.
 8. Resources: idle CPU near 0 % (Task Manager, all `msedgewebview2` children
    plus `jarvis-tile`), RAM under ~120 MB visible and lower when paused.
+
+## Automated checks
+
+`tile/e2e/` drives the real exe with real mouse and keyboard input (see `tile/e2e/README.md` and
+`tile/e2e/QA.md`): `uv run python tile/e2e/layouts.py` with Jarvis stopped. It covers layout switching, the
+right-click menu, drag and dock, free resizing (every edge and corner, thresholds, snap, limits, memory),
+settings recovery and resource use. Still manual: a second monitor, other DPI settings, Windows 10,
+exclusive full-screen games, sleep/resume, explorer restart.
+
+## Windows details worth knowing
+
+- Tauri puts a child window with its own resize strips over an undecorated resizable window; its north-east and
+  south-west corners resize one axis only and it takes presses before the page. The shell removes it
+  (`winplat::remove_native_resize_borders`); the page's grips (`ui/src/resize.ts`) call `start_resize`.
+- tao's `drag_resize_window` passes a pointer where Windows wants the cursor position, hence `begin_resize`.
+- A native menu or Windows' resize/move loop runs on the UI thread and nothing that waits for it can proceed:
+  pause checks, layout handlers and events for the page run off the async workers (blocking pool, own emit
+  thread), otherwise the Jarvis link stalls. Never reposition the window while Windows' resize loop is
+  active (`winplat::in_size_move`): it puts its own rectangle back on release.
+- Windows will not size a window below about 39 px tall; `WM_SIZING` snaps to the mini pill when a drag
+  reaches that floor.

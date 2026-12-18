@@ -76,6 +76,7 @@ Additions agreed after the first build, binding from now on:
 - `tile` event actions: `toggle`, `show`, `hide`, `{action: "layout", layout}`.
 - Shell -> UI events: `dock_preview {edge, screen}`, `tile_settings` after a change.
 - UI -> shell commands: `shell_state` -> `{layout, screen, paused, link_up}`, `bus_backlog`, `screens` -> `[{name, label, primary, has_tile}]`, `notice_ready`, `notice_idle`, `notice_size {width, height}`, `open_console(tab?)` (settings live in the console's Settings tab). `show_notice` is gone.
+- Free resize (v1.3.2): the page's grips call the shell command `start_resize {edge}` (West, East, North, NorthWest, NorthEast, South, SouthWest, SouthEast); the shell changes `layout` itself as the size crosses a form boundary and emits the usual `layout` event. `tile-settings.json` gains `sizes` (`"form@monitor"` -> `{w, h}` logical px); `tile_settings` does not return it.
 - Tile settings add `notice_screen` (monitor device name; null = first non-primary screen).
 - Album art: Jarvis downloads it (Spotify's image host only, 200 KB max) and sends it as a `data:` URL in `art_url`, so the tile loads nothing from the internet.
 - Levels (v1.3.1, `jarvis/levels.py`): while the tile wants them, Jarvis sends `level` bands from the microphone while you give a command (one per 80 ms mic frame) and from its own voice while it answers (`LevelFeed` follows the playback clock, so bars move with the words; it sends all zeros when the reply ends). 12 log-spaced bands, 80 Hz to 8 kHz, -60 to -12 dB mapped to 0..1.

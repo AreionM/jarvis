@@ -127,6 +127,146 @@ mod imp {
         }
     }
 
+
+    // -- resizing: limits and snapping -------------------------------------------------
+
+    use crate::geometry::{self, Rect};
+    use std::sync::Mutex;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_MENU};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{MINMAXINFO, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_NCHITTEST, WM_SIZING};
+
+    /// True while Windows is in its own move/size loop for the tile (between a press on an edge and the
+    /// release). Nothing may reposition the window then: the loop would put its own rectangle back.
+    static IN_SIZE_MOVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    pub fn in_size_move() -> bool {
+        IN_SIZE_MOVE.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Set when the tile is a docked banner: its size is then fixed (physical px).
+    static BANNER_LOCK: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+
+    pub fn set_banner_lock(size: Option<(u32, u32)>) {
+        *BANNER_LOCK.lock().unwrap_or_else(|e| e.into_inner()) = size;
+    }
+
+    fn monitor_of(hwnd: HWND) -> Option<Monitor> {
+        unsafe {
+            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(hmon, &mut info).as_bool() {
+                return None;
+            }
+            let r = |r: RECT| Rect::new(r.left, r.top, (r.right - r.left) as u32, (r.bottom - r.top) as u32);
+            Some(Monitor {
+                name: String::new(),
+                bounds: r(info.rcMonitor),
+                work: r(info.rcWork),
+                scale: GetDpiForWindow(hwnd).max(96) as f64 / 96.0,
+                primary: false,
+            })
+        }
+    }
+
+    unsafe extern "system" fn sizing_proc(
+        hwnd: HWND,
+        msg: u32,
+        wp: windows::Win32::Foundation::WPARAM,
+        lp: windows::Win32::Foundation::LPARAM,
+        _id: usize,
+        _data: usize,
+    ) -> windows::Win32::Foundation::LRESULT {
+        use windows::Win32::Foundation::LRESULT;
+        let lock = *BANNER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        match msg {
+            // The page's own grips do the resizing. tao would also treat a thin strip along the edge as a
+            // resize border, with the north-east and south-west corners wrong, and that strip takes mouse
+            // presses before the page sees them. Nothing is a border here: it is all client area.
+            WM_NCHITTEST => LRESULT(1),
+            WM_ENTERSIZEMOVE => {
+                IN_SIZE_MOVE.store(true, std::sync::atomic::Ordering::SeqCst);
+                DefSubclassProc(hwnd, msg, wp, lp)
+            }
+            WM_EXITSIZEMOVE => {
+                IN_SIZE_MOVE.store(false, std::sync::atomic::Ordering::SeqCst);
+                DefSubclassProc(hwnd, msg, wp, lp)
+            }
+            WM_GETMINMAXINFO => {
+                let r = DefSubclassProc(hwnd, msg, wp, lp);
+                if let (Some(m), true) = (monitor_of(hwnd), lp.0 != 0) {
+                    let mmi = &mut *(lp.0 as *mut MINMAXINFO);
+                    let ((min_w, min_h), (max_w, max_h)) = match lock {
+                        Some((w, h)) => ((w, h), (w, h)),
+                        None => geometry::size_limits(&m),
+                    };
+                    mmi.ptMinTrackSize.x = min_w as i32;
+                    mmi.ptMinTrackSize.y = min_h as i32;
+                    mmi.ptMaxTrackSize.x = max_w as i32;
+                    mmi.ptMaxTrackSize.y = max_h as i32;
+                }
+                r
+            }
+            // Magnetic sizes: while an edge is dragged, a size near a preset sticks to it
+            // (hold Alt to resize freely).
+            WM_SIZING if lock.is_none() && lp.0 != 0 && GetKeyState(VK_MENU.0 as i32) >= 0 => {
+                let rect = &mut *(lp.0 as *mut RECT);
+                let scale = GetDpiForWindow(hwnd).max(96) as f64 / 96.0;
+                let (w, h) = (
+                    (rect.right - rect.left) as f64 / scale,
+                    (rect.bottom - rect.top) as f64 / scale,
+                );
+                let (mut sw, mut sh) = geometry::snap_size(w, h);
+                // Windows will not size below its own minimum (about 39 px tall); a drag that has
+                // reached it means "as small as possible", not "snap to the pill's 44".
+                let sys_min = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                    windows::Win32::UI::WindowsAndMessaging::SM_CYMINTRACK,
+                ) as f64
+                    / scale;
+                if h <= sys_min + 0.5 {
+                    sh = geometry::MIN_LOGICAL.1;
+                }
+                let sys_min_w = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                    windows::Win32::UI::WindowsAndMessaging::SM_CXMINTRACK,
+                ) as f64
+                    / scale;
+                if w <= sys_min_w + 0.5 {
+                    sw = geometry::MIN_LOGICAL.0.max(sw.min(w));
+                }
+                let (pw, ph) = ((sw * scale).round() as i32, (sh * scale).round() as i32);
+                // wParam says which edge or corner moves; the opposite one stays put.
+                let edge = wp.0 as u32;
+                let left = matches!(edge, 1 | 4 | 7);
+                let right = matches!(edge, 2 | 5 | 8);
+                let top = matches!(edge, 3 | 4 | 5);
+                let bottom = matches!(edge, 6 | 7 | 8);
+                if left {
+                    rect.left = rect.right - pw;
+                } else if right {
+                    rect.right = rect.left + pw;
+                }
+                if top {
+                    rect.top = rect.bottom - ph;
+                } else if bottom {
+                    rect.bottom = rect.top + ph;
+                }
+                LRESULT(1)
+            }
+            _ => DefSubclassProc(hwnd, msg, wp, lp),
+        }
+    }
+
+    /// Minimum and maximum size, and magnetic snapping, for the tile's own resizing.
+    pub fn install_sizing(hwnd: HWND) {
+        unsafe {
+            let _ = SetWindowSubclass(hwnd, Some(sizing_proc), 0x4A56, 0);
+        }
+    }
+
     /// Make a window a non-activating tool window (no taskbar button, never
     /// takes focus). Call before the first show.
     pub fn make_noactivate(hwnd: HWND) {
@@ -134,6 +274,49 @@ mod imp {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let add = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | add);
+        }
+    }
+
+    /// Start Windows' own resize of the tile from an edge or corner (`HTLEFT`...`HTBOTTOMRIGHT`, 10..=17),
+    /// as if the border had been pressed. tao's `drag_resize_window` passes a pointer where Windows
+    /// expects the cursor position, which breaks the north-east and south-west corners, so it is done
+    /// here. Call on the UI thread (`ReleaseCapture` only works there).
+    pub fn begin_resize(hwnd: isize, hit_test: u32) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+        use windows::Win32::UI::WindowsAndMessaging::WM_SYSCOMMAND;
+        unsafe {
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let lp = ((p.y as i16 as u16 as isize) << 16) | (p.x as i16 as u16 as isize);
+            let _ = ReleaseCapture();
+            // WMSZ_LEFT..WMSZ_BOTTOMRIGHT are 1..=8, in the same order as HTLEFT..HTBOTTOMRIGHT.
+            let wmsz = (hit_test - 9) as usize;
+            let _ = PostMessageW(
+                Some(HWND(hwnd as *mut core::ffi::c_void)),
+                WM_SYSCOMMAND,
+                windows::Win32::Foundation::WPARAM(0xF000 + wmsz),
+                windows::Win32::Foundation::LPARAM(lp),
+            );
+        }
+    }
+
+    /// Tauri puts a child window over the tile whose edge strips act as resize borders. Its corners are
+    /// wrong (north-east and south-west resize one axis only) and it takes mouse presses before the
+    /// page's own grips, so it is removed; the grips do all the resizing. UI thread only.
+    pub fn remove_native_resize_borders(hwnd: HWND) {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, FindWindowExW};
+        unsafe {
+            while let Ok(child) = FindWindowExW(
+                Some(hwnd),
+                None,
+                w!("TAURI_DRAG_RESIZE_BORDERS"),
+                windows::core::PCWSTR::null(),
+            ) {
+                if DestroyWindow(child).is_err() {
+                    break;
+                }
+            }
         }
     }
 
@@ -234,6 +417,14 @@ mod imp {
     }
 
     pub fn set_memory_low(_webview: &tauri::webview::PlatformWebview, _low: bool) {}
+
+    pub fn set_banner_lock(_size: Option<(u32, u32)>) {}
+
+    pub fn begin_resize(_hwnd: isize, _hit_test: u32) {}
+
+    pub fn in_size_move() -> bool {
+        false
+    }
 }
 
 pub use imp::*;

@@ -10,8 +10,29 @@ export const typed = (text: string) => request('typed_command', { text });
 export const teachAlias = (heard: string, meant: string) => request('teach_alias', { heard, meant });
 export const setLayout = (layout: Layout) => command('set_layout', { layout });
 export const openConsole = (tab?: string) => command('open_console', tab ? { tab } : {});
+// ---- sizes: the forms in order, and the one-step moves between them ----
+export const FORM_LADDER: Layout[] = ['mini_pill', 'pill', 'compact', 'full'];
+export const FORM_NAMES: Record<Layout, string> = {
+  full: 'full tile', compact: 'compact', banner_top: 'banner at top', banner_bottom: 'banner at bottom', pill: 'pill', mini_pill: 'mini pill',
+};
+/** The form one step smaller (dir -1) or larger (+1), or null at the end of the ladder. A banner steps to pill / compact. */
+export function stepTarget(cur: Layout, dir: -1 | 1): Layout | null {
+  if (cur === 'banner_top' || cur === 'banner_bottom') return dir < 0 ? 'pill' : 'compact';
+  const i = FORM_LADDER.indexOf(cur) + dir;
+  return i < 0 || i >= FORM_LADDER.length ? null : FORM_LADDER[i];
+}
+export const stepLayout = (cur: Layout, dir: -1 | 1) => { const t = stepTarget(cur, dir); return t ? setLayout(t) : Promise.resolve(); };
+let beforeFull: Layout = 'compact';
+/** Double-click on a header: the full tile, and back to the form you came from. */
+export function toggleFull(cur: Layout): Promise<void> {
+  if (cur === 'full') return setLayout(beforeFull);
+  beforeFull = cur;
+  return setLayout('full');
+}
+
 export const hideTile = () => command('hide_tile');
 export const startDrag = () => command('start_drag');
+export const startResize = (edge: string) => command('start_resize', { edge });
 export const dockPreview = (edge: 'top' | 'bottom' | null) => command('dock_preview', { edge });
 export const setTileSetting = (key: string, value: unknown) => getBridge().then((b) => b.invoke('set_tile_setting', { key, value }));
 export const tileSettings = () => getBridge().then((b) => b.invoke<Record<string, unknown>>('tile_settings'));

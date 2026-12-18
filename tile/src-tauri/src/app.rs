@@ -67,6 +67,8 @@ pub struct Shell {
     /// The tile's window handle (0 until created), kept so a thread that must not wait on the UI
     /// thread can still dismiss an open right-click menu.
     main_hwnd: std::sync::atomic::AtomicIsize,
+    /// Counts resize events, so only the last one of a burst saves.
+    resize_gen: std::sync::atomic::AtomicU64,
     notices: Mutex<NoticeState>,
     /// The link starts once the tile page has loaded, so the page gets the
     /// welcome and backlog instead of missing them.
@@ -81,6 +83,7 @@ impl Shell {
         Self {
             link: Arc::new(Link::new()),
             main_hwnd: std::sync::atomic::AtomicIsize::new(0),
+            resize_gen: std::sync::atomic::AtomicU64::new(0),
             settings: Mutex::new(TileSettings::load(&settings_path)),
             settings_path,
             paused: AtomicBool::new(false),
@@ -226,7 +229,13 @@ fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Opti
     let rect = if let Some(edge) = layout.banner_edge() {
         banner_rect(edge, m)
     } else {
-        let (w, h) = layout_size(layout, m);
+        let (w, h) = {
+            let s = lock(&shell.settings);
+            match s.size(layout, &m.name) {
+                Some(sz) => geometry::clamp_size(sz.w, sz.h, m),
+                None => layout_size(layout, m),
+            }
+        };
         let saved = lock(&shell.settings).position(layout).cloned();
         match (anchor, saved) {
             (Some((ax, ay)), _) => {
@@ -244,6 +253,7 @@ fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Opti
         }
     };
     // A right-click menu left open would now be pointing at the old layout.
+    winplat::set_banner_lock(layout.is_banner().then_some((rect.w, rect.h)));
     set_rect(app, &win, rect);
     {
         let mut s = lock(&shell.settings);
@@ -273,7 +283,8 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .decorations(false)
         .transparent(true)
         .shadow(false)
-        .resizable(false)
+        // Resizable from every edge; the limits, the magnetic sizes and the fixed banner are in winplat.
+        .resizable(true)
         .maximizable(false)
         .minimizable(false)
         .skip_taskbar(true)
@@ -298,6 +309,8 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Ok(h) = win.hwnd() {
         shell.main_hwnd.store(h.0 as isize, Ordering::SeqCst);
         winplat::make_toolwindow(h);
+        winplat::remove_native_resize_borders(h);
+        winplat::install_sizing(h);
     }
     let app2 = app.clone();
     win.on_window_event(move |e| match e {
@@ -306,6 +319,7 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             api.prevent_close();
             hide_main(&app2);
         }
+        WindowEvent::Resized(size) => on_resized(&app2, *size),
         WindowEvent::Moved(_) => {
             let shell = app2.state::<Shell>();
             if !shell.applying.load(Ordering::SeqCst)
@@ -320,6 +334,89 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         _ => {}
     });
     Ok(win)
+}
+
+/// The user is resizing the tile (or Windows changed its size): the form follows the size, and the
+/// final size is remembered per form and monitor once it stops changing.
+fn on_resized(app: &AppHandle, size: PhysicalSize<u32>) {
+    let shell = app.state::<Shell>();
+    if shell.applying.load(Ordering::SeqCst) || size.width == 0 || size.height == 0 {
+        return;
+    }
+    let Some(win) = main_window(app) else { return };
+    let current = lock(&shell.settings).layout;
+    if current.is_banner() {
+        return;
+    }
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let form = geometry::form_for(
+        size.width as f64 / scale,
+        size.height as f64 / scale,
+        current,
+    );
+    if form != current {
+        {
+            let mut s = lock(&shell.settings);
+            s.layout = form;
+            s.last_floating = form;
+        }
+        emit_layout(app);
+    }
+    // Save once it has been still for a moment (resizing fires many events).
+    let n = shell.resize_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Wait for a quiet moment AND for Windows' resize loop to end: a pause with the button still
+        // held must not make us move the window, because the loop restores its own rectangle on release.
+        let mut waited = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            if app.state::<Shell>().resize_gen.load(Ordering::SeqCst) != n {
+                return;
+            }
+            if !winplat::in_size_move() || waited > 120 {
+                break;
+            }
+            waited += 1;
+        }
+        let _ = tauri::async_runtime::spawn_blocking(move || finish_resize(&app)).await;
+    });
+}
+
+/// Remember the size the form ended up with, and where the tile is.
+fn finish_resize(app: &AppHandle) {
+    let Some(win) = main_window(app) else { return };
+    let shell = app.state::<Shell>();
+    if shell.applying.load(Ordering::SeqCst) || shell.dragging.load(Ordering::SeqCst) {
+        return;
+    }
+    let layout = lock(&shell.settings).layout;
+    if layout.is_banner() {
+        return;
+    }
+    let ms = monitors(&win);
+    let Some(r) = window_rect(&win) else { return };
+    let Some(i) = monitor_for_rect(&ms, &r) else { return };
+    let m = &ms[i];
+    {
+        let mut s = lock(&shell.settings);
+        s.save_size(
+            layout,
+            &m.name,
+            geometry::SavedSize {
+                w: (r.w as f64 / m.scale).round(),
+                h: (r.h as f64 / m.scale).round(),
+            },
+        );
+    }
+    // Never leave part of the tile off the screen after a resize (Windows lets a window grow past the edge).
+    let fixed = clamp_into(r, &m.work);
+    if fixed != r {
+        set_rect(app, &win, fixed);
+    }
+    remember_position(app, &win);
+    shell.save();
+    emit_layout(app);
 }
 
 fn show_main(app: &AppHandle) {
@@ -832,6 +929,36 @@ fn dock_preview(shell: tauri::State<'_, Shell>, edge: Option<String>) -> Result<
     Ok(())
 }
 
+/// Press an edge or corner grip: Windows takes over the resize (see `winplat::begin_resize`).
+#[tauri::command]
+fn start_resize(app: AppHandle, edge: String) -> Result<(), String> {
+    // HTLEFT 10, HTRIGHT 11, HTTOP 12, HTTOPLEFT 13, HTTOPRIGHT 14, HTBOTTOM 15, HTBOTTOMLEFT 16, HTBOTTOMRIGHT 17.
+    let ht: u32 = match edge.as_str() {
+        "West" => 10,
+        "East" => 11,
+        "North" => 12,
+        "NorthWest" => 13,
+        "NorthEast" => 14,
+        "South" => 15,
+        "SouthWest" => 16,
+        "SouthEast" => 17,
+        other => return Err(format!("Unknown edge: {other}")),
+    };
+    if lock(&app.state::<Shell>().settings).layout.is_banner() {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        let h = app.state::<Shell>().main_hwnd.load(Ordering::SeqCst);
+        if h != 0 {
+            winplat::begin_resize(h, ht);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = ht;
+    Ok(())
+}
+
 #[tauri::command]
 async fn start_drag(app: AppHandle) -> Result<(), String> {
     let shell = app.state::<Shell>();
@@ -1005,6 +1132,7 @@ pub fn run() {
             set_layout,
             dock_preview,
             start_drag,
+            start_resize,
             open_console,
             hide_tile,
             quit_tile,
