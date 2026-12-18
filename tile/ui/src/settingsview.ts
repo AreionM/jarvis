@@ -60,7 +60,7 @@ export class SettingsView {
     const out: HTMLElement[] = [];
     const sections = bySection(schema);
     for (const sec of sections) {
-      const body = h('div', { class: 'ssec' }, h('h2', { class: 'shead', text: `${backend === 'tile' ? 'TILE // ' : ''}${sec.section.toUpperCase()}` }));
+      const body = h('div', { class: 'ssec' }, h('h2', { class: 'shead', text: `${backend === 'tile' && sec.section !== 'Tile' ? 'TILE // ' : ''}${sec.section.toUpperCase()}` }));
       for (const item of sec.items) {
         const f = this.field(item, backend, values[item.key]);
         this.fields.set(`${backend}:${item.key}`, f);
