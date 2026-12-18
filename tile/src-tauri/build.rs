@@ -13,6 +13,10 @@ const COMMANDS: &[&str] = &[
     "set_tile_setting",
     "notice_ready",
     "notice_idle",
+    "notice_empty",
+    "notice_size",
+    "current_layout",
+    "bus_backlog",
 ];
 
 fn main() {

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 
 /// Where link messages go (the app emits them as Tauri events).
 pub trait LinkSink: Send + Sync + 'static {
@@ -73,6 +73,10 @@ pub struct Link {
     /// What the UI last asked for each `want_*`, restored on resume/reconnect.
     wants: Mutex<BTreeMap<String, bool>>,
     timeout: Duration,
+    /// Wakes a session so it closes and reconnects at once (a page reloaded
+    /// and needs the welcome and backlog again).
+    kick: Notify,
+    kicked: AtomicBool,
 }
 
 impl Default for Link {
@@ -94,6 +98,8 @@ impl Link {
             paused: AtomicBool::new(false),
             wants: Mutex::new(BTreeMap::new()),
             timeout,
+            kick: Notify::new(),
+            kicked: AtomicBool::new(false),
         }
     }
 
@@ -160,6 +166,15 @@ impl Link {
         }
     }
 
+    /// Drop the current connection and reconnect straight away, so Jarvis
+    /// sends `welcome` and its backlog again. No-op while down.
+    pub fn reconnect(&self) {
+        if self.is_up() {
+            self.kicked.store(true, Ordering::SeqCst);
+            self.kick.notify_waiters();
+        }
+    }
+
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::SeqCst)
     }
@@ -200,8 +215,9 @@ impl Link {
                 }
                 continue;
             };
-            match self.session(&t, sink.as_ref(), &mut backoff).await {
-                Ok(()) | Err(_) => {}
+            let _ = self.session(&t, sink.as_ref(), &mut backoff).await;
+            if self.kicked.swap(false, Ordering::SeqCst) {
+                continue;
             }
             let delay = backoff.next_delay();
             tokio::select! {
@@ -241,7 +257,10 @@ impl Link {
         let mut welcomed = false;
         let result = loop {
             let read = if welcomed {
-                rd.read(&mut buf).await
+                tokio::select! {
+                    r = rd.read(&mut buf) => r,
+                    _ = self.kick.notified() => break Ok(()),
+                }
             } else {
                 match tokio::time::timeout(WELCOME_TIMEOUT, rd.read(&mut buf)).await {
                     Ok(r) => r,
@@ -432,10 +451,26 @@ mod tests {
             (Some("want_levels"), &json!({"on": true}))
         );
 
+        // A kick (page reload) reconnects at once and gets the backlog again.
+        link.reconnect();
+        let (sock, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .expect("reconnect after kick")
+            .unwrap();
+        until(|| sink.links.lock().unwrap().len() == 5).await;
+        let (r, mut w) = sock.into_split();
+        let mut lines = BufReader::new(r).lines();
+        let _hello = lines.next_line().await.unwrap();
+        w.write_all(b"{\"type\":\"welcome\",\"seq\":3,\"version\":1}\n")
+            .await
+            .unwrap();
+        until(|| sink.links.lock().unwrap().len() == 6).await;
+        assert!(link.is_up());
+
         // No target: stays down and makes no connections.
         tx.send(None).unwrap();
         drop(w);
-        until(|| sink.links.lock().unwrap().len() == 5).await;
+        until(|| sink.links.lock().unwrap().len() == 7).await;
         assert!(!link.is_up());
     }
 

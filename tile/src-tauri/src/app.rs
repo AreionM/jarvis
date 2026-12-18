@@ -34,8 +34,14 @@ const WATCH_EVERY: Duration = Duration::from_secs(2);
 const NOTICE_SIZE: (f64, f64) = (360.0, 420.0);
 /// A notice page that never calls `notice_ready` is closed after this.
 const NOTICE_LOAD_LIMIT: Duration = Duration::from_secs(15);
+/// After the notice page loads, queued notices are emitted this much later.
+const NOTICE_FLUSH_DELAY: Duration = Duration::from_millis(300);
 /// The tile exits when Jarvis closes its stdin (Jarvis quit or restarted).
 const EXIT_ON_STDIN_EOF: bool = true;
+/// Start the link anyway if the tile page hasn't loaded by then.
+const LINK_START_LIMIT: Duration = Duration::from_secs(5);
+/// Same size as Jarvis's ring (`tilebus.RING_SIZE`).
+const BACKLOG: usize = 200;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -59,6 +65,12 @@ pub struct Shell {
     /// aren't saved as the user's position.
     applying: AtomicBool,
     notices: Mutex<NoticeState>,
+    /// The link starts once the tile page has loaded, so the page gets the
+    /// welcome and backlog instead of missing them.
+    link_rx: Mutex<Option<watch::Receiver<Option<LinkTarget>>>>,
+    /// Copy of the recent messages (as Jarvis's ring) for pages that open
+    /// later, such as the console (`bus_backlog`).
+    backlog: Mutex<std::collections::VecDeque<Value>>,
 }
 
 impl Shell {
@@ -72,6 +84,8 @@ impl Shell {
             drag: Mutex::new(None),
             applying: AtomicBool::new(false),
             notices: Mutex::new(NoticeState::default()),
+            link_rx: Mutex::new(None),
+            backlog: Mutex::new(Default::default()),
         }
     }
 
@@ -241,9 +255,15 @@ fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Opti
 
 fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let shell = app.state::<Shell>();
-    let on_top = lock(&shell.settings).always_on_top;
+    let (on_top, layout) = {
+        let s = lock(&shell.settings);
+        (s.always_on_top, s.layout)
+    };
+    // Start at the layout's size so nothing flashes at a default size.
+    let (w, h) = layout.logical_size();
     let win = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Jarvis")
+        .inner_size(w, h)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -254,6 +274,19 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .always_on_top(on_top)
         .visible(false)
         .focused(false)
+        .on_page_load(|w, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                let app = w.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    // Let the page register its listeners first.
+                    tokio::time::sleep(NOTICE_FLUSH_DELAY).await;
+                    if !start_link(&app) {
+                        // A reload: have Jarvis send welcome and backlog again.
+                        app.state::<Shell>().link.reconnect();
+                    }
+                });
+            }
+        })
         .build()?;
     let app2 = app.clone();
     win.on_window_event(move |e| match e {
@@ -435,6 +468,16 @@ fn on_notice(app: &AppHandle, msg: &Value) {
         .visible(false)
         .focused(false)
         .focusable(false)
+        .on_page_load(|w, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                let app = w.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    // Give the page a moment to register its `notice` listener.
+                    tokio::time::sleep(NOTICE_FLUSH_DELAY).await;
+                    flush_notices(&app);
+                });
+            }
+        })
         .build();
     let Ok(nw) = built else { return };
     let _ = nw.set_size(PhysicalSize::new(r.w, r.h));
@@ -460,6 +503,45 @@ fn on_notice(app: &AppHandle, msg: &Value) {
     });
 }
 
+/// Hand queued notices to a loaded page (once; `notice_ready` may have
+/// taken them already).
+fn flush_notices(app: &AppHandle) {
+    let queued = {
+        let shell = app.state::<Shell>();
+        let mut n = lock(&shell.notices);
+        n.ready = true;
+        std::mem::take(&mut n.pending)
+    };
+    if let Some(nw) = app.get_webview_window(NOTICE) {
+        for msg in queued {
+            let _ = nw.emit("notice", msg);
+        }
+    }
+}
+
+/// The page measured its stack: fit the window to it, keeping the top-right
+/// corner where it is.
+fn resize_notice(app: &AppHandle, width: f64, height: f64) {
+    let Some(nw) = app.get_webview_window(NOTICE) else {
+        return;
+    };
+    let (Ok(pos), Ok(size)) = (nw.outer_position(), nw.outer_size()) else {
+        return;
+    };
+    let scale = nw.scale_factor().unwrap_or(1.0);
+    let work_h = nw
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.work_area().size.height)
+        .unwrap_or(u32::MAX);
+    let w = ((width.clamp(80.0, 800.0)) * scale).round() as u32;
+    let h = (((height.clamp(20.0, 2000.0)) * scale).round() as u32).min(work_h);
+    let right = pos.x + size.width as i32;
+    let _ = nw.set_size(PhysicalSize::new(w, h));
+    let _ = nw.set_position(PhysicalPosition::new(right - w as i32, pos.y));
+}
+
 fn close_notice(app: &AppHandle) {
     *lock(&app.state::<Shell>().notices) = NoticeState::default();
     if let Some(nw) = app.get_webview_window(NOTICE) {
@@ -469,11 +551,37 @@ fn close_notice(app: &AppHandle) {
 
 // -- link sink ------------------------------------------------------------------
 
+/// Start the link client once. Returns false if it was already running.
+fn start_link(app: &AppHandle) -> bool {
+    let shell = app.state::<Shell>();
+    let Some(rx) = lock(&shell.link_rx).take() else {
+        return false;
+    };
+    let sink: Arc<dyn LinkSink> = Arc::new(AppSink(app.clone()));
+    tauri::async_runtime::spawn(shell.link.clone().run(rx, sink, Backoff::standard()));
+    true
+}
+
 struct AppSink(AppHandle);
 
 impl LinkSink for AppSink {
     fn message(&self, msg: &Value) {
         let _ = self.0.emit("bus", msg);
+        {
+            let shell = self.0.state::<Shell>();
+            let mut ring = lock(&shell.backlog);
+            match msg.get("type").and_then(Value::as_str) {
+                // Jarvis replays its backlog after welcome: start afresh.
+                Some("welcome") => ring.clear(),
+                Some("event") if msg.get("kind").and_then(Value::as_str) != Some("level") => {
+                    if ring.len() == BACKLOG {
+                        ring.pop_front();
+                    }
+                    ring.push_back(msg.clone());
+                }
+                _ => {}
+            }
+        }
         if msg.get("type").and_then(Value::as_str) == Some("event") {
             let app = self.0.clone();
             match msg.get("kind").and_then(Value::as_str) {
@@ -741,6 +849,30 @@ async fn notice_idle(app: AppHandle) {
     close_notice(&app);
 }
 
+/// Same as `notice_idle` (the name the UI uses).
+#[tauri::command]
+async fn notice_empty(app: AppHandle) {
+    close_notice(&app);
+}
+
+#[tauri::command]
+async fn notice_size(app: AppHandle, width: f64, height: f64) {
+    resize_notice(&app, width, height);
+}
+
+/// Recent events (up to 200, no `level`), oldest first, for pages opened
+/// after the link came up (the console).
+#[tauri::command]
+fn bus_backlog(shell: tauri::State<'_, Shell>) -> Vec<Value> {
+    lock(&shell.backlog).iter().cloned().collect()
+}
+
+/// Same as `shell_state` (the name the UI uses).
+#[tauri::command]
+fn current_layout(app: AppHandle, shell: tauri::State<'_, Shell>) -> Value {
+    shell_state(app, shell)
+}
+
 // -- entry ----------------------------------------------------------------------
 
 pub fn run() {
@@ -765,6 +897,10 @@ pub fn run() {
             set_tile_setting,
             notice_ready,
             notice_idle,
+            notice_empty,
+            notice_size,
+            current_layout,
+            bus_backlog,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -776,12 +912,14 @@ pub fn run() {
             if tx.borrow().is_none() {
                 read_stdin(handle.clone(), tx.clone());
             }
-            let link = handle.state::<Shell>().link.clone();
-            let sink: Arc<dyn LinkSink> = Arc::new(AppSink(handle.clone()));
-            let rx = rx.clone();
-            tauri::async_runtime::spawn(link.run(rx, sink, Backoff::standard()));
+            *lock(&handle.state::<Shell>().link_rx) = Some(rx.clone());
             // Keep the sender alive for the app's lifetime.
             std::mem::forget(tx.clone());
+            let h1 = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(LINK_START_LIMIT).await;
+                start_link(&h1);
+            });
 
             let h2 = handle.clone();
             tauri::async_runtime::spawn(async move {

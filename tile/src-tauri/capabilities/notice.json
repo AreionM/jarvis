@@ -2,13 +2,18 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "notice",
   "description": "Notice window: answer confirms, fetch queued notices, say when empty.",
-  "windows": ["notice"],
+  "windows": [
+    "notice"
+  ],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-bus-request",
     "allow-shell-state",
     "allow-notice-ready",
-    "allow-notice-idle"
+    "allow-notice-idle",
+    "allow-current-layout",
+    "allow-notice-empty",
+    "allow-notice-size"
   ]
 }
