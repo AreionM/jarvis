@@ -55,3 +55,11 @@ Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
 item is `{key, section, label, help, type: bool|int|float|choice|text|list|map|hotkey|device, choices?, min?, max?, restart?: bool}`.
 `set_setting` validates with the typed config and answers `{"ok": true, "restart": bool}` or a plain-words error.
 Keys and tokens are never part of either.
+
+## 4. Product decisions (Aaron, 2026-12-18)
+
+- Jarvis opens the tile at startup; closing the tile only hides it. The tray icon stays as a backup.
+- Ctrl+Alt+T shows/hides the tile (a Jarvis hotkey; Jarvis publishes a `tile` event `{"action": "toggle"}` and the shell shows/hides).
+- Click a misheard log row to teach Jarvis the right word: the row offers "Fix what I heard"; the UI sends `teach_alias {heard, meant}` and Jarvis adds it to `[games.aliases]` or the app nicknames through the settings code.
+- A volume slider on the song card: what it controls is still being decided (Spotify only is the recommendation). Build the slider UI behind a `volume` request `{target: "spotify"|"pc_audio", percent}` so either choice works.
+- Not decided yet (don't build): click a row to re-run it; auto-switch to pill when a game starts.
