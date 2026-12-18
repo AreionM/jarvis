@@ -1,0 +1,85 @@
+# Builds and tests the desktop tile (Tauri) only when tile/ or this file changes.
+name: Tile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tile/**"
+      - ".github/workflows/tile.yml"
+  pull_request:
+    paths:
+      - "tile/**"
+      - ".github/workflows/tile.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tile:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tile/src-tauri
+
+      - name: Has UI?
+        id: ui
+        run: |
+          if [ -f tile/ui/package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: UI install, test and build
+        if: steps.ui.outputs.present == 'true'
+        working-directory: tile/ui
+        run: |
+          npm ci
+          if npm run | grep -q "^  test"; then npm test; fi
+          npm run build
+
+      - name: Placeholder UI (no tile/ui yet)
+        if: steps.ui.outputs.present != 'true'
+        run: |
+          mkdir -p tile/ui/dist
+          for p in index console notice; do echo "<!doctype html><title>$p</title>" > "tile/ui/dist/$p.html"; done
+
+      - name: Format
+        working-directory: tile/src-tauri
+        run: cargo fmt --check
+
+      - name: Clippy
+        working-directory: tile/src-tauri
+        run: cargo clippy --all-targets --features custom-protocol -- -D warnings
+
+      - name: Rust tests
+        working-directory: tile/src-tauri
+        run: cargo test
+
+      - name: Release build (tauri build, no installer)
+        if: steps.ui.outputs.present == 'true'
+        working-directory: tile
+        run: |
+          npm ci
+          npx tauri build --no-bundle
+
+      - name: Release build (cargo, placeholder UI)
+        if: steps.ui.outputs.present != 'true'
+        working-directory: tile/src-tauri
+        run: cargo build --release --features custom-protocol
+
+      - name: Size of the exe
+        run: ls -la tile/src-tauri/target/release/*.exe
