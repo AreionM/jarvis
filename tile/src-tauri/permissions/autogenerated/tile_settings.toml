@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tile-settings"
+description = "Enables the tile_settings command without any pre-configured scope."
+commands.allow = ["tile_settings"]
+
+[[permission]]
+identifier = "deny-tile-settings"
+description = "Denies the tile_settings command without any pre-configured scope."
+commands.deny = ["tile_settings"]

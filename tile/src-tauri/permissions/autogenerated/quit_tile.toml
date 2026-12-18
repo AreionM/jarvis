@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quit-tile"
+description = "Enables the quit_tile command without any pre-configured scope."
+commands.allow = ["quit_tile"]
+
+[[permission]]
+identifier = "deny-quit-tile"
+description = "Denies the quit_tile command without any pre-configured scope."
+commands.deny = ["quit_tile"]

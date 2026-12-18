@@ -1,0 +1,16 @@
+{
+  "name": "jarvis-tile",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Jarvis desktop tile: Tauri shell. The UI lives in ui/ (own package.json).",
+  "scripts": {
+    "ui:install": "npm --prefix ui ci",
+    "ui:build": "npm --prefix ui run build",
+    "tauri": "tauri",
+    "build": "tauri build --no-bundle",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

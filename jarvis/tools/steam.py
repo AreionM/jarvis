@@ -107,6 +107,17 @@ def find_steam_dir(override: str | None = None) -> Path:
     return Path.home() / ".steam" / "steam"
 
 
+def running_app_id() -> int:
+    """Steam's own note of the running game; 0 when none or not on Windows."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+            return int(winreg.QueryValueEx(k, "RunningAppID")[0])
+    except (ImportError, OSError, ValueError):
+        return 0
+
+
 def library_dirs(steam_dir: Path) -> list[Path]:
     dirs = [steam_dir]
     vdf = steam_dir / "steamapps" / "libraryfolders.vdf"
@@ -188,6 +199,16 @@ class Steam:
         if match is None:
             raise ToolError(f"I couldn't find {name} in your Steam library.")
         return by_name[match[0]]
+
+    def running(self) -> Game | None:
+        """The game Steam says is running (HKCU RunningAppID), if it's in the library."""
+        app_id = running_app_id()
+        if not app_id:
+            return None
+        for g in self.games():
+            if str(g.app_id) == str(app_id):
+                return g
+        return None
 
     def launch(self, name: str) -> Result:
         game = self.find(name)

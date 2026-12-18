@@ -136,6 +136,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--online", action="store_true", help="also contact Claude (one tiny request) and Spotify")
     p.add_argument("--no-mic", action="store_true", help="skip the microphone check")
     p.add_argument("--json", action="store_true", help="machine-readable output")
+    p = sub.add_parser("settings", help="the settings the desktop app manages (list, get, set, teach)")
+    p.add_argument("action", choices=["list", "get", "set", "teach"])
+    p.add_argument("key", nargs="?", help="the setting (teach: what Jarvis heard)")
+    p.add_argument("value", nargs="?", help="the new value (teach: what you meant)")
     from .tools.cli import add_parser as add_tool_parser
 
     add_tool_parser(sub)
@@ -147,6 +151,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import startup
 
         return {"install": startup.install, "remove": startup.remove, "status": startup.status}[args.action]()
+
+    if args.command == "settings":
+        from . import tilesettings
+
+        return tilesettings.cli(args.action, args.key, args.value, args.config)
 
     if args.command == "keys":
         from .creds import setup_interactive

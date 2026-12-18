@@ -250,6 +250,34 @@ class Spotify:
         msg = f"{title} by {artists}" if artists else title
         return Result.done(msg, news=True, playing=bool(r.json().get("is_playing")), title=title, artists=artists)
 
+    def player(self) -> dict | None:
+        """What the tile shows: song, art, progress and volume. None when nothing is playing."""
+        r = self._call("GET", "/me/player")
+        if r.status_code == 204 or not r.content:
+            return None
+        data = self._check(r).json()
+        item = data.get("item") or {}
+        if not item:
+            return None
+        album = item.get("album") or {}
+        images = album.get("images") or []
+        art = min(images, key=lambda i: abs((i.get("width") or 300) - 300)).get("url") if images else None
+        return {
+            "title": item.get("name", ""),
+            "artist": ", ".join(a["name"] for a in item.get("artists", [])),
+            "album": album.get("name", ""),
+            "art_url": art,
+            "progress_ms": data.get("progress_ms") or 0,
+            "duration_ms": item.get("duration_ms") or 0,
+            "is_playing": bool(data.get("is_playing")),
+            "volume_pct": (data.get("device") or {}).get("volume_percent"),
+        }
+
+    def set_volume(self, percent: int) -> Result:
+        percent = max(0, min(100, int(percent)))
+        self._check(self._call("PUT", "/me/player/volume", params={"volume_percent": percent}))
+        return Result.done(f"Spotify volume {percent}%", percent=percent)
+
     def is_playing(self) -> bool | None:
         """True/False if Spotify reports a state, None if it can't tell."""
         if not self.is_connected():

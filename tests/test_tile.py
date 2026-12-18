@@ -1,0 +1,219 @@
+import json
+import shutil
+import socket
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from jarvis.config import load_config
+from jarvis.tile import TileLink
+from jarvis.tilebus import RequestError, TileBus
+from jarvis.tools.base import Result
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class FakeSpotify:
+    def __init__(self):
+        self.volume = None
+        self.song = {"title": "Midnight City", "artist": "M83", "album": "Hurry Up", "art_url": None,
+                     "progress_ms": 1000, "duration_ms": 243000, "is_playing": True, "volume_pct": 60}
+
+    def set_volume(self, percent):
+        self.volume = percent
+        return Result.done("ok", percent=percent)
+
+    def player(self):
+        return self.song
+
+
+class FakeLoop:
+    def __init__(self, tmp_path):
+        self.listening_muted = False
+        self.state = "listening"
+        self.tile_answer = None
+        self.talked = 0
+        self.ran = []
+        self.commands = SimpleNamespace(path=tmp_path / "commands.jsonl")
+        spotify = FakeSpotify()
+        steam = SimpleNamespace(running=lambda: SimpleNamespace(name="HELLDIVERS 2", app_id="553850"))
+
+        def run(name, args):
+            self.ran.append((name, args))
+            return Result.done("done")
+
+        self.toolbox = SimpleNamespace(spotify=spotify, steam=steam, run=run)
+
+    def toggle_mute(self):
+        self.listening_muted = not self.listening_muted
+
+    def talk_now(self):
+        self.talked += 1
+
+
+@pytest.fixture
+def link(tmp_path):
+    cfg_path = tmp_path / "config.toml"
+    shutil.copy(ROOT / "config.toml", cfg_path)
+    cfg = load_config(cfg_path)
+    loop = FakeLoop(tmp_path)
+    t = TileLink(cfg, loop, bus=TileBus(), config_path=cfg_path)
+    t.cfg.tile.enabled = False  # don't try to start a program
+    t.start()
+    yield t
+    t.close()
+
+
+def call(link, name, args=None):
+    fn = link.bus._handlers[name]
+    return fn(args or {})
+
+
+def test_mute_sets_wanted_state(link):
+    assert call(link, "mute_listening", {"on": True}) == {"muted": True}
+    assert call(link, "mute_listening", {"on": True}) == {"muted": True}
+    assert call(link, "mute_listening", {"on": False}) == {"muted": False}
+
+
+def test_media_only_known_actions(link):
+    call(link, "media", {"action": "next"})
+    assert link.loop.ran == [("media", {"action": "next"})]
+    with pytest.raises(RequestError):
+        call(link, "media", {"action": "rm -rf"})
+
+
+def test_volume_is_spotify_only(link):
+    assert call(link, "volume", {"target": "spotify", "percent": 40}) == {"percent": 40}
+    with pytest.raises(RequestError):
+        call(link, "volume", {"target": "pc_audio", "percent": 40})
+    with pytest.raises(RequestError):
+        call(link, "volume", {"percent": "loud"})
+
+
+def test_confirm_only_while_asking(link):
+    with pytest.raises(RequestError):
+        call(link, "confirm_answer", {"yes": True})
+    link.loop.state = "confirm"
+    call(link, "confirm_answer", {"yes": True})
+    assert link.loop.tile_answer is True
+
+
+def test_typed_command_checks_text(link):
+    with pytest.raises(RequestError):
+        call(link, "typed_command", {"text": "  "})
+    with pytest.raises(RequestError):
+        call(link, "typed_command", {"text": "x" * 301})
+
+
+def test_settings_round_trip_publishes(link):
+    values = call(link, "get_settings")["values"]
+    assert "hotkeys.toggle_tile" in values
+    call(link, "set_setting", {"key": "wake.threshold", "value": 0.4})
+    assert link.bus.recent()[-1]["kind"] == "settings"
+    assert load_config(link.config_path).wake.threshold == 0.4
+
+
+def test_state_and_events_reach_bus(link):
+    link.on_state("muted")
+    link.on_event("reply", text="Your top artist is M83.", spoken=False)
+    kinds = [e["kind"] for e in link.bus.recent()]
+    assert kinds[-2:] == ["state", "reply"]
+    assert link.bus.recent()[-2]["line"] == "Listening is off"
+
+
+def published(link):
+    return sorted([*link.bus.recent(), *link.bus._latest.values()], key=lambda e: e["seq"])
+
+
+def test_pollers_only_when_wanted(link):
+    link._now_playing()
+    link._steam()
+    assert [e["kind"] for e in published(link)] == ["now_playing", "steam"]
+    seq = link.bus._seq
+    link._now_playing()  # unchanged song: no new event
+    assert link.bus._seq == seq
+
+
+def test_history_request(link):
+    p = link.loop.commands.path
+    p.write_text(json.dumps({"ts": "2026-12-17T21:00:00-06:00", "text": "skip"}) + "\n", encoding="utf-8")
+    assert call(link, "history")["items"][0]["text"] == "skip"
+
+
+def test_end_to_end_over_socket(link):
+    s = socket.create_connection(("127.0.0.1", link.bus.port), timeout=3)
+    r = s.makefile("rb")
+    s.sendall((json.dumps({"type": "hello", "token": link.bus.token}) + "\n").encode())
+    assert json.loads(r.readline())["type"] == "welcome"
+    s.sendall(b'{"type":"request","id":7,"name":"want_now_playing","args":{"on":true}}\n')
+    seen = []
+    end = time.monotonic() + 3
+    while time.monotonic() < end and not any(m.get("kind") == "now_playing" for m in seen):
+        seen.append(json.loads(r.readline()))
+    assert any(m.get("type") == "response" and m["id"] == 7 for m in seen)
+    assert any(m.get("kind") == "now_playing" and m["title"] == "Midnight City" for m in seen)
+    r.close()
+    s.close()
+
+
+def test_launch_without_program(link, tmp_path):
+    link.cfg.tile.exe = str(tmp_path / "missing.exe")
+    assert link.launch() is False
+
+
+def test_art_becomes_data_url_and_is_cached(link):
+    calls = []
+
+    class Http:
+        def get(self, url, timeout):
+            calls.append(url)
+            return SimpleNamespace(status_code=200, content=b"\xff\xd8jpeg", headers={"content-type": "image/jpeg"})
+
+    link.loop.toolbox.spotify.http = Http()
+    url = "https://i.scdn.co/image/abc"
+    assert link._art(url).startswith("data:image/jpeg;base64,")
+    link._art(url)
+    assert calls == [url]
+    assert link._art("https://evil.example/x.png") is None
+
+
+def test_strict_booleans(link):
+    link.loop.state = "confirm"
+    with pytest.raises(RequestError):
+        call(link, "confirm_answer", {"yes": "false"})
+    with pytest.raises(RequestError):
+        call(link, "want_readout", {"on": 1})
+    with pytest.raises(RequestError):
+        call(link, "history", {"limit": "lots"})
+
+
+def test_new_app_must_be_a_real_program(link, tmp_path):
+    current = call(link, "get_settings")["values"]["apps.programs"]
+    bad = {**current, "evil": "powershell -c whatever"}
+    with pytest.raises(RequestError):
+        call(link, "set_setting", {"key": "apps.programs", "value": bad})
+    exe = tmp_path / "game.exe"
+    exe.write_bytes(b"MZ")
+    call(link, "set_setting", {"key": "apps.programs", "value": {**current, "mygame": str(exe)}})
+    assert call(link, "get_settings")["values"]["apps.programs"]["mygame"] == str(exe)
+
+
+def test_progress_alone_sends_nothing(link):
+    link._now_playing()
+    link.loop.toolbox.spotify.song = {**link.loop.toolbox.spotify.song, "progress_ms": 9000}
+    link._now_playing()
+    assert link.bus._seq == 1
+
+
+def test_traffic_log_never_has_token(link, tmp_path, monkeypatch):
+    import jarvis.tile as tile_mod
+
+    monkeypatch.setattr(tile_mod, "LOG_DIR", tmp_path)
+    link.bus.on_traffic = link._log_traffic
+    link.on_state("working")
+    link.bus._request(type("C", (), {"send": lambda self, m: True})(), b'{"type":"request","id":1,"name":"ping"}')
+    text = (tmp_path / "tile.jsonl").read_text(encoding="utf-8")
+    assert '"kind": "state"' in text and '"name": "ping"' in text
+    assert link.bus.token not in text

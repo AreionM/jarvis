@@ -91,6 +91,7 @@ speed = 1.15
 # Work anywhere, even in a game. Format: <ctrl>, <alt>, <shift>, then a key.
 mute_listening = "<ctrl>+<alt>+m"   # stop/start hearing the wake word
 push_to_talk = "<ctrl>+<alt>+j"     # press, then say a command (no "hey Jarvis")
+toggle_tile = "<ctrl>+<alt>+t"      # show or hide the desktop tile
 
 [discord]
 # Your mic goes to Discord, so friends hear "hey Jarvis". Set this to true to
@@ -163,3 +164,10 @@ wiztree = { open = '"C:\Programs\WizTree\WizTree64.exe"', also = ["disk space", 
 [steam]
 # Leave empty to find Steam automatically (from the registry).
 # path = "C:/Program Files (x86)/Steam"
+
+[tile]
+# The desktop tile: Jarvis's state, music, game and log on screen. Its layout,
+# screen and alerts are set in the tile itself (right-click > Settings).
+enabled = true   # open the tile when Jarvis starts
+exe = ""         # leave empty to use the one built in tile/src-tauri
+log = false      # testing: record every message to and from the tile in logs/tile.jsonl

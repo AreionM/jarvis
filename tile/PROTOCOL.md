@@ -1,0 +1,80 @@
+# Tile: contracts between the parts
+
+The tile has three parts built in parallel. This file is the contract between
+them; change it first, then the code. Design: `docs/tile-design.md`.
+
+```
+Jarvis (Python)  --NDJSON over 127.0.0.1-->  Tauri shell (Rust, tile/src-tauri)  --Tauri events/commands-->  UI (TypeScript, tile/ui)
+jarvis/tilebus.py                            link client, windows, pause logic                              Redline 2.1 views
+```
+
+## 1. Jarvis <-> shell (the link)
+
+Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
+
+- Start: Jarvis spawns the tile exe and writes one line on its stdin:
+  `{"port": 51234, "token": "..."}`. The shell keeps the token in memory only.
+  Started by hand with no stdin line (development), the shell shows
+  "Jarvis is off" and retries reading nothing; `--dev-port P --dev-token T`
+  args are accepted only in debug builds.
+- Shell sends `{"type":"hello","token":"..."}` first. Then it receives
+  `welcome`, the backlog of events, and live events.
+- Events (`type: "event"`, with `seq`, `ts`, `kind`):
+  - `state`: `state` = listening | working | speaking | confirm | muted | asleep | error | stopped; optional `line` (plain-words subtitle), `prompt` (confirm question).
+  - `command`: `text` (what was heard), `route`, `tool`, `ok`, `result`, `seconds`.
+  - `reply`: `text`, `spoken` (bool; false = quiet reply, shown with a cyan marker).
+  - `notice`: `level` = done | spotify | quiet | confirm | steam | error, `title`, `text`, `sticky` (bool: stays until answered/fixed), `id`.
+  - `now_playing`: `title`, `artist`, `album`, `art_url`, `progress_ms`, `duration_ms`, `is_playing`; or `{"none": true}`.
+  - `steam`: `game` (name or null), `app_id`, `started_at` (ISO) .
+  - `readout`: `cpu_pct`, `gpu_c` (null if unknown) — sent by Jarvis every 2 s while the tile wants it.
+  - `level`: `bands` (12 floats 0..1), 12.5 per second, only while wanted. Not kept in the backlog.
+  - `settings`: `values` (full settings object, see section 3) after any change.
+- Requests (`{"type":"request","id":n,"name":...,"args":{...}}` -> `response`):
+  `ping`, `mute_listening` {on}, `talk_now`, `media` {action: play|pause|next|previous},
+  `typed_command` {text}, `confirm_answer` {yes: bool}, `history` {before?, limit?},
+  `want_levels` {on}, `want_now_playing` {on}, `want_readout` {on},
+  `get_settings`, `set_setting` {key, value}.
+
+## 2. Shell <-> UI (inside the app)
+
+- Shell -> UI: Tauri event `bus` with the raw link message (event, welcome,
+  response) as payload; Tauri event `link` with `{"up": bool}`; Tauri event
+  `layout` with `{"layout": "full"|"compact"|"banner_top"|"banner_bottom"|"pill"|"mini_pill", "screen": "...", "paused": bool}`.
+- UI -> shell (Tauri commands):
+  - `bus_request(name: string, args: object) -> result` (rejects with the error text).
+  - `set_layout(layout: string)`; `dock_preview(edge: "top"|"bottom"|null)` while dragging.
+  - `start_drag()`; `open_console()`; `hide_tile()`; `quit_tile()`.
+  - `tile_settings() -> object`, `set_tile_setting(key, value)`: settings the shell owns (layout, screen, alerts_on, pause_when, fullscreen_scope, always_on_top, remember_position).
+  - `show_notice(notice)`: only used by the shell itself for the notice window; the UI page `notice.html` renders notices it receives as `notice` Tauri events.
+- Pages: `index.html` (the tile, all layouts), `console.html` (pop-out console), `notice.html` (notice window, no focus).
+- The UI must run in a plain browser with a mock (`ui/src/mock.ts`) when `window.__TAURI__` is missing, so every state can be developed and tested without Rust.
+
+## 3. Settings
+
+`get_settings` returns `{"values": {...}, "schema": [...]}` where each schema
+item is `{key, section, label, help, type: bool|int|float|choice|text|list|map|hotkey|device, choices?, min?, max?, restart?: bool}`.
+`set_setting` validates with the typed config and answers `{"ok": true, "restart": bool}` or a plain-words error.
+Keys and tokens are never part of either.
+
+## 4. Product decisions (Aaron, 2026-12-18)
+
+- Jarvis opens the tile at startup; closing the tile only hides it. The tray icon stays as a backup.
+- Ctrl+Alt+T shows/hides the tile (a Jarvis hotkey; Jarvis publishes a `tile` event `{"action": "toggle"}` and the shell shows/hides).
+- Click a misheard log row to teach Jarvis the right word: the row offers "Fix what I heard"; the UI sends `teach_alias {heard, meant}` and Jarvis adds it to `[games.aliases]` or the app nicknames through the settings code.
+- A volume slider on the song card: what it controls is still being decided (Spotify only is the recommendation). Build the slider UI behind a `volume` request `{target: "spotify"|"pc_audio", percent}` so either choice works.
+- Not decided yet (don't build): click a row to re-run it; auto-switch to pill when a game starts.
+
+## 5. As built (2026-12-18)
+
+Additions agreed after the first build, binding from now on:
+
+- Jarvis keeps the tile's stdin open; the tile exits when it closes (no stray tile after a watchdog restart). A new line on stdin moves the link to a new port and token.
+- Volume slider: Spotify only (Aaron). `volume {target: "spotify", percent}` -> `{percent}`; `now_playing` carries `volume_pct`.
+- Extra requests: `teach_alias {heard, meant}`, `volume`. `state` may carry `word` (e.g. "Mic lost").
+- Confirmations: Jarvis sends a sticky `notice` with `id: "confirm"`, and the same id with `sticky: false` and an empty title when it's answered (the UI drops it). A tile Yes/No is used when the spoken answer window ends.
+- `tile` event actions: `toggle`, `show`, `hide`, `{action: "layout", layout}`.
+- Shell -> UI events: `dock_preview {edge, screen}`, `tile_settings` after a change.
+- UI -> shell commands: `shell_state` -> `{layout, screen, paused, link_up}`, `bus_backlog`, `screens` -> `[{name, label, primary, has_tile}]`, `notice_ready`, `notice_idle`, `notice_size {width, height}`, `open_console(tab?)` (settings live in the console's Settings tab). `show_notice` is gone.
+- Tile settings add `notice_screen` (monitor device name; null = first non-primary screen).
+- Album art: Jarvis downloads it (Spotify's image host only, 200 KB max) and sends it as a `data:` URL in `art_url`, so the tile loads nothing from the internet.
+- Not yet built: visualizer levels from the mic (needs a hook in the audio loop, owned by another thread), GPU temperature (AMD ADLX).
