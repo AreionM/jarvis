@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 
 from .config import PROJECT_ROOT, RepliesConfig
+from .levels import LevelFeed
 from .tts import Choice, Engine, TTSError, VoiceState, make_engine
 from .tts.piper import VOICES_DIR, download_voice  # noqa: F401  (download_voice is used by the CLI)
 
@@ -109,6 +110,10 @@ class StreamPlayer:
         self._buffered = 0
         self._stream: Any = None
 
+    @property
+    def playing(self) -> bool:
+        return self._stream is not None
+
     def write(self, audio: np.ndarray) -> None:
         if self._stream is None:
             self._pending.append(audio)
@@ -161,6 +166,14 @@ class Speaker:
         self._cloud_down_until = 0.0
         self._warned: set[str] = set()
         self.last_used: str = ""  # "kokoro bm_george" etc., for logs and tests
+        # Set by the voice loop while the tile wants levels: rate -> a feed for the visualizer.
+        self.levels: Callable[[int], LevelFeed | None] = lambda rate: None
+
+    def _feed(self, rate: int) -> LevelFeed | None:
+        try:
+            return self.levels(rate)
+        except Exception:
+            return None
 
     def engine(self, choice: Choice) -> Engine:
         key = (choice.engine, choice.voice)
@@ -255,14 +268,23 @@ class Speaker:
             return None
         chunks: Iterator[np.ndarray] = stream(text)
         player: StreamPlayer | None = None
+        feed: LevelFeed | None = None
         got: list[np.ndarray] = []
         complete = False
         try:
             for chunk in chunks:
                 if player is None:
                     player = self._player(engine.rate)  # type: ignore[attr-defined]
+                    feed = self._feed(engine.rate)  # type: ignore[attr-defined]
                 got.append(chunk)
-                player.write(chunk * np.float32(self.cfg.volume))
+                loud = chunk * np.float32(self.cfg.volume)
+                if feed is not None:
+                    feed.add(loud)
+                player.write(loud)
+                if feed is not None and not feed.started and getattr(player, "playing", True):
+                    feed.start()
+            if feed is not None:
+                feed.start()  # a short reply may only start playing at close()
             complete = True
         except TTSError as e:
             if not got:  # failed before a sound: let the normal path (and fallback) try
@@ -272,6 +294,8 @@ class Speaker:
         finally:
             if player is not None:
                 player.close()
+            if feed is not None:
+                feed.stop()
         if not got:
             return None
         self.last_used = choice.label
@@ -291,7 +315,15 @@ class Speaker:
             audio, rate = self.synthesize(text)
             if not len(audio):
                 return False
-            self._play(audio, rate)
+            feed = self._feed(rate)
+            if feed is not None:
+                feed.add(audio)
+                feed.start()
+            try:
+                self._play(audio, rate)
+            finally:
+                if feed is not None:
+                    feed.stop()
             return True
         except TTSError as e:
             self._warn_once("nospeech", f"Speech isn't available, using chimes: {e}")

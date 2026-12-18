@@ -294,3 +294,15 @@ def test_nothing_heard_makes_no_notice(loop):
     seen = _events(loop)
     loop.respond(Outcome("", "empty", reply="Didn't catch that.", ok=False, news=True))
     assert [k for k, _ in seen if k == "notice"] == []
+
+
+def test_mic_levels_reach_the_tile_only_while_wanted(loop):
+    seen = _events(loop)
+    loop.stt = FakeSTT("turn it down", "turn it down")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert not [k for k, _ in seen if k == "level"]
+    loop.levels_on = lambda: True
+    loop.vad = FakeVAD()
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    levels = [d["bands"] for k, d in seen if k == "level"]
+    assert levels and all(len(b) == 12 for b in levels)

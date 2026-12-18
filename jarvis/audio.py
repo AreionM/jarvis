@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import math
 import queue
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -220,7 +221,8 @@ class Recording:
 
 
 def record_command(mic: MicStream, vad: SpeechDetector, endpointer: Endpointer,
-                   preroll: list[np.ndarray] | None = None) -> Recording:
+                   preroll: list[np.ndarray] | None = None,
+                   on_frame: Callable[[np.ndarray], None] | None = None) -> Recording:
     """Record until the endpointer stops.
 
     preroll: frames already heard while the wake word's score peaked. They are kept in
@@ -235,6 +237,8 @@ def record_command(mic: MicStream, vad: SpeechDetector, endpointer: Endpointer,
     while True:
         frame = mic.read()
         frames.append(frame)
+        if on_frame is not None:
+            on_frame(frame)  # the tile's visualizer; cheap, and only while it's wanted
         status = endpointer.update(vad.is_speech(frame))
         if status is not Status.CONTINUE:
             # Trim trailing silence but keep a little so the last word isn't clipped.

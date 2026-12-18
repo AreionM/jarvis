@@ -42,6 +42,7 @@ class TileLink:
         self.bus = bus or TileBus()
         self.config_path = config_path or DEFAULT_CONFIG_PATH
         self.wants = {"now_playing": False, "readout": False, "levels": False}
+        loop.levels_on = lambda: self.wants["levels"]  # mic and voice levels only while shown
         self.stop = threading.Event()
         self.proc: subprocess.Popen | None = None
         self._last_song: dict | None = None
