@@ -117,6 +117,8 @@ class TileBus:
         self._lock = threading.Lock()
         self._clients: list[_Client] = []
         self._handlers: dict[str, Handler] = {}
+        # Optional: called with ("out" | "in", message) for a test log. Never sees the token.
+        self.on_traffic: Callable[[str, dict[str, Any]], None] | None = None
         self._server = socket.create_server((host, port))
         self._server.settimeout(0.5)
         self.port: int = self._server.getsockname()[1]
@@ -165,6 +167,7 @@ class TileBus:
         with self._lock:
             self._seq += 1
             event = {"type": "event", "seq": self._seq, "ts": commandlog.now(), "kind": kind, **data}
+            self._trace("out", event)
             if kind not in EPHEMERAL:
                 self._ring.append(event)
             elif kind in LATEST:
@@ -250,6 +253,7 @@ class TileBus:
         if not isinstance(msg, dict) or msg.get("type") != "request":
             client.send({"type": "response", "id": None, "ok": False, "error": "Expected a request"})
             return
+        self._trace("in", msg)
         rid = msg.get("id")
         name = msg.get("name")
         args = msg.get("args") or {}
@@ -266,7 +270,16 @@ class TileBus:
             log.exception("Tile request %s failed", name)
             client.send({"type": "response", "id": rid, "ok": False, "error": "Something went wrong"})
             return
+        self._trace("out", {"type": "response", "id": rid, "name": name, "ok": True})
         client.send({"type": "response", "id": rid, "ok": True, "result": result})
+
+    def _trace(self, direction: str, msg: dict[str, Any]) -> None:
+        if self.on_traffic is None or msg.get("kind") == "level":
+            return
+        try:
+            self.on_traffic(direction, msg)
+        except Exception:
+            log.debug("Tile traffic log failed", exc_info=True)
 
     def _drop(self, client: _Client) -> None:
         with self._lock:

@@ -170,3 +170,4 @@ wiztree = { open = '"C:\Programs\WizTree\WizTree64.exe"', also = ["disk space", 
 # screen and alerts are set in the tile itself (right-click > Settings).
 enabled = true   # open the tile when Jarvis starts
 exe = ""         # leave empty to use the one built in tile/src-tauri
+log = false      # testing: record every message to and from the tile in logs/tile.jsonl

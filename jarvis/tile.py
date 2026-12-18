@@ -9,6 +9,7 @@ stays open: the tile quits when Jarvis does.
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import subprocess
 import sys
@@ -16,8 +17,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import tilesettings
-from .config import DEFAULT_CONFIG_PATH, PROJECT_ROOT, Config
+from . import commandlog, tilesettings
+from .config import DEFAULT_CONFIG_PATH, LOG_DIR, PROJECT_ROOT, Config
 from .tilebus import RequestError, TileBus, history_page
 from .tools.base import ToolError
 
@@ -45,6 +46,7 @@ class TileLink:
         self._last_game: str | None = None
         self._art_url: str | None = None
         self._art_data: str | None = None
+        self._log_lock = threading.Lock()
         self._register()
 
     # -- requests from the tile -------------------------------------------------
@@ -244,11 +246,23 @@ class TileLink:
     # -- lifecycle --------------------------------------------------------------
 
     def start(self) -> TileLink:
+        if self.cfg.tile.log:
+            self.bus.on_traffic = self._log_traffic
         self.bus.start()
         threading.Thread(target=self._poll, name="tile-poll", daemon=True).start()
         if self.cfg.tile.enabled:
             self.launch()
         return self
+
+    def _log_traffic(self, direction: str, msg: dict) -> None:
+        entry: dict[str, Any] = {
+            k: (v[:60] + "...") if isinstance(v, str) and v.startswith("data:") else v for k, v in msg.items()}
+        args = entry.get("args")
+        if entry.get("name") == "set_setting" and isinstance(args, dict):
+            entry["args"] = {"key": args.get("key")}  # values can be long
+        line = json.dumps({"ts": commandlog.now(), "dir": direction, **entry}, ensure_ascii=False)
+        with self._log_lock, (LOG_DIR / "tile.jsonl").open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
 
     def launch(self) -> bool:
         exe = Path(self.cfg.tile.exe) if self.cfg.tile.exe else TILE_EXE

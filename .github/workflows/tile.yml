@@ -83,3 +83,10 @@ jobs:
 
       - name: Size of the exe
         run: ls -la tile/src-tauri/target/release/*.exe
+
+      - name: Keep the built tile for testing on the PC
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-tile
+          path: tile/src-tauri/target/release/jarvis-tile.exe
+          retention-days: 14

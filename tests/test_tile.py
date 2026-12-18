@@ -205,3 +205,15 @@ def test_progress_alone_sends_nothing(link):
     link.loop.toolbox.spotify.song = {**link.loop.toolbox.spotify.song, "progress_ms": 9000}
     link._now_playing()
     assert link.bus._seq == 1
+
+
+def test_traffic_log_never_has_token(link, tmp_path, monkeypatch):
+    import jarvis.tile as tile_mod
+
+    monkeypatch.setattr(tile_mod, "LOG_DIR", tmp_path)
+    link.bus.on_traffic = link._log_traffic
+    link.on_state("working")
+    link.bus._request(type("C", (), {"send": lambda self, m: True})(), b'{"type":"request","id":1,"name":"ping"}')
+    text = (tmp_path / "tile.jsonl").read_text(encoding="utf-8")
+    assert '"kind": "state"' in text and '"name": "ping"' in text
+    assert link.bus.token not in text

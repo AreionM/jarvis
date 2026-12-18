@@ -114,6 +114,8 @@ class TileConfig:
     enabled: bool = True
     # The tile program. Empty = the one built in tile/src-tauri/target/release.
     exe: str = ""
+    # For testing: write every message between Jarvis and the tile to logs/tile.jsonl.
+    log: bool = False
 
 
 @dataclass
