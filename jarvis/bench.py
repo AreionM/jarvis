@@ -31,15 +31,15 @@ BENCH_LOG = LOG_DIR / "bench.jsonl"
 
 # name: (budget, unit, what it means)
 BUDGETS: dict[str, tuple[float, str, str]] = {
-    "startup_s": (20.0, "s", "load wake word, VAD and Whisper"),
+    "startup_s": (20.0, "s", "load wake word, VAD and speech recognition"),
     "wake_frame_ms": (6.0, "ms", "wake word on one 80 ms frame"),
     "vad_frame_ms": (3.0, "ms", "speech detector on one 80 ms frame (only while recording)"),
     "idle_cpu_pct": (2.0, "%", "whole-CPU use while waiting for the wake word"),
     "ram_mb": (1500.0, "MB", "memory with everything loaded"),
-    "stt_s": (1.8, "s", "Whisper on a short spoken command"),
+    "stt_s": (0.5, "s", "speech recognition on a short spoken command (Parakeet; Whisper small.en takes ~1.9 s)"),
     "route_ms": (5.0, "ms", "fast-path routing of one typed command"),
     "tts_s": (1.5, "s", "the chosen voice making a short reply (cloud voices include the round trip)"),
-    "after_speech_s": (2.5, "s", "end-of-speech wait + Whisper + routing, for a fast-path command"),
+    "after_speech_s": (1.2, "s", "end-of-speech wait + speech recognition + routing, for a fast-path command"),
 }
 
 ROUTE_PHRASES = ["skip this song", "pause", "turn it up", "mute my mic", "switch to headphones",

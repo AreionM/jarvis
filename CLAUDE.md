@@ -21,7 +21,9 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **v1.1 "faster and sturdier" is merged (built in the cloud, not yet checked on the PC):** `record.end_silence_s` 0.5 and single-pass Whisper decoding; instant open/close for exact app, nickname and game names (`offline.exact_intent`, no Claude); soft "thinking" tick before Claude routes (`replies.thinking_tick`); `jarvis run` is now a watchdog (`jarvis/supervisor.py`) that restarts the app (`run --no-restart`) after a crash, and started from a console it relaunches itself with pythonw and exits so closing PowerShell no longer quits Jarvis (`run --foreground` to stay attached); ducking (`[ducking]`, `jarvis/ducking.py`: PC audio dips while listening and while answering, restored exactly, crash-safe via `state/duck.json`). **To check on the PC:** `jarvis bench` (after-speech time), cut-off sentences at 0.5 s, ducking depth and that the reply voice is still clear, kill the app from Task Manager and see it return.
 
-**Next step:** Aaron checks v1.1 on the PC, then v1.3 desktop tile (`docs/tile-design.md`).
+**v1.3 desktop tile is merged** (PR #34: `jarvis/tilebus.py`, `jarvis/tile.py`, `jarvis/tilesettings.py`, `tile/`; contract in `tile/PROTOCOL.md`). The first PC test felt slow, so the **speed pass** (`docs/speed.md`) followed: speech recognition is Parakeet through sherpa-onnx (`[stt] engine`, `jarvis stt download`, about 0.16 s instead of Whisper's 1.9 s). Voicemeeter calls are cached and run on `MixerWorker`. The mic mutes on the first wake frame. A leaked "Jarvis" is stripped from the transcript, and Jarvis listens again if nothing is left. Short speech waits a longer pause. Replies use a voice cache plus ElevenLabs streaming, and the Claude connection is kept warm.
+
+**Next step:** Aaron runs `uv sync` and `jarvis stt download`, then tests the speed pass with the tile (`docs/speed.md`, "Checking it on the PC").
 
 Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to start if another is running (lock on `state/jarvis.lock`, `jarvis/instance.py`); quit the tray app before `jarvis listen`.
 
@@ -48,7 +50,8 @@ Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to star
 mic (Fifine, 16 kHz, 80 ms frames)
   -> openWakeWord "hey_jarvis" (+ bare Jarvis)  jarvis/wake.py   WakeWord
   -> record until quiet (Silero VAD)      jarvis/audio.py  SpeechDetector, Endpointer, record_command
-  -> faster-whisper on CPU                jarvis/stt.py    Transcriber
+     (mic muted for Discord on the first wake frame, ducking, via jarvis/mixerworker.py)
+  -> Parakeet (sherpa-onnx) or Whisper    jarvis/stt.py    load_transcriber; router.strip_wake drops a leaked "Jarvis"
   -> fast-path router, else Claude tool call  jarvis/router.py, jarvis/brain.py, jarvis/commands.py
   -> tool executor (Toolbox)                  jarvis/tools/ -> Steam / Spotify / Voicemeeter / media keys / apps
   -> chime or Piper voice reply (smart mode)  jarvis/replies.py, jarvis/speech.py
@@ -60,7 +63,9 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `config.toml` | Every setting. Unknown keys raise an error (catches typos) |
 | `jarvis/config.py` | Typed config loading |
 | `jarvis/audio.py` | Mic stream (prefers WASAPI with auto-convert, then MME), VAD, endpointing, recording, chimes |
-| `jarvis/stt.py` | faster-whisper wrapper; vocabulary list passed as `initial_prompt` |
+| `jarvis/stt.py` | `load_transcriber`: Parakeet TDT 0.6B v2 int8 via sherpa-onnx (default, model in `models/stt/`, `jarvis stt download`), or faster-whisper (vocabulary as `initial_prompt`; used when Parakeet isn't downloaded) |
+| `jarvis/mixerworker.py` | Voicemeeter mic mute and ducking on a background thread (merged requests, timings logged); only unmutes a mic it muted |
+| `docs/speed.md` | Where the time went on the PC, what changed, STT comparison, how to check |
 | `jarvis/listen.py` | `listen` loop and `wake-test` |
 | `jarvis/creds.py` | Keys in Windows Credential Manager via `keyring` (service `jarvis`) |
 | `jarvis/commandlog.py` | Every command appended to `logs/commands.jsonl` (for v1.3 habits) |
@@ -79,7 +84,7 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/evalset.py` | The 20 phrases for `jarvis eval-router` |
 | `jarvis/voiceloop.py` | `VoiceLoop`: wake word or hotkey -> record -> handle -> reply -> spoken yes/no for confirmations. Optional Discord mic mute while recording |
 | `jarvis/replies.py` | `plan(mode, outcome)` -> speak and/or chime; `is_yes()` |
-| `jarvis/speech.py` | `Speaker`: plays the chosen voice engine; if a cloud one fails it uses the local fallback (cloud retried after 30 s) |
+| `jarvis/speech.py` | `Speaker`: plays the chosen voice engine; if a cloud one fails it uses the local fallback (cloud retried after 30 s). `VoiceCache` (`state/voicecache/`), `prewarm()` of common lines for cloud voices, streaming playback (`StreamPlayer`) for engines with `stream()` |
 | `jarvis/tts/` | Voice engines: `piper.py`, `kokoro.py` (local, models in `models/`, git-ignored), `elevenlabs.py`, `cartesia.py` (cloud, keys in Credential Manager). `__init__.py` has `VoiceState` (choice saved in `state/voice.json`), `resolve()` for spoken names and `PRESETS` |
 | `jarvis/tools/voice.py` | `voice` tool: "change your voice to Kokoro / George", "try another voice", "which voice is this" (fast-path rules in `router.py`) |
 | `jarvis/voicecompare.py` | `jarvis voice compare`: every usable voice saying the same lines, WAVs plus `voice-samples/index.html` |
