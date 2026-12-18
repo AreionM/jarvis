@@ -231,3 +231,9 @@ def test_restart_settings_wait_for_a_restart(link):
     before = link.cfg.stt.model
     assert call(link, "set_setting", {"key": "stt.model", "value": "base.en"})["restart"] is True
     assert link.cfg.stt.model == before
+
+
+def test_reply_mode_from_settings_applies_now(link):
+    link.loop.toolbox.assistant = type("A", (), {"mode": "smart"})()
+    call(link, "set_setting", {"key": "replies.mode", "value": "quiet"})
+    assert link.loop.toolbox.assistant.mode == "quiet"

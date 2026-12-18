@@ -379,11 +379,15 @@ def test_cli(cfg: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert ts.cli("teach", "fire fox", "firefox", cfg) == 0
 
 
-def test_apply_live_updates_sections_in_place(cfg):
+def test_apply_live_moves_only_the_changed_setting(cfg):
     live = load_config(cfg)
-
-    games = live.games
+    replies = live.replies
+    ts.set_setting("stt.model", "base.en", cfg)  # restart-only, stays pending
+    ts.set_setting("replies.speed", 1.3, cfg)
+    assert ts.apply_live(live, cfg, "replies.speed") == "replies"
+    assert live.replies is replies and replies.speed == 1.3
+    assert live.stt.model != "base.en"
     ts.set_setting("games.aliases", {"hd2": "Helldivers 2"}, cfg)
     assert ts.apply_live(live, cfg, "games.aliases") == "games"
-    assert live.games is games and live.games["aliases"] == {"hd2": "Helldivers 2"}
+    assert live.games["aliases"] == {"hd2": "Helldivers 2"}
     assert ts.apply_live(live, cfg, "startup.logon") is None

@@ -710,22 +710,26 @@ def set_setting(key: str, value: Any, path: Path | str = DEFAULT_CONFIG_PATH) ->
 
 
 def apply_live(live: Any, path: Path | str, key: str) -> str | None:
-    """Copy the changed setting's section from config.toml into the running config, in place,
-    so every object holding that section (ducking, the speaker, the voice loop) sees it at once.
+    """Copy one changed setting from config.toml into the running config. Only that setting moves,
+    so a pending restart-only change in the same section stays pending. Dataclass sections are
+    changed in place (the ducker and speaker hold them); dict sections are swapped for a new dict
+    so a reader on another thread never sees one half updated.
     Returns the section name, or None when there is nothing to apply (start at logon)."""
-    section = key.split(".")[0]
-    if section not in {f.name for f in dataclasses.fields(live)}:
+    section, _, rest = key.partition(".")
+    if section not in {f.name for f in dataclasses.fields(live)} or not rest:
         return None
+    leaf = rest.split(".")[0]
     new = getattr(load_config(path), section)
     old = getattr(live, section)
     if isinstance(old, dict):
-        old.clear()
-        old.update(new)
-    elif dataclasses.is_dataclass(old):
-        for f in dataclasses.fields(old):
-            setattr(old, f.name, getattr(new, f.name))
+        updated = dict(old)
+        if leaf in new:
+            updated[leaf] = new[leaf]
+        else:
+            updated.pop(leaf, None)
+        setattr(live, section, updated)
     else:
-        setattr(live, section, new)
+        setattr(old, leaf, getattr(new, leaf))
     return section
 
 

@@ -147,9 +147,16 @@ class TileLink:
         except Exception:
             log.exception("Couldn't apply %s live; it applies after a restart", key)
             return
-        forget = getattr(getattr(self.loop, "toolbox", None), "forget", None)
+        toolbox = getattr(self.loop, "toolbox", None)
+        forget = getattr(toolbox, "forget", None)
         if section and forget is not None:
             forget(*REBUILD.get(section, ()))
+        if key == "replies.mode" and toolbox is not None:
+            toolbox.assistant.mode = self.cfg.replies.mode
+        if key == "replies.speed":
+            engines = getattr(getattr(self.loop, "speaker", None), "_engines", None)
+            if isinstance(engines, dict):
+                engines.clear()  # voices are built with the speed; rebuilt on the next reply
 
     def _teach(self, args: dict) -> dict:
         return tilesettings.teach_alias(str(args.get("heard", "")), str(args.get("meant", "")), self.config_path)
