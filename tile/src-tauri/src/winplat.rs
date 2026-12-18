@@ -19,7 +19,8 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClassNameW, GetCursorPos, GetForegroundWindow, GetShellWindow, GetSystemMetrics,
         GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, SetWindowLongPtrW,
-        ShowWindow, GWL_EXSTYLE, SM_SWAPBUTTON, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE,
+        SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, SM_SWAPBUTTON,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW,
     };
 
@@ -137,9 +138,36 @@ mod imp {
     }
 
     /// Show without activating (the game keeps focus).
+    ///
+    /// The shell shows and hides its windows with plain `ShowWindow` and
+    /// never through Tauri, because Tauri/tao's show always activates. tao
+    /// then believes the window is hidden; that is harmless as long as no
+    /// window *flag* changes afterwards (a flag change makes tao re-apply
+    /// visibility), which is why always-on-top is also set here.
     pub fn show_noactivate(hwnd: HWND) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    pub fn hide(hwnd: HWND) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+
+    pub fn set_topmost(hwnd: HWND, on: bool) {
+        unsafe {
+            let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            let _ = SetWindowPos(
+                hwnd,
+                Some(after),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
     }
 

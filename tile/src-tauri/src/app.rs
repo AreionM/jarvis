@@ -348,7 +348,17 @@ fn hide_main(app: &AppHandle) {
         if !lock(&app.state::<Shell>().settings).layout.is_banner() {
             remember_position(app, &win);
         }
-        let _ = win.hide();
+        #[cfg(windows)]
+        match win.hwnd() {
+            Ok(h) => winplat::hide(h),
+            Err(_) => {
+                let _ = win.hide();
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = win.hide();
+        }
     }
     app.state::<Shell>().save();
     check_pause(app);
@@ -834,7 +844,15 @@ async fn set_tile_setting(app: AppHandle, key: String, value: Value) -> Result<V
     }
     if after.always_on_top != before.always_on_top {
         if let Some(w) = main_window(&app) {
-            let _ = w.set_always_on_top(after.always_on_top);
+            // See winplat::show_noactivate for why this isn't Tauri's call.
+            #[cfg(windows)]
+            if let Ok(h) = w.hwnd() {
+                winplat::set_topmost(h, after.always_on_top);
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = w.set_always_on_top(after.always_on_top);
+            }
         }
     }
     if after.pause_when != before.pause_when || after.fullscreen_scope != before.fullscreen_scope {
