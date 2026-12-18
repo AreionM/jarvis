@@ -127,7 +127,10 @@ mod tests {
         assert!(p.resolve(&json!({"type":"response","id":b,"ok":true,"result":{"n":2}})));
         assert!(p.resolve(&json!({"type":"response","id":a,"ok":false,"error":"Nope"})));
         assert_eq!(p.wait(b, rb, REQUEST_TIMEOUT).await, Ok(json!({"n":2})));
-        assert_eq!(p.wait(a, ra, REQUEST_TIMEOUT).await, Err("Nope".to_string()));
+        assert_eq!(
+            p.wait(a, ra, REQUEST_TIMEOUT).await,
+            Err("Nope".to_string())
+        );
         assert!(p.is_empty());
     }
 
@@ -169,14 +172,23 @@ mod tests {
         let (a, ra) = p.register();
         let (b, rb) = p.register();
         p.fail_all("Jarvis is off");
-        assert_eq!(p.wait(a, ra, REQUEST_TIMEOUT).await, Err("Jarvis is off".into()));
-        assert_eq!(p.wait(b, rb, REQUEST_TIMEOUT).await, Err("Jarvis is off".into()));
+        assert_eq!(
+            p.wait(a, ra, REQUEST_TIMEOUT).await,
+            Err("Jarvis is off".into())
+        );
+        assert_eq!(
+            p.wait(b, rb, REQUEST_TIMEOUT).await,
+            Err("Jarvis is off".into())
+        );
     }
 
     #[test]
     fn request_shape() {
         let m = request_message(7, "media", json!({"action":"next"}));
-        assert_eq!(m, json!({"type":"request","id":7,"name":"media","args":{"action":"next"}}));
+        assert_eq!(
+            m,
+            json!({"type":"request","id":7,"name":"media","args":{"action":"next"}})
+        );
         assert_eq!(request_message(1, "ping", Value::Null)["args"], json!({}));
     }
 }

@@ -440,10 +440,19 @@ pub mod tests {
     #[test]
     fn monitor_for_rect_prefers_largest_overlap() {
         let ms = two();
-        assert_eq!(monitor_for_rect(&ms, &Rect::new(2400, 100, 420, 800)), Some(1));
-        assert_eq!(monitor_for_rect(&ms, &Rect::new(2300, 100, 420, 800)), Some(0));
+        assert_eq!(
+            monitor_for_rect(&ms, &Rect::new(2400, 100, 420, 800)),
+            Some(1)
+        );
+        assert_eq!(
+            monitor_for_rect(&ms, &Rect::new(2300, 100, 420, 800)),
+            Some(0)
+        );
         // Entirely off screen: nearest.
-        assert_eq!(monitor_for_rect(&ms, &Rect::new(9000, 100, 420, 800)), Some(1));
+        assert_eq!(
+            monitor_for_rect(&ms, &Rect::new(9000, 100, 420, 800)),
+            Some(1)
+        );
     }
 
     #[test]
@@ -451,12 +460,18 @@ pub mod tests {
         let mut ms = two();
         let r = Rect::new(2560 + 100, 50, 420, 800);
         let s = SavedPos::capture(&r, &ms).unwrap();
-        assert_eq!((s.monitor.as_str(), s.dx, s.dy), ("\\\\.\\DISPLAY2", 100, 50));
+        assert_eq!(
+            (s.monitor.as_str(), s.dx, s.dy),
+            ("\\\\.\\DISPLAY2", 100, 50)
+        );
         assert_eq!(s.corner, Corner::TopLeft);
         // The second screen is moved to the left of the primary.
         ms[1].bounds.x = -1920;
         ms[1].work.x = -1920;
-        assert_eq!(restore(Some(&s), 420, 800, &ms), Some(Rect::new(-1820, 50, 420, 800)));
+        assert_eq!(
+            restore(Some(&s), 420, 800, &ms),
+            Some(Rect::new(-1820, 50, 420, 800))
+        );
     }
 
     #[test]
@@ -494,8 +509,14 @@ pub mod tests {
     fn offscreen_recovery() {
         let ms = two();
         // Fully on screen, or mostly hanging off but grabbable: leave it.
-        assert_eq!(recover_if_offscreen(&Rect::new(100, 100, 420, 800), Corner::TopLeft, &ms), None);
-        assert_eq!(recover_if_offscreen(&Rect::new(-370, 100, 420, 800), Corner::TopLeft, &ms), None);
+        assert_eq!(
+            recover_if_offscreen(&Rect::new(100, 100, 420, 800), Corner::TopLeft, &ms),
+            None
+        );
+        assert_eq!(
+            recover_if_offscreen(&Rect::new(-370, 100, 420, 800), Corner::TopLeft, &ms),
+            None
+        );
         // Only a 20 px sliver on screen: recover.
         let r = recover_if_offscreen(&Rect::new(-400, 100, 420, 800), Corner::TopLeft, &ms);
         assert_eq!(r, Some(Rect::new(16, 16, 420, 800)));
@@ -511,18 +532,27 @@ pub mod tests {
     fn snapping() {
         let ms = two();
         let m = &ms[0];
-        assert_eq!(snap(Rect::new(10, 12, 420, 800), m), Rect::new(0, 0, 420, 800));
+        assert_eq!(
+            snap(Rect::new(10, 12, 420, 800), m),
+            Rect::new(0, 0, 420, 800)
+        );
         assert_eq!(
             snap(Rect::new(2560 - 430, 1392 - 805, 420, 800), m),
             Rect::new(2560 - 420, 1392 - 800, 420, 800)
         );
-        assert_eq!(snap(Rect::new(500, 300, 420, 800), m), Rect::new(500, 300, 420, 800));
+        assert_eq!(
+            snap(Rect::new(500, 300, 420, 800), m),
+            Rect::new(500, 300, 420, 800)
+        );
     }
 
     #[test]
     fn clamp_and_notice_placement() {
         let ms = two();
-        assert_eq!(clamp_into(Rect::new(-50, -50, 100, 100), &ms[0].work), Rect::new(0, 0, 100, 100));
+        assert_eq!(
+            clamp_into(Rect::new(-50, -50, 100, 100), &ms[0].work),
+            Rect::new(0, 0, 100, 100)
+        );
         let n = notice_rect(&ms[1], (360.0, 400.0));
         assert_eq!((n.w, n.h), (450, 500));
         assert_eq!(n.right(), ms[1].work.right() - 20);

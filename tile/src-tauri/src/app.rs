@@ -95,10 +95,20 @@ fn monitors(win: &WebviewWindow) -> Vec<Monitor> {
             let pos = *m.position();
             let size = *m.size();
             let wa = m.work_area();
+            let bounds = Rect::new(pos.x, pos.y, size.width, size.height);
+            let work = Rect::new(wa.position.x, wa.position.y, wa.size.width, wa.size.height);
             Monitor {
-                name: m.name().cloned().unwrap_or_else(|| format!("{},{}", pos.x, pos.y)),
-                bounds: Rect::new(pos.x, pos.y, size.width, size.height),
-                work: Rect::new(wa.position.x, wa.position.y, wa.size.width, wa.size.height),
+                name: m
+                    .name()
+                    .cloned()
+                    .unwrap_or_else(|| format!("{},{}", pos.x, pos.y)),
+                bounds,
+                // Some platforms report no work area; use the whole screen then.
+                work: if work.w == 0 || work.h == 0 {
+                    bounds
+                } else {
+                    work
+                },
                 scale: m.scale_factor(),
                 primary: primary_pos == Some(pos),
             }
@@ -178,9 +188,13 @@ fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Opti
     let shell = app.state::<Shell>();
     // A hidden window's spot isn't meaningful (e.g. at startup, before the
     // first placement), so only a visible one is kept or remembered.
-    let current = if is_visible(&win) { window_rect(&win) } else { None };
+    let current = if is_visible(&win) {
+        window_rect(&win)
+    } else {
+        None
+    };
     let old_layout = lock(&shell.settings).layout;
-    if current.is_some() && !old_layout.is_banner() && !shell.applying.load(Ordering::SeqCst) {
+    if current.is_some() && !old_layout.is_banner() {
         remember_position(app, &win);
     }
     let saved_screen = lock(&shell.settings).screen.clone();
@@ -322,7 +336,11 @@ fn on_tile_event(app: &AppHandle, msg: &Value) {
         Some("show") => show_main(app),
         Some("hide") => hide_main(app),
         Some("layout") => {
-            if let Some(l) = msg.get("layout").and_then(Value::as_str).and_then(Layout::parse) {
+            if let Some(l) = msg
+                .get("layout")
+                .and_then(Value::as_str)
+                .and_then(Layout::parse)
+            {
                 apply_layout(app, l, None, None);
                 show_main(app);
             }
@@ -402,7 +420,9 @@ fn on_notice(app: &AppHandle, msg: &Value) {
         n.pending = vec![msg.clone()];
         n.ready = false;
     }
-    let Some(m) = target.and_then(|i| ms.get(i)) else { return };
+    let Some(m) = target.and_then(|i| ms.get(i)) else {
+        return;
+    };
     let r = geometry::notice_rect(m, NOTICE_SIZE);
     let built = WebviewWindowBuilder::new(app, NOTICE, WebviewUrl::App("notice.html".into()))
         .title("Jarvis notice")
@@ -537,7 +557,10 @@ async fn drag_session(app: AppHandle) {
         let step = lock(&shell.drag).as_mut().map(|d| d.sample(cursor));
         if let Some(DragStep::Preview(p)) = step {
             showing = p.is_some();
-            let screen = p.as_ref().and_then(|d| ms.get(d.monitor)).map(|m| m.name.clone());
+            let screen = p
+                .as_ref()
+                .and_then(|d| ms.get(d.monitor))
+                .map(|m| m.name.clone());
             let _ = app.emit(
                 "dock_preview",
                 json!({"edge": edge_str(p.map(|d| d.edge)), "screen": screen}),

@@ -178,7 +178,8 @@ mod tests {
     use crate::geometry::Corner;
 
     fn tmp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("jarvis-tile-test-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("jarvis-tile-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("Jarvis").join("tile-settings.json")
     }
@@ -229,7 +230,10 @@ mod tests {
         assert!(s.set("screen", json!(5)).is_err());
         assert!(s.set("screen", json!("")).is_ok());
         assert_eq!(s.screen, None);
-        assert!(s.set("positions", json!({})).unwrap_err().contains("Unknown"));
+        assert!(s
+            .set("positions", json!({}))
+            .unwrap_err()
+            .contains("Unknown"));
         assert_eq!(s.pause_when, PauseWhen::Hidden);
         assert_eq!(s.alerts_on, AlertsOn::Tile);
     }
@@ -268,6 +272,8 @@ mod tests {
     #[test]
     fn path_ends_in_jarvis_folder() {
         let p = default_path();
-        assert!(p.ends_with("Jarvis/tile-settings.json") || p.ends_with("Jarvis\\tile-settings.json"));
+        assert!(
+            p.ends_with("Jarvis/tile-settings.json") || p.ends_with("Jarvis\\tile-settings.json")
+        );
     }
 }

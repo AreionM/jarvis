@@ -85,12 +85,18 @@ mod tests {
         assert_eq!(d.sample((500, 500)), DragStep::None);
         assert_eq!(
             d.sample((500, 10)),
-            DragStep::Preview(Some(Dock { monitor: 0, edge: Edge::Top }))
+            DragStep::Preview(Some(Dock {
+                monitor: 0,
+                edge: Edge::Top
+            }))
         );
         assert_eq!(d.sample((520, 5)), DragStep::None);
         assert_eq!(
             d.sample((3000, 1050)),
-            DragStep::Preview(Some(Dock { monitor: 1, edge: Edge::Bottom }))
+            DragStep::Preview(Some(Dock {
+                monitor: 1,
+                edge: Edge::Bottom
+            }))
         );
         assert_eq!(d.sample((3000, 500)), DragStep::Preview(None));
         assert_eq!(d.release(Some(0)), None);
@@ -100,14 +106,26 @@ mod tests {
     fn release_on_edge_docks() {
         let mut d = DragTracker::new(two());
         d.sample((3000, 2));
-        assert_eq!(d.release(Some(0)), Some(Dock { monitor: 1, edge: Edge::Top }));
+        assert_eq!(
+            d.release(Some(0)),
+            Some(Dock {
+                monitor: 1,
+                edge: Edge::Top
+            })
+        );
     }
 
     #[test]
     fn forced_preview_uses_tile_monitor() {
         let mut d = DragTracker::new(two());
         d.force(Some(Edge::Bottom));
-        assert_eq!(d.release(Some(1)), Some(Dock { monitor: 1, edge: Edge::Bottom }));
+        assert_eq!(
+            d.release(Some(1)),
+            Some(Dock {
+                monitor: 1,
+                edge: Edge::Bottom
+            })
+        );
         let mut d = DragTracker::new(two());
         d.force(Some(Edge::Bottom));
         assert_eq!(d.release(None), None);

@@ -332,7 +332,10 @@ mod tests {
     #[tokio::test]
     async fn request_without_link_fails_fast() {
         let link = Link::new();
-        assert_eq!(link.request("ping", json!({})).await, Err("Jarvis is off".into()));
+        assert_eq!(
+            link.request("ping", json!({})).await,
+            Err("Jarvis is off".into())
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -352,12 +355,17 @@ mod tests {
         let (sock, _) = listener.accept().await.unwrap();
         let (r, mut w) = sock.into_split();
         let mut lines = BufReader::new(r).lines();
-        let hello: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        let hello: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
         assert_eq!(hello, json!({"type":"hello","token":"tok"}));
-        w.write_all(b"{\"type\":\"welcome\",\"seq\":3,\"version\":1}\n{\"type\":\"event\",\"kind\":")
+        w.write_all(
+            b"{\"type\":\"welcome\",\"seq\":3,\"version\":1}\n{\"type\":\"event\",\"kind\":",
+        )
+        .await
+        .unwrap();
+        w.write_all(b"\"state\",\"state\":\"listening\"}\n")
             .await
             .unwrap();
-        w.write_all(b"\"state\",\"state\":\"listening\"}\n").await.unwrap();
         until(|| sink.msgs.lock().unwrap().len() == 2).await;
         assert_eq!(*sink.links.lock().unwrap(), vec![false, true]);
         assert!(link.is_up());
@@ -369,9 +377,14 @@ mod tests {
         assert_eq!(sent["name"], "media");
         assert_eq!(sent["args"], json!({"action":"next"}));
         let id = sent["id"].as_u64().unwrap();
-        w.write_all(format!("{{\"type\":\"response\",\"id\":{id},\"ok\":true,\"result\":{{\"done\":1}}}}\n").as_bytes())
-            .await
-            .unwrap();
+        w.write_all(
+            format!(
+                "{{\"type\":\"response\",\"id\":{id},\"ok\":true,\"result\":{{\"done\":1}}}}\n"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
         assert_eq!(req.await.unwrap(), Ok(json!({"done":1})));
 
         // An unanswered request times out.
@@ -383,7 +396,8 @@ mod tests {
         // Pausing turns the switches off; a want request while paused is deferred.
         link.set_paused(true);
         for name in WANTS {
-            let m: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            let m: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
             assert_eq!(m["name"], name);
             assert_eq!(m["args"], json!({"on": false}));
         }
@@ -393,7 +407,10 @@ mod tests {
         );
         link.set_paused(false);
         let m: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-        assert_eq!((m["name"].as_str(), &m["args"]), (Some("want_levels"), &json!({"on": true})));
+        assert_eq!(
+            (m["name"].as_str(), &m["args"]),
+            (Some("want_levels"), &json!({"on": true}))
+        );
 
         // Drop the connection: link goes down, then it reconnects.
         drop(w);
@@ -404,11 +421,16 @@ mod tests {
         let (r, mut w) = sock.into_split();
         let mut lines = BufReader::new(r).lines();
         let _hello = lines.next_line().await.unwrap();
-        w.write_all(b"{\"type\":\"welcome\",\"seq\":3,\"version\":1}\n").await.unwrap();
+        w.write_all(b"{\"type\":\"welcome\",\"seq\":3,\"version\":1}\n")
+            .await
+            .unwrap();
         until(|| sink.links.lock().unwrap().len() == 4).await;
         // The remembered switch is sent again on the new connection.
         let m: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-        assert_eq!((m["name"].as_str(), &m["args"]), (Some("want_levels"), &json!({"on": true})));
+        assert_eq!(
+            (m["name"].as_str(), &m["args"]),
+            (Some("want_levels"), &json!({"on": true}))
+        );
 
         // No target: stays down and makes no connections.
         tx.send(None).unwrap();

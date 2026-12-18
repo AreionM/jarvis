@@ -35,6 +35,11 @@ windows = { version = "0.62", features = [
 ] }
 windows-core = "0.62"
 
+[features]
+# Serve the built UI (ui/dist) instead of the dev server. `tauri build`
+# turns this on; `cargo build --features custom-protocol` does it by hand.
+custom-protocol = ["tauri/custom-protocol"]
+
 [dev-dependencies]
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
 

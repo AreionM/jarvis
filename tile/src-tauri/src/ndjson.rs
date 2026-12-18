@@ -102,7 +102,10 @@ mod tests {
     #[test]
     fn whole_lines() {
         let mut f = LineFramer::new(100);
-        assert_eq!(f.push(b"{\"a\":1}\n{\"b\":2}\n"), vec!["{\"a\":1}", "{\"b\":2}"]);
+        assert_eq!(
+            f.push(b"{\"a\":1}\n{\"b\":2}\n"),
+            vec!["{\"a\":1}", "{\"b\":2}"]
+        );
     }
 
     #[test]
@@ -113,7 +116,10 @@ mod tests {
         for b in input.iter() {
             lines.extend(f.push(std::slice::from_ref(b)));
         }
-        assert_eq!(lines, vec!["{\"type\":\"event\",\"kind\":\"state\"}", "{\"x\":\"é\"}"]);
+        assert_eq!(
+            lines,
+            vec!["{\"type\":\"event\",\"kind\":\"state\"}", "{\"x\":\"é\"}"]
+        );
     }
 
     #[test]

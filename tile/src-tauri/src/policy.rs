@@ -1,7 +1,7 @@
 //! Decisions with no Windows calls in them: when to pause, where notices go
 //! and when to skip them. The Windows side (`winplat`) only gathers facts.
 
-use crate::geometry::{primary_index, find_by_name, Layout, Monitor};
+use crate::geometry::{find_by_name, primary_index, Layout, Monitor};
 use crate::settings::{AlertsOn, FullscreenScope, PauseWhen};
 
 /// What the full-screen check found.
@@ -62,7 +62,12 @@ pub fn notice_monitor(
         AlertsOn::Tile => fallback,
         AlertsOn::Screen2 => notice_screen
             .and_then(|n| find_by_name(monitors, n))
-            .or_else(|| monitors.iter().position(|m| !m.primary).filter(|_| monitors.len() > 1))
+            .or_else(|| {
+                monitors
+                    .iter()
+                    .position(|m| !m.primary)
+                    .filter(|_| monitors.len() > 1)
+            })
             .or(fallback),
     }
 }
@@ -75,7 +80,10 @@ pub fn skip_notice(
     tile_monitor: Option<usize>,
     notice_monitor: Option<usize>,
 ) -> bool {
-    layout == Layout::Full && tile_visible && tile_monitor.is_some() && tile_monitor == notice_monitor
+    layout == Layout::Full
+        && tile_visible
+        && tile_monitor.is_some()
+        && tile_monitor == notice_monitor
 }
 
 #[cfg(test)]
@@ -97,29 +105,86 @@ mod tests {
         let none = Fullscreen::default();
         assert!(!should_pause(Never, SameMonitor, false, None, &fs(None)));
         assert!(should_pause(Hidden, SameMonitor, false, None, &none));
-        assert!(!should_pause(Hidden, SameMonitor, true, None, &fs(Some("A"))));
-        assert!(should_pause(HiddenOrFullscreen, SameMonitor, false, Some("A"), &none));
-        assert!(!should_pause(HiddenOrFullscreen, SameMonitor, true, Some("A"), &none));
+        assert!(!should_pause(
+            Hidden,
+            SameMonitor,
+            true,
+            None,
+            &fs(Some("A"))
+        ));
+        assert!(should_pause(
+            HiddenOrFullscreen,
+            SameMonitor,
+            false,
+            Some("A"),
+            &none
+        ));
+        assert!(!should_pause(
+            HiddenOrFullscreen,
+            SameMonitor,
+            true,
+            Some("A"),
+            &none
+        ));
         // Game on screen A, tile on screen B: keep running with same_monitor.
-        assert!(!should_pause(HiddenOrFullscreen, SameMonitor, true, Some("B"), &fs(Some("A"))));
-        assert!(should_pause(HiddenOrFullscreen, SameMonitor, true, Some("A"), &fs(Some("A"))));
-        assert!(should_pause(HiddenOrFullscreen, AnyMonitor, true, Some("B"), &fs(Some("A"))));
+        assert!(!should_pause(
+            HiddenOrFullscreen,
+            SameMonitor,
+            true,
+            Some("B"),
+            &fs(Some("A"))
+        ));
+        assert!(should_pause(
+            HiddenOrFullscreen,
+            SameMonitor,
+            true,
+            Some("A"),
+            &fs(Some("A"))
+        ));
+        assert!(should_pause(
+            HiddenOrFullscreen,
+            AnyMonitor,
+            true,
+            Some("B"),
+            &fs(Some("A"))
+        ));
         // Exclusive full screen with no monitor known counts as ours.
-        assert!(should_pause(HiddenOrFullscreen, SameMonitor, true, Some("B"), &fs(None)));
+        assert!(should_pause(
+            HiddenOrFullscreen,
+            SameMonitor,
+            true,
+            Some("B"),
+            &fs(None)
+        ));
     }
 
     #[test]
     fn notice_screen_choice() {
         let ms = two();
         // Default: the second monitor, wherever the tile is.
-        assert_eq!(notice_monitor(AlertsOn::Screen2, None, Some(0), &ms), Some(1));
-        assert_eq!(notice_monitor(AlertsOn::Screen2, None, Some(1), &ms), Some(1));
+        assert_eq!(
+            notice_monitor(AlertsOn::Screen2, None, Some(0), &ms),
+            Some(1)
+        );
+        assert_eq!(
+            notice_monitor(AlertsOn::Screen2, None, Some(1), &ms),
+            Some(1)
+        );
         // Chosen by name; a missing one falls back to the second monitor.
-        assert_eq!(notice_monitor(AlertsOn::Screen2, Some("\\\\.\\DISPLAY1"), Some(1), &ms), Some(0));
-        assert_eq!(notice_monitor(AlertsOn::Screen2, Some("gone"), Some(0), &ms), Some(1));
+        assert_eq!(
+            notice_monitor(AlertsOn::Screen2, Some("\\\\.\\DISPLAY1"), Some(1), &ms),
+            Some(0)
+        );
+        assert_eq!(
+            notice_monitor(AlertsOn::Screen2, Some("gone"), Some(0), &ms),
+            Some(1)
+        );
         // One monitor: follow the tile.
         let one = vec![ms[0].clone()];
-        assert_eq!(notice_monitor(AlertsOn::Screen2, None, Some(0), &one), Some(0));
+        assert_eq!(
+            notice_monitor(AlertsOn::Screen2, None, Some(0), &one),
+            Some(0)
+        );
         assert_eq!(notice_monitor(AlertsOn::Screen2, None, None, &one), Some(0));
         // alerts_on = tile.
         assert_eq!(notice_monitor(AlertsOn::Tile, None, Some(1), &ms), Some(1));

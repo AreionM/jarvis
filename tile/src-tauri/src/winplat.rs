@@ -24,18 +24,32 @@ mod imp {
     };
 
     /// Shell windows that cover a monitor without being "full screen".
-    const SHELL_CLASSES: [&str; 4] = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
+    const SHELL_CLASSES: [&str; 4] = [
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+    ];
 
     fn monitor_name(hwnd: HWND) -> Option<(String, RECT)> {
         unsafe {
             let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let mut info = MONITORINFOEXW::default();
             info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-            if !GetMonitorInfoW(hmon, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO).as_bool() {
+            if !GetMonitorInfoW(hmon, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO)
+                .as_bool()
+            {
                 return None;
             }
-            let len = info.szDevice.iter().position(|&c| c == 0).unwrap_or(info.szDevice.len());
-            Some((String::from_utf16_lossy(&info.szDevice[..len]), info.monitorInfo.rcMonitor))
+            let len = info
+                .szDevice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(info.szDevice.len());
+            Some((
+                String::from_utf16_lossy(&info.szDevice[..len]),
+                info.monitorInfo.rcMonitor,
+            ))
         }
     }
 
@@ -55,20 +69,32 @@ mod imp {
             );
             let fg = GetForegroundWindow();
             if fg.0.is_null() || fg == GetShellWindow() || IsIconic(fg).as_bool() {
-                return Fullscreen { active: exclusive, monitor: None };
+                return Fullscreen {
+                    active: exclusive,
+                    monitor: None,
+                };
             }
             // Our own windows (tile, console, notice) never count.
             let mut pid = 0u32;
             GetWindowThreadProcessId(fg, Some(&mut pid));
             if pid == std::process::id() {
-                return Fullscreen { active: exclusive, monitor: None };
+                return Fullscreen {
+                    active: exclusive,
+                    monitor: None,
+                };
             }
             let cls = class_name(fg);
             if SHELL_CLASSES.contains(&cls.as_str()) {
-                return Fullscreen { active: exclusive, monitor: None };
+                return Fullscreen {
+                    active: exclusive,
+                    monitor: None,
+                };
             }
             let Some((name, mon)) = monitor_name(fg) else {
-                return Fullscreen { active: exclusive, monitor: None };
+                return Fullscreen {
+                    active: exclusive,
+                    monitor: None,
+                };
             };
             let mut r = RECT::default();
             let covers = GetWindowRect(fg, &mut r).is_ok()
@@ -90,7 +116,11 @@ mod imp {
             let mut p = POINT::default();
             GetCursorPos(&mut p).ok()?;
             // GetAsyncKeyState reads physical buttons; follow a swapped mouse.
-            let vk = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+            let vk = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+                VK_RBUTTON
+            } else {
+                VK_LBUTTON
+            };
             let down = (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0;
             Some(((p.x, p.y), Some(down)))
         }

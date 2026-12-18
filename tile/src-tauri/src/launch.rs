@@ -58,7 +58,11 @@ where
             Some((k, v)) => (k, Some(v.to_string())),
             None => (arg, None),
         };
-        let mut value = || inline.clone().or_else(|| it.next().map(|v| v.as_ref().to_string()));
+        let mut value = || {
+            inline
+                .clone()
+                .or_else(|| it.next().map(|v| v.as_ref().to_string()))
+        };
         match key {
             "--dev-port" => port = value().and_then(|v| v.parse().ok()),
             "--dev-token" => token = value(),
