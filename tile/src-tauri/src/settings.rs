@@ -51,6 +51,8 @@ pub struct TileSettings {
     pub remember_position: bool,
     /// Per-layout positions (banners are computed, not saved).
     pub positions: BTreeMap<String, SavedPos>,
+    /// The last non-banner layout, used when a banner is dragged off its edge.
+    pub last_floating: Layout,
 }
 
 impl Default for TileSettings {
@@ -65,6 +67,7 @@ impl Default for TileSettings {
             always_on_top: true,
             remember_position: true,
             positions: BTreeMap::new(),
+            last_floating: Layout::Full,
         }
     }
 }
@@ -87,6 +90,7 @@ impl TileSettings {
         let mut v = serde_json::to_value(self).unwrap_or_else(|_| json!({}));
         if let Some(o) = v.as_object_mut() {
             o.remove("positions");
+            o.remove("last_floating");
         }
         v
     }

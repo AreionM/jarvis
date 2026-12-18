@@ -1,0 +1,782 @@
+//! The Tauri app: windows, commands, link wiring, pause watcher, notices.
+//!
+//! Decisions live in the pure modules (`geometry`, `policy`, `drag`,
+//! `settings`); this file only gathers facts from Tauri/Windows and applies
+//! the results.
+
+use crate::drag::{DragStep, DragTracker, MAX_DRAG, SAMPLE_EVERY, STILL_ENDS_DRAG};
+use crate::geometry::{
+    self, banner_rect, clamp_into, layout_size, monitor_for_rect, recover_if_offscreen, restore,
+    snap, Edge, Layout, Monitor, Rect, SavedPos,
+};
+use crate::launch::{parse_dev_args, parse_launch_line, LinkTarget};
+use crate::link::{Backoff, Link, LinkSink};
+use crate::policy::{notice_monitor, should_pause, skip_notice, Fullscreen};
+use crate::settings::{default_path, PauseWhen, TileSettings};
+use crate::winplat;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use tokio::sync::watch;
+
+const MAIN: &str = "main";
+const CONSOLE: &str = "console";
+const NOTICE: &str = "notice";
+/// How often pause rules and off-screen recovery are checked.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
+/// Notice window size (logical px); the page stacks notices inside it.
+const NOTICE_SIZE: (f64, f64) = (360.0, 420.0);
+/// A notice page that never calls `notice_ready` is closed after this.
+const NOTICE_LOAD_LIMIT: Duration = Duration::from_secs(15);
+/// The tile exits when Jarvis closes its stdin (Jarvis quit or restarted).
+const EXIT_ON_STDIN_EOF: bool = true;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Default)]
+struct NoticeState {
+    /// Notices waiting for the page to load (`notice_ready` takes them).
+    pending: Vec<Value>,
+    ready: bool,
+}
+
+pub struct Shell {
+    link: Arc<Link>,
+    settings: Mutex<TileSettings>,
+    settings_path: PathBuf,
+    paused: AtomicBool,
+    dragging: AtomicBool,
+    drag: Mutex<Option<DragTracker>>,
+    /// Set while the shell itself moves/resizes the tile, so those moves
+    /// aren't saved as the user's position.
+    applying: AtomicBool,
+    notices: Mutex<NoticeState>,
+}
+
+impl Shell {
+    fn new(settings_path: PathBuf) -> Self {
+        Self {
+            link: Arc::new(Link::new()),
+            settings: Mutex::new(TileSettings::load(&settings_path)),
+            settings_path,
+            paused: AtomicBool::new(false),
+            dragging: AtomicBool::new(false),
+            drag: Mutex::new(None),
+            applying: AtomicBool::new(false),
+            notices: Mutex::new(NoticeState::default()),
+        }
+    }
+
+    fn save(&self) {
+        let s = lock(&self.settings).clone();
+        if let Err(e) = s.save(&self.settings_path) {
+            eprintln!("tile: couldn't save settings: {e}");
+        }
+    }
+}
+
+// -- facts ----------------------------------------------------------------------
+
+fn monitors(win: &WebviewWindow) -> Vec<Monitor> {
+    let primary = win.primary_monitor().ok().flatten();
+    let primary_pos = primary.as_ref().map(|p| *p.position());
+    win.available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| {
+            let pos = *m.position();
+            let size = *m.size();
+            let wa = m.work_area();
+            Monitor {
+                name: m.name().cloned().unwrap_or_else(|| format!("{},{}", pos.x, pos.y)),
+                bounds: Rect::new(pos.x, pos.y, size.width, size.height),
+                work: Rect::new(wa.position.x, wa.position.y, wa.size.width, wa.size.height),
+                scale: m.scale_factor(),
+                primary: primary_pos == Some(pos),
+            }
+        })
+        .collect()
+}
+
+fn window_rect(win: &WebviewWindow) -> Option<Rect> {
+    let p = win.outer_position().ok()?;
+    let s = win.outer_size().ok()?;
+    Some(Rect::new(p.x, p.y, s.width, s.height))
+}
+
+fn is_visible(win: &WebviewWindow) -> bool {
+    win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false)
+}
+
+fn tile_monitor(win: &WebviewWindow, ms: &[Monitor]) -> Option<usize> {
+    window_rect(win).and_then(|r| monitor_for_rect(ms, &r))
+}
+
+fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window(MAIN)
+}
+
+// -- layout ---------------------------------------------------------------------
+
+fn layout_payload(app: &AppHandle) -> Value {
+    let shell = app.state::<Shell>();
+    let s = lock(&shell.settings);
+    json!({
+        "layout": s.layout.as_str(),
+        "screen": s.screen,
+        "paused": shell.paused.load(Ordering::SeqCst),
+    })
+}
+
+fn emit_layout(app: &AppHandle) {
+    let _ = app.emit("layout", layout_payload(app));
+}
+
+fn set_rect(app: &AppHandle, win: &WebviewWindow, r: Rect) {
+    let shell = app.state::<Shell>();
+    shell.applying.store(true, Ordering::SeqCst);
+    let _ = win.set_size(PhysicalSize::new(r.w, r.h));
+    let _ = win.set_position(PhysicalPosition::new(r.x, r.y));
+    // Moved events for our own change arrive asynchronously.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        app.state::<Shell>().applying.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Remember where the tile is for its current layout (not for banners).
+fn remember_position(app: &AppHandle, win: &WebviewWindow) {
+    let ms = monitors(win);
+    let Some(r) = window_rect(win) else { return };
+    let shell = app.state::<Shell>();
+    let mut s = lock(&shell.settings);
+    if let Some(pos) = SavedPos::capture(&r, &ms) {
+        s.screen = Some(pos.monitor.clone());
+        let layout = s.layout;
+        s.save_position(layout, pos);
+    }
+}
+
+/// Resize/move the tile into `layout`, on monitor `on` (index into the
+/// current monitors) or wherever it is now. `anchor` keeps a point (the
+/// cursor after undocking) inside the new rect.
+fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Option<(i32, i32)>) {
+    let Some(win) = main_window(app) else { return };
+    let ms = monitors(&win);
+    if ms.is_empty() {
+        return;
+    }
+    let shell = app.state::<Shell>();
+    // A hidden window's spot isn't meaningful (e.g. at startup, before the
+    // first placement), so only a visible one is kept or remembered.
+    let current = if is_visible(&win) { window_rect(&win) } else { None };
+    let old_layout = lock(&shell.settings).layout;
+    if current.is_some() && !old_layout.is_banner() && !shell.applying.load(Ordering::SeqCst) {
+        remember_position(app, &win);
+    }
+    let saved_screen = lock(&shell.settings).screen.clone();
+    let idx = on
+        .or_else(|| current.and_then(|r| monitor_for_rect(&ms, &r)))
+        .or_else(|| saved_screen.and_then(|n| geometry::find_by_name(&ms, &n)))
+        .or_else(|| geometry::primary_index(&ms))
+        .unwrap_or(0);
+    let m = &ms[idx];
+    let rect = if let Some(edge) = layout.banner_edge() {
+        banner_rect(edge, m)
+    } else {
+        let (w, h) = layout_size(layout, m);
+        let saved = lock(&shell.settings).position(layout).cloned();
+        match (anchor, saved) {
+            (Some((ax, ay)), _) => {
+                let header = (20.0 * m.scale) as i32;
+                clamp_into(Rect::new(ax - w as i32 / 2, ay - header, w, h), &m.work)
+            }
+            (None, Some(saved)) if on.is_none() || saved.monitor == m.name => {
+                restore(Some(&saved), w, h, &ms).unwrap_or_default()
+            }
+            // No saved spot: keep the top-left where it is, pulled onto the screen.
+            _ => match current {
+                Some(c) if on.is_none() => clamp_into(Rect::new(c.x, c.y, w, h), &m.work),
+                _ => geometry::corner_rect(geometry::Corner::TopRight, w, h, m),
+            },
+        }
+    };
+    set_rect(app, &win, rect);
+    {
+        let mut s = lock(&shell.settings);
+        if !layout.is_banner() {
+            s.last_floating = layout;
+        }
+        s.layout = layout;
+        s.screen = Some(m.name.clone());
+    }
+    shell.save();
+    emit_layout(app);
+}
+
+// -- main window ----------------------------------------------------------------
+
+fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let shell = app.state::<Shell>();
+    let on_top = lock(&shell.settings).always_on_top;
+    let win = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+        .title("Jarvis")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .skip_taskbar(true)
+        .always_on_top(on_top)
+        .visible(false)
+        .focused(false)
+        .build()?;
+    let app2 = app.clone();
+    win.on_window_event(move |e| match e {
+        WindowEvent::CloseRequested { api, .. } => {
+            // Closing only hides; Jarvis or the tray brings it back.
+            api.prevent_close();
+            hide_main(&app2);
+        }
+        WindowEvent::Moved(_) => {
+            let shell = app2.state::<Shell>();
+            if !shell.applying.load(Ordering::SeqCst)
+                && !shell.dragging.load(Ordering::SeqCst)
+                && !lock(&shell.settings).layout.is_banner()
+            {
+                if let Some(w) = main_window(&app2) {
+                    remember_position(&app2, &w);
+                }
+            }
+        }
+        _ => {}
+    });
+    Ok(win)
+}
+
+fn show_main(app: &AppHandle) {
+    let Some(win) = main_window(app) else { return };
+    // Off-screen recovery before showing.
+    let ms = monitors(&win);
+    if let Some(r) = window_rect(&win) {
+        let corner = {
+            let shell = app.state::<Shell>();
+            let s = lock(&shell.settings);
+            s.position(s.layout).map(|p| p.corner).unwrap_or_default()
+        };
+        if let Some(fixed) = recover_if_offscreen(&r, corner, &ms) {
+            set_rect(app, &win, fixed);
+        }
+    }
+    #[cfg(windows)]
+    {
+        // Don't steal focus: activating a window kicks exclusive
+        // full-screen games out of full screen.
+        match win.hwnd() {
+            Ok(h) => winplat::show_noactivate(h),
+            Err(_) => {
+                let _ = win.show();
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = win.show();
+    }
+    check_pause(app);
+}
+
+fn hide_main(app: &AppHandle) {
+    if let Some(win) = main_window(app) {
+        if !lock(&app.state::<Shell>().settings).layout.is_banner() {
+            remember_position(app, &win);
+        }
+        let _ = win.hide();
+    }
+    app.state::<Shell>().save();
+    check_pause(app);
+}
+
+fn toggle_main(app: &AppHandle) {
+    match main_window(app) {
+        Some(w) if is_visible(&w) => hide_main(app),
+        Some(_) => show_main(app),
+        None => {}
+    }
+}
+
+/// Handle a `tile` event from Jarvis (Ctrl+Alt+T and, later, voice).
+fn on_tile_event(app: &AppHandle, msg: &Value) {
+    match msg.get("action").and_then(Value::as_str) {
+        Some("toggle") => toggle_main(app),
+        Some("show") => show_main(app),
+        Some("hide") => hide_main(app),
+        Some("layout") => {
+            if let Some(l) = msg.get("layout").and_then(Value::as_str).and_then(Layout::parse) {
+                apply_layout(app, l, None, None);
+                show_main(app);
+            }
+        }
+        _ => {}
+    }
+}
+
+// -- pause ----------------------------------------------------------------------
+
+fn check_pause(app: &AppHandle) {
+    let Some(win) = main_window(app) else { return };
+    let shell = app.state::<Shell>();
+    let (when, scope) = {
+        let s = lock(&shell.settings);
+        (s.pause_when, s.fullscreen_scope)
+    };
+    let visible = is_visible(&win);
+    let ms = monitors(&win);
+    let tile_mon = tile_monitor(&win, &ms).map(|i| ms[i].name.clone());
+    let fs = if when == PauseWhen::HiddenOrFullscreen && visible {
+        winplat::fullscreen(&ms)
+    } else {
+        Fullscreen::default()
+    };
+    let paused = should_pause(when, scope, visible, tile_mon.as_deref(), &fs);
+    if shell.paused.swap(paused, Ordering::SeqCst) != paused {
+        shell.link.set_paused(paused);
+        let _ = win.with_webview(move |w| winplat::set_memory_low(&w, paused));
+        emit_layout(app);
+    }
+    // A monitor unplugged under the tile: bring it back.
+    if visible && !shell.dragging.load(Ordering::SeqCst) {
+        if let Some(r) = window_rect(&win) {
+            let layout = lock(&shell.settings).layout;
+            if layout.is_banner() {
+                if tile_monitor(&win, &ms).is_none() || !geometry::is_reachable(&ms, &r) {
+                    apply_layout(app, layout, geometry::primary_index(&ms), None);
+                }
+            } else if let Some(fixed) = recover_if_offscreen(&r, geometry::Corner::TopRight, &ms) {
+                set_rect(app, &win, fixed);
+            }
+        }
+    }
+}
+
+// -- notices --------------------------------------------------------------------
+
+fn on_notice(app: &AppHandle, msg: &Value) {
+    let Some(win) = main_window(app) else { return };
+    let ms = monitors(&win);
+    let shell = app.state::<Shell>();
+    let (alerts_on, notice_screen, layout) = {
+        let s = lock(&shell.settings);
+        (s.alerts_on, s.notice_screen.clone(), s.layout)
+    };
+    let tile_mon = tile_monitor(&win, &ms);
+    let target = notice_monitor(alerts_on, notice_screen.as_deref(), tile_mon, &ms);
+    if skip_notice(layout, is_visible(&win), tile_mon, target) {
+        return;
+    }
+    if let Some(nw) = app.get_webview_window(NOTICE) {
+        let ready = {
+            let mut n = lock(&shell.notices);
+            if !n.ready {
+                n.pending.push(msg.clone());
+            }
+            n.ready
+        };
+        if ready {
+            let _ = nw.emit("notice", msg.clone());
+        }
+        return;
+    }
+    {
+        let mut n = lock(&shell.notices);
+        n.pending = vec![msg.clone()];
+        n.ready = false;
+    }
+    let Some(m) = target.and_then(|i| ms.get(i)) else { return };
+    let r = geometry::notice_rect(m, NOTICE_SIZE);
+    let built = WebviewWindowBuilder::new(app, NOTICE, WebviewUrl::App("notice.html".into()))
+        .title("Jarvis notice")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .visible(false)
+        .focused(false)
+        .focusable(false)
+        .build();
+    let Ok(nw) = built else { return };
+    let _ = nw.set_size(PhysicalSize::new(r.w, r.h));
+    let _ = nw.set_position(PhysicalPosition::new(r.x, r.y));
+    #[cfg(windows)]
+    {
+        if let Ok(h) = nw.hwnd() {
+            winplat::make_noactivate(h);
+            winplat::show_noactivate(h);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = nw.show();
+    }
+    // A page that never loads must not leave a window behind.
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(NOTICE_LOAD_LIMIT).await;
+        if !lock(&app2.state::<Shell>().notices).ready {
+            close_notice(&app2);
+        }
+    });
+}
+
+fn close_notice(app: &AppHandle) {
+    *lock(&app.state::<Shell>().notices) = NoticeState::default();
+    if let Some(nw) = app.get_webview_window(NOTICE) {
+        let _ = nw.destroy();
+    }
+}
+
+// -- link sink ------------------------------------------------------------------
+
+struct AppSink(AppHandle);
+
+impl LinkSink for AppSink {
+    fn message(&self, msg: &Value) {
+        let _ = self.0.emit("bus", msg);
+        if msg.get("type").and_then(Value::as_str) == Some("event") {
+            let app = self.0.clone();
+            match msg.get("kind").and_then(Value::as_str) {
+                Some("tile") => {
+                    let m = msg.clone();
+                    tauri::async_runtime::spawn(async move { on_tile_event(&app, &m) });
+                }
+                Some("notice") => {
+                    let m = msg.clone();
+                    tauri::async_runtime::spawn(async move { on_notice(&app, &m) });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn link(&self, up: bool) {
+        let _ = self.0.emit("link", json!({"up": up}));
+    }
+}
+
+/// Read the launch line(s) from stdin on a plain thread, so startup never
+/// waits for it. Later lines re-point the link; end of input after a
+/// launch line means Jarvis is gone, and the tile exits.
+fn read_stdin(app: AppHandle, tx: watch::Sender<Option<LinkTarget>>) {
+    std::thread::Builder::new()
+        .name("tile-stdin".into())
+        .spawn(move || {
+            use std::io::BufRead;
+            let stdin = std::io::stdin();
+            let mut got_one = false;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match stdin.lock().read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if let Some(t) = parse_launch_line(&line) {
+                            got_one = true;
+                            let _ = tx.send(Some(t));
+                        }
+                    }
+                }
+            }
+            if got_one && EXIT_ON_STDIN_EOF {
+                app.state::<Shell>().save();
+                app.exit(0);
+            }
+        })
+        .ok();
+}
+
+// -- drag -----------------------------------------------------------------------
+
+fn edge_str(e: Option<Edge>) -> Value {
+    match e {
+        Some(Edge::Top) => json!("top"),
+        Some(Edge::Bottom) => json!("bottom"),
+        None => Value::Null,
+    }
+}
+
+async fn drag_session(app: AppHandle) {
+    let Some(win) = main_window(&app) else { return };
+    let shell = app.state::<Shell>();
+    let ms = monitors(&win);
+    *lock(&shell.drag) = Some(DragTracker::new(ms.clone()));
+    let started = Instant::now();
+    let mut last_cursor: Option<(i32, i32)> = None;
+    let mut still_since = Instant::now();
+    let mut showing = false;
+    loop {
+        tokio::time::sleep(SAMPLE_EVERY).await;
+        let (cursor, down) = match winplat::cursor_and_button() {
+            Some(c) => c,
+            None => match win.cursor_position() {
+                Ok(p) => ((p.x as i32, p.y as i32), None),
+                Err(_) => break,
+            },
+        };
+        let step = lock(&shell.drag).as_mut().map(|d| d.sample(cursor));
+        if let Some(DragStep::Preview(p)) = step {
+            showing = p.is_some();
+            let screen = p.as_ref().and_then(|d| ms.get(d.monitor)).map(|m| m.name.clone());
+            let _ = app.emit(
+                "dock_preview",
+                json!({"edge": edge_str(p.map(|d| d.edge)), "screen": screen}),
+            );
+        }
+        let released = match down {
+            Some(d) => !d,
+            None => {
+                if last_cursor != Some(cursor) {
+                    still_since = Instant::now();
+                }
+                still_since.elapsed() >= STILL_ENDS_DRAG
+            }
+        };
+        last_cursor = Some(cursor);
+        if released || started.elapsed() > MAX_DRAG {
+            break;
+        }
+    }
+    if showing {
+        let _ = app.emit("dock_preview", json!({"edge": null, "screen": null}));
+    }
+    let tracker = lock(&shell.drag).take();
+    let ms = monitors(&win);
+    let tile_mon = tile_monitor(&win, &ms);
+    let dock = tracker.and_then(|t| t.release(tile_mon));
+    shell.dragging.store(false, Ordering::SeqCst);
+    let layout = lock(&shell.settings).layout;
+    match dock {
+        Some(d) => apply_layout(&app, d.edge.banner(), Some(d.monitor), None),
+        None if layout.is_banner() => {
+            // Pulled a banner away from the edge: back to the last floating layout.
+            let back = lock(&shell.settings).last_floating;
+            apply_layout(&app, back, tile_mon, last_cursor);
+        }
+        None => {
+            if let (Some(r), Some(i)) = (window_rect(&win), tile_mon) {
+                let snapped = snap(r, &ms[i]);
+                if snapped != r {
+                    set_rect(&app, &win, snapped);
+                }
+            }
+            remember_position(&app, &win);
+            shell.save();
+            emit_layout(&app);
+        }
+    }
+}
+
+// -- commands -------------------------------------------------------------------
+
+#[tauri::command]
+async fn bus_request(
+    shell: tauri::State<'_, Shell>,
+    name: String,
+    args: Option<Value>,
+) -> Result<Value, String> {
+    let link = shell.link.clone();
+    link.request(&name, args.unwrap_or_else(|| json!({}))).await
+}
+
+#[tauri::command]
+fn shell_state(app: AppHandle, shell: tauri::State<'_, Shell>) -> Value {
+    let mut v = layout_payload(&app);
+    v["link_up"] = json!(shell.link.is_up());
+    v
+}
+
+#[tauri::command]
+async fn set_layout(app: AppHandle, layout: String) -> Result<(), String> {
+    let l = Layout::parse(&layout).ok_or_else(|| format!("Unknown layout: {layout}"))?;
+    apply_layout(&app, l, None, None);
+    Ok(())
+}
+
+#[tauri::command]
+fn dock_preview(shell: tauri::State<'_, Shell>, edge: Option<String>) -> Result<(), String> {
+    let e = match edge.as_deref() {
+        None => None,
+        Some("top") => Some(Edge::Top),
+        Some("bottom") => Some(Edge::Bottom),
+        Some(other) => return Err(format!("Unknown edge: {other}")),
+    };
+    if let Some(d) = lock(&shell.drag).as_mut() {
+        d.force(e);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn start_drag(app: AppHandle) -> Result<(), String> {
+    let shell = app.state::<Shell>();
+    if shell.dragging.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let Some(win) = main_window(&app) else {
+        shell.dragging.store(false, Ordering::SeqCst);
+        return Err("No tile window".into());
+    };
+    if let Err(e) = win.start_dragging() {
+        shell.dragging.store(false, Ordering::SeqCst);
+        return Err(e.to_string());
+    }
+    tauri::async_runtime::spawn(drag_session(app.clone()));
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_console(app: AppHandle) -> Result<(), String> {
+    if let Some(c) = app.get_webview_window(CONSOLE) {
+        let _ = c.unminimize();
+        let _ = c.show();
+        let _ = c.set_focus();
+        return Ok(());
+    }
+    // Created on demand and destroyed on close (not hidden): no cost unused.
+    WebviewWindowBuilder::new(&app, CONSOLE, WebviewUrl::App("console.html".into()))
+        .title("Jarvis console")
+        .inner_size(760.0, 560.0)
+        .min_inner_size(420.0, 300.0)
+        .center()
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn hide_tile(app: AppHandle) {
+    hide_main(&app);
+}
+
+#[tauri::command]
+fn quit_tile(app: AppHandle) {
+    app.state::<Shell>().save();
+    app.exit(0);
+}
+
+#[tauri::command]
+fn tile_settings(shell: tauri::State<'_, Shell>) -> Value {
+    lock(&shell.settings).public()
+}
+
+#[tauri::command]
+async fn set_tile_setting(app: AppHandle, key: String, value: Value) -> Result<Value, String> {
+    let shell = app.state::<Shell>();
+    let before = lock(&shell.settings).clone();
+    lock(&shell.settings).set(&key, value)?;
+    let after = lock(&shell.settings).clone();
+    shell.save();
+    if after.layout != before.layout {
+        // apply_layout re-reads settings; put the old layout back first so
+        // the old position is remembered under the right name.
+        lock(&shell.settings).layout = before.layout;
+        apply_layout(&app, after.layout, None, None);
+    }
+    if after.always_on_top != before.always_on_top {
+        if let Some(w) = main_window(&app) {
+            let _ = w.set_always_on_top(after.always_on_top);
+        }
+    }
+    if after.pause_when != before.pause_when || after.fullscreen_scope != before.fullscreen_scope {
+        check_pause(&app);
+    }
+    let public = lock(&shell.settings).public();
+    let _ = app.emit("tile_settings", public.clone());
+    Ok(public)
+}
+
+#[tauri::command]
+fn notice_ready(shell: tauri::State<'_, Shell>) -> Vec<Value> {
+    let mut n = lock(&shell.notices);
+    n.ready = true;
+    std::mem::take(&mut n.pending)
+}
+
+#[tauri::command]
+async fn notice_idle(app: AppHandle) {
+    close_notice(&app);
+}
+
+// -- entry ----------------------------------------------------------------------
+
+pub fn run() {
+    let (tx, rx) = watch::channel::<Option<LinkTarget>>(None);
+    if cfg!(debug_assertions) {
+        if let Some(t) = parse_dev_args(std::env::args().skip(1)) {
+            let _ = tx.send(Some(t));
+        }
+    }
+    let builder = tauri::Builder::default()
+        .manage(Shell::new(default_path()))
+        .invoke_handler(tauri::generate_handler![
+            bus_request,
+            shell_state,
+            set_layout,
+            dock_preview,
+            start_drag,
+            open_console,
+            hide_tile,
+            quit_tile,
+            tile_settings,
+            set_tile_setting,
+            notice_ready,
+            notice_idle,
+        ])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            create_main(&handle)?;
+            let layout = lock(&handle.state::<Shell>().settings).layout;
+            apply_layout(&handle, layout, None, None);
+            show_main(&handle);
+
+            if tx.borrow().is_none() {
+                read_stdin(handle.clone(), tx.clone());
+            }
+            let link = handle.state::<Shell>().link.clone();
+            let sink: Arc<dyn LinkSink> = Arc::new(AppSink(handle.clone()));
+            let rx = rx.clone();
+            tauri::async_runtime::spawn(link.run(rx, sink, Backoff::standard()));
+            // Keep the sender alive for the app's lifetime.
+            std::mem::forget(tx.clone());
+
+            let h2 = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut tick = tokio::time::interval(WATCH_EVERY);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tick.tick().await;
+                    check_pause(&h2);
+                }
+            });
+            Ok(())
+        });
+    let app = builder
+        .build(tauri::generate_context!())
+        .expect("failed to start the Jarvis tile");
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            handle.state::<Shell>().save();
+        }
+    });
+}
