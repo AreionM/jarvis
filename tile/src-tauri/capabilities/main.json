@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The tile: every shell command except the notice window's own.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-bus-request",
+    "allow-shell-state",
+    "allow-set-layout",
+    "allow-dock-preview",
+    "allow-start-drag",
+    "allow-open-console",
+    "allow-hide-tile",
+    "allow-quit-tile",
+    "allow-tile-settings",
+    "allow-set-tile-setting"
+  ]
+}
