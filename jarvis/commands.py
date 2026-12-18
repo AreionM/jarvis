@@ -23,10 +23,22 @@ HALLUCINATIONS = {"you", "thank you", "thanks", "thanks for watching", "thank yo
                   "so", "uh", "um", "hmm", "i", "the"}
 
 
+# Chatter that isn't a command on its own: a false wake that caught "Yeah." or "Mm-hmm."
+# should just keep listening (or end quietly), not cost a Claude call and say "Didn't catch that".
+FILLERS = {"yeah", "yea", "yep", "yup", "yes", "no", "nope", "nah", "oh", "ah", "uh", "um", "umm", "erm", "hmm",
+           "hm", "mm", "mmm", "mhm", "huh", "okay", "ok", "so", "well", "wow", "ha", "haha", "lol", "right", "sure"}
+
+
 def is_empty(text: str) -> bool:
-    """Nothing usable: no words left, or one of Whisper's silence phrases ("Thank you.")."""
+    """Nothing usable: no words left, one of Whisper's silence phrases ("Thank you."), or only
+    filler words ("Yeah.", "Mm-hmm.", "Oh.")."""
     bare = " ".join(re.sub(r"[^a-z' ]+", " ", text.lower()).split())
-    return not clean(text) or bare in HALLUCINATIONS
+    return not clean(text) or bare in HALLUCINATIONS or only_filler(text)
+
+
+def only_filler(text: str) -> bool:
+    words = re.sub(r"[^a-z ]+", " ", text.lower().replace("'", "")).split()
+    return bool(words) and all(w in FILLERS for w in words)
 
 
 @dataclass
@@ -111,7 +123,9 @@ class CommandHandler:
 
     def _handle(self, text: str) -> Outcome:
         if is_empty(text):
-            return Outcome(text, "empty", reply="Didn't catch that.", ok=False, news=True)
+            # Chatter ("Yeah.") is almost always a false wake: end with the soft fail chime only.
+            reply = "" if only_filler(text) else "Didn't catch that."
+            return Outcome(text, "empty", reply=reply, ok=False, news=bool(reply))
 
         call = fast_path(text)
         if call is None and not self.toolbox.assistant.asleep:
