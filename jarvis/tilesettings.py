@@ -1,0 +1,799 @@
+"""Settings for the desktop tile: what can be changed from the app, and how it is saved.
+
+The tile sends `get_settings` and `set_setting` over the link (jarvis/tilebus.py).
+This module is the Python side of both:
+
+- `SCHEMA` is an explicit allowlist. A key that is not in it cannot be changed, and
+  nothing here ever touches API keys or tokens (those stay in Credential Manager).
+- `set_setting` checks the value by type and range, builds the new file with `tomlkit`
+  (which keeps your comments and layout), runs the whole result through
+  `jarvis.config.load_config` (so a bad edit can't break start-up), then replaces
+  config.toml atomically and keeps one backup, config.toml.bak.
+- `ConfigWatcher` notices hand edits so Jarvis can tell the tile.
+
+Nothing here is wired into the voice loop.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import tempfile
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import tomlkit
+from tomlkit.items import Table
+
+from .config import DEFAULT_CONFIG_PATH, Config, load_config
+from .tilebus import RequestError
+
+log = logging.getLogger(__name__)
+
+MAX_TEXT = 300
+MAX_ITEMS = 200
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+# ---------------------------------------------------------------------------
+# Hotkeys (pynput format: "<ctrl>+<alt>+m")
+
+_MODIFIERS = {"ctrl": "<ctrl>", "control": "<ctrl>", "alt": "<alt>", "shift": "<shift>",
+              "cmd": "<cmd>", "win": "<cmd>", "windows": "<cmd>", "super": "<cmd>"}
+_SPECIAL = {
+    "space", "enter", "esc", "tab", "backspace", "delete", "home", "end", "insert", "pause",
+    "page_up", "page_down", "up", "down", "left", "right", "print_screen", "scroll_lock",
+    "menu", "media_play_pause", "media_next", "media_previous", "media_volume_up",
+    "media_volume_down", "media_volume_mute",
+} | {f"f{i}" for i in range(1, 25)}
+_SPECIAL_ALIASES = {"escape": "esc", "return": "enter", "del": "delete", "pgup": "page_up",
+                    "pgdn": "page_down", "prtsc": "print_screen"}
+
+
+def normalize_hotkey(text: str) -> str:
+    """"Ctrl+Alt+M" -> "<ctrl>+<alt>+m". Empty means no hotkey. Raises ValueError in plain words."""
+    text = text.strip()
+    if not text:
+        return ""
+    mods: list[str] = []
+    key = ""
+    for raw in text.split("+"):
+        tok = raw.strip()
+        if not tok:
+            raise ValueError("a hotkey looks like Ctrl+Alt+M")
+        low = tok.lower().strip("<>")
+        if low in _MODIFIERS:
+            mod = _MODIFIERS[low]
+            if mod in mods:
+                raise ValueError(f"{low} appears twice")
+            mods.append(mod)
+            continue
+        if key:
+            raise ValueError("a hotkey has one main key plus Ctrl, Alt or Shift")
+        low = _SPECIAL_ALIASES.get(low, low)
+        if low in _SPECIAL:
+            key = f"<{low}>"
+        elif len(tok) == 1 and tok.isprintable() and not tok.isspace():
+            key = tok.lower()
+        else:
+            raise ValueError(f"I don't know the key {tok!r}")
+    if not mods:
+        raise ValueError("a hotkey needs Ctrl, Alt or Shift too, so it can't clash with typing")
+    if not key:
+        raise ValueError("a hotkey needs a main key, like M")
+    order = ["<ctrl>", "<alt>", "<shift>", "<cmd>"]
+    return "+".join([m for m in order if m in mods] + [key])
+
+
+# ---------------------------------------------------------------------------
+# The schema
+
+@dataclass(frozen=True)
+class Item:
+    key: str
+    section: str
+    label: str
+    help: str
+    type: str  # bool | int | float | choice | text | list | map | hotkey | device
+    restart: bool = True
+    choices: tuple[str, ...] = ()
+    min: float | None = None
+    max: float | None = None
+    optional: bool = False  # text/device: empty clears the setting
+    item_choices: tuple[str, ...] = ()  # list: allowed entries
+    advanced: bool = False
+    # Where it lives in config.toml; None for special items that have their own reader/writer.
+    path: tuple[str, ...] | None = None
+
+    def describe(self) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "key": self.key, "section": self.section, "label": self.label, "help": self.help,
+            "type": self.type, "restart": self.restart,
+        }
+        if self.choices:
+            d["choices"] = list(self.choices)
+        if self.item_choices:
+            d["item_choices"] = list(self.item_choices)
+        if self.min is not None:
+            d["min"] = self.min
+        if self.max is not None:
+            d["max"] = self.max
+        if self.optional:
+            d["optional"] = True
+        if self.advanced:
+            d["advanced"] = True
+        return d
+
+
+def _i(key: str, section: str, label: str, help: str, type: str, **kw: Any) -> Item:
+    path = kw.pop("path", None)
+    if path is None and "." in key:
+        path = tuple(key.split("."))
+    return Item(key, section, label, help, type, path=path, **kw)
+
+
+CHANNELS = ("mic", "pc_audio", "music")
+ENGINES = ("piper", "kokoro", "elevenlabs", "cartesia")
+
+SCHEMA: tuple[Item, ...] = (
+    # --- Wake word
+    _i("wake.threshold", "Wake word", "Wake sensitivity",
+       "How sure Jarvis must be before it wakes. Lower hears you more easily but may wake by "
+       "itself; higher wakes less often but may miss you.", "float", min=0.1, max=0.9),
+    _i("wake.bare_jarvis", "Wake word", "Wake on just \"Jarvis\"",
+       "Also wake when you say plain \"Jarvis\" without \"hey\". Turn it off if Jarvis wakes too often.",
+       "bool"),
+    _i("wake.bare_threshold", "Wake word", "Sensitivity for just \"Jarvis\"",
+       "Same idea as wake sensitivity, for the plain \"Jarvis\" wake. Lower hears you more easily.",
+       "float", min=0.1, max=0.9, advanced=True),
+    _i("wake.verifier", "Wake word", "Only wake for my voice",
+       "After you have trained Jarvis on your own voice clips, a wake must also sound like you. "
+       "Does nothing until you have trained it.", "bool"),
+    _i("wake.verifier_threshold", "Wake word", "Voice check strictness",
+       "How closely a wake must sound like you. Higher is stricter.", "float", min=0.0, max=0.95,
+       advanced=True),
+    _i("wake.peak_frames", "Wake word", "Wake settling time",
+       "How many 80 ms steps Jarvis waits for the wake score to peak before it decides.", "int",
+       min=0, max=5, advanced=True),
+    _i("wake.cooldown_s", "Wake word", "Pause after a command (seconds)",
+       "Seconds to ignore the wake word after a command, so one \"hey Jarvis\" can't count twice.",
+       "float", min=0.0, max=10.0, restart=False),
+    _i("wake.chime", "Wake word", "Chime when it hears the wake word",
+       "Play a short sound when Jarvis wakes, so you know it is listening.", "bool"),
+    # --- Listening
+    _i("audio.input_device", "Audio", "Microphone",
+       "Which microphone Jarvis listens to. Pick one from the list, or leave empty to use the "
+       "computer's default.", "device", optional=True),
+    _i("record.vad_threshold", "Listening", "Speech detection level",
+       "How much a sound must look like speech to count as you talking. Raise it in a noisy room.",
+       "float", min=0.1, max=0.9, advanced=True),
+    _i("record.start_timeout_s", "Listening", "How long to wait for you to start (seconds)",
+       "Jarvis gives up if you haven't started talking this many seconds after the wake word.",
+       "float", min=1.0, max=15.0, restart=False),
+    _i("record.end_silence_s", "Listening", "Pause that ends a command (seconds)",
+       "How long you must be quiet before Jarvis decides you're done. Shorter feels faster; "
+       "if it cuts you off mid-sentence, make this longer.", "float", min=0.2, max=2.0, restart=False),
+    _i("record.max_s", "Listening", "Longest command (seconds)",
+       "Jarvis stops listening after this long, however much you are still saying.", "float",
+       min=3.0, max=30.0, restart=False),
+    # --- Speech recognition
+    _i("stt.model", "Speech recognition", "Recognition accuracy",
+       "Bigger models understand you better but take longer. \"small.en\" is a good balance; "
+       "\"base.en\" is faster.", "choice",
+       choices=("tiny.en", "base.en", "small.en", "medium.en")),
+    _i("stt.compute_type", "Speech recognition", "Number format",
+       "How the recognition model does its sums. Leave this unless you know you need to change it.",
+       "choice", choices=("int8", "float32"), advanced=True),
+    _i("stt.cpu_threads", "Speech recognition", "Processor threads",
+       "How many processor threads recognition may use. Fewer leaves more for games.", "int",
+       min=1, max=16),
+    _i("stt.beam_size", "Speech recognition", "Search width",
+       "Higher is a little more accurate and a little slower.", "int", min=1, max=5, advanced=True),
+    _i("stt.vocabulary", "Speech recognition", "Words to expect",
+       "Names and words Jarvis should listen for, such as app or game names it mishears.", "list"),
+    _i("stt.add_game_names", "Speech recognition", "Expect my installed game names",
+       "Also give the recognizer the names of your installed games, most recently played first.",
+       "bool"),
+    _i("stt.max_game_names", "Speech recognition", "How many game names",
+       "The most game names to add. The recognizer only reads about 200 words of hints.", "int",
+       min=0, max=100),
+    # --- Replies
+    _i("replies.mode", "Replies", "How much Jarvis talks",
+       "Smart: a chime for routine things, speech only when there is news. Quiet: chimes only. "
+       "Talkative: speaks every reply.", "choice", choices=("smart", "quiet", "talkative"),
+       restart=False),
+    _i("replies.thinking_tick", "Replies", "Tick while thinking",
+       "A soft tick when a command needs a few seconds, so you know Jarvis heard you.", "bool",
+       restart=False),
+    _i("replies.engine", "Replies", "Voice engine",
+       "Who speaks. Piper and Kokoro run on this computer; ElevenLabs and Cartesia are online "
+       "voices that need a key (set with `jarvis keys`).", "choice", choices=ENGINES),
+    _i("replies.fallback", "Replies", "Voice when offline",
+       "What speaks when an online voice can't be reached. It must work without internet.",
+       "choice", choices=("piper", "kokoro", "none")),
+    _i("replies.voice", "Replies", "Piper voice",
+       "Name of the Piper voice, for example en_GB-alan-medium. Download it once with "
+       "`jarvis voice download`.", "text"),
+    _i("replies.voices.kokoro", "Replies", "Kokoro voice",
+       "Name of the Kokoro voice, for example bm_george. Empty uses the default.", "text",
+       optional=True),
+    _i("replies.voices.elevenlabs", "Replies", "ElevenLabs voice",
+       "The voice id from `jarvis voice list elevenlabs`. Empty uses the default.", "text",
+       optional=True),
+    _i("replies.voices.cartesia", "Replies", "Cartesia voice",
+       "The voice id from `jarvis voice list cartesia`.", "text", optional=True),
+    _i("replies.volume", "Replies", "Voice volume",
+       "How loud Jarvis speaks, from 0 to 1, on top of the mixer's own volume.", "float",
+       min=0.0, max=1.0, restart=False),
+    _i("replies.speed", "Replies", "Voice speed",
+       "1 is normal; 1.15 is a bit faster.", "float", min=0.5, max=2.0, restart=False),
+    _i("replies.elevenlabs_model", "Replies", "ElevenLabs model",
+       "Which ElevenLabs model to use. Turbo is the default; Flash is quicker.", "choice",
+       choices=("eleven_v4_turbo", "eleven_flash_v2_5"), advanced=True),
+    _i("replies.cartesia_model", "Replies", "Cartesia model",
+       "Which Cartesia model to use.", "text", advanced=True),
+    _i("replies.cloud_timeout_s", "Replies", "How long to wait for an online voice (seconds)",
+       "After this long, Jarvis uses the offline voice instead.", "float", min=1.0, max=15.0,
+       advanced=True),
+    # --- Hotkeys
+    _i("hotkeys.mute_listening", "Hotkeys", "Mute listening",
+       "Stops and starts Jarvis hearing the wake word. Works everywhere, even in a game. "
+       "Empty turns it off.", "hotkey"),
+    _i("hotkeys.push_to_talk", "Hotkeys", "Talk now",
+       "Press, then say a command without the wake word. Empty turns it off.", "hotkey"),
+    # --- Discord
+    _i("discord.mute_mic_while_listening", "Discord", "Mute my mic while Jarvis listens",
+       "Mutes your microphone in the mixer while Jarvis records a command, so friends on a call "
+       "don't hear it. (The wake word itself still gets through.)", "bool", restart=False),
+    # --- Ducking
+    _i("ducking.enabled", "Volume ducking", "Lower the PC audio while I talk to Jarvis",
+       "Turns PC audio down while you speak and while Jarvis answers, then puts it back exactly.",
+       "bool", restart=False),
+    _i("ducking.targets", "Volume ducking", "Channels to lower",
+       "Which mixer channels get turned down.", "list", item_choices=CHANNELS, restart=False),
+    _i("ducking.db", "Volume ducking", "How much to lower while listening (dB)",
+       "10 is about half as loud.", "float", min=0.0, max=40.0, restart=False),
+    _i("ducking.reply_db", "Volume ducking", "How much to lower while Jarvis answers (dB)",
+       "Smaller, because Jarvis's voice plays through the same channel.", "float",
+       min=0.0, max=40.0, restart=False),
+    # --- Voicemeeter
+    _i("voicemeeter.mic", "Mixer", "Microphone channel",
+       "The mixer input that carries your microphone, written like Strip[0].", "text"),
+    _i("voicemeeter.pc_audio", "Mixer", "PC audio channel",
+       "The mixer input that carries all computer sound, written like Strip[3].", "text"),
+    _i("voicemeeter.music", "Mixer", "Music channel",
+       "The mixer input for music alone, written like Strip[4].", "text"),
+    _i("voicemeeter.speakers", "Mixer", "Speakers output",
+       "The mixer output for your speakers, written like Bus[0].", "text"),
+    _i("voicemeeter.headphones", "Mixer", "Headphones output",
+       "The mixer output for your headphones, written like Bus[1].", "text"),
+    # --- Apps
+    _i("apps.programs", "Apps", "Apps Jarvis may open and close",
+       "Name you say, and the program it starts. Only apps listed here can be opened or closed.",
+       "map", restart=False, path=("apps",)),
+    _i("apps.processes", "Apps", "Program to close",
+       "Only needed when the program that keeps running isn't the one that starts it. "
+       "App name, and the program name to close.", "map", restart=False, advanced=True,
+       path=("apps",)),
+    _i("apps.nicknames", "Apps", "App nicknames",
+       "Other names you can say for an app. Nickname, and the app it means.", "map",
+       restart=False, path=("apps",)),
+    # --- Games, Spotify, Steam
+    _i("games.aliases", "Games", "Game nicknames",
+       "Nickname, and the installed game's name.", "map", restart=False),
+    _i("spotify.playlists", "Spotify", "Playlist shortcuts",
+       "Playlists you own or follow are found by name. Add one here to give it a nickname or "
+       "to reach one Spotify hides from apps. Paste the share link or the id.", "map",
+       restart=False),
+    _i("steam.path", "Steam", "Steam folder",
+       "Leave empty and Jarvis finds Steam itself.", "text", optional=True),
+    # --- General
+    _i("startup.logon", "General", "Start Jarvis when I sign in",
+       "Starts Jarvis automatically when you sign in to Windows.", "bool", restart=False,
+       path=None),
+)
+
+SCHEMA_BY_KEY: dict[str, Item] = {it.key: it for it in SCHEMA}
+assert len(SCHEMA_BY_KEY) == len(SCHEMA), "duplicate schema key"
+
+
+# ---------------------------------------------------------------------------
+# Coercion (value from the tile or the CLI -> clean Python value)
+
+def _bad(item: Item, why: str) -> RequestError:
+    return RequestError(f"{item.label}: {why}")
+
+
+def _num(v: Any) -> float | None:
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return float(v.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _fmt(x: float) -> str:
+    return f"{x:g}"
+
+
+def _range_error(item: Item) -> RequestError:
+    if item.min is not None and item.max is not None:
+        return RequestError(f"{item.label} must be between {_fmt(item.min)} and {_fmt(item.max)}")
+    if item.min is not None:
+        return RequestError(f"{item.label} must be at least {_fmt(item.min)}")
+    return RequestError(f"{item.label} must be at most {_fmt(item.max or 0)}")
+
+
+def _clean_text(item: Item, v: Any, what: str = "") -> str:
+    if not isinstance(v, str):
+        raise _bad(item, f"{what or 'this'} should be text")
+    s = v.strip()
+    if _CONTROL.search(s):
+        raise _bad(item, "it can't contain line breaks or control characters")
+    if len(s) > MAX_TEXT:
+        raise _bad(item, f"it is too long (the limit is {MAX_TEXT} characters)")
+    return s
+
+
+def _parse_json_or(v: Any, want: type) -> Any:
+    if isinstance(v, str) and v.strip()[:1] in ("[", "{"):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v
+    return v
+
+
+def coerce(item: Item, v: Any) -> Any:
+    """Check a value for this item and return it in its stored form, or raise RequestError."""
+    t = item.type
+    if t == "bool":
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str) and v.strip().lower() in ("true", "yes", "on", "1"):
+            return True
+        if isinstance(v, str) and v.strip().lower() in ("false", "no", "off", "0"):
+            return False
+        raise _bad(item, "choose on or off")
+    if t in ("int", "float"):
+        n = _num(v)
+        if n is None or n != n or n in (float("inf"), float("-inf")):
+            raise _bad(item, "enter a number")
+        if t == "int":
+            if n != int(n):
+                raise _bad(item, "enter a whole number")
+            n = int(n)
+        if (item.min is not None and n < item.min) or (item.max is not None and n > item.max):
+            raise _range_error(item)
+        return n if t == "int" else float(n)
+    if t == "choice":
+        s = _clean_text(item, v) if isinstance(v, str) else None
+        if s is None:
+            raise _bad(item, "pick one of the choices")
+        for c in item.choices:
+            if c.lower() == s.lower():
+                return c
+        raise _bad(item, "pick one of: " + ", ".join(item.choices))
+    if t in ("text", "device"):
+        s = _clean_text(item, v)
+        if not s and not item.optional:
+            raise _bad(item, "it can't be empty")
+        return s
+    if t == "hotkey":
+        if not isinstance(v, str):
+            raise _bad(item, "a hotkey looks like Ctrl+Alt+M")
+        try:
+            return normalize_hotkey(v)
+        except ValueError as e:
+            raise _bad(item, str(e)) from None
+    if t == "list":
+        v = _parse_json_or(v, list)
+        if isinstance(v, str):
+            v = [p for p in v.split(",")]
+        if not isinstance(v, (list, tuple)):
+            raise _bad(item, "it should be a list")
+        if len(v) > MAX_ITEMS:
+            raise _bad(item, f"too many entries (the limit is {MAX_ITEMS})")
+        out: list[str] = []
+        for e in v:
+            s = _clean_text(item, e, "each entry")
+            if not s:
+                continue
+            if item.item_choices and s not in item.item_choices:
+                raise _bad(item, f"{s!r} isn't one of: " + ", ".join(item.item_choices))
+            if s not in out:
+                out.append(s)
+        return out
+    if t == "map":
+        v = _parse_json_or(v, dict)
+        if not isinstance(v, dict):
+            raise _bad(item, "it should be a list of name and value pairs")
+        if len(v) > MAX_ITEMS:
+            raise _bad(item, f"too many entries (the limit is {MAX_ITEMS})")
+        m: dict[str, str] = {}
+        for k, val in v.items():
+            ks = _clean_text(item, k, "each name")
+            vs = _clean_text(item, val, f"the value for {k!r}")
+            if not ks or not vs:
+                raise _bad(item, "names and values can't be empty")
+            if item.key.startswith("apps."):
+                ks = ks.lower()
+            if ks in m:
+                raise _bad(item, f"{ks!r} appears twice")
+            m[ks] = vs
+        return m
+    raise AssertionError(f"unknown type {t}")  # pragma: no cover
+
+
+# ---------------------------------------------------------------------------
+# Reading
+
+def _startup_on() -> bool:
+    try:
+        from . import startup
+
+        return bool(startup.shortcut_path().exists())
+    except Exception:  # not on Windows, no APPDATA: report "off" rather than fail
+        return False
+
+
+def _read(item: Item, cfg: Config) -> Any:
+    k = item.key
+    if k == "startup.logon":
+        return _startup_on()
+    if k == "apps.programs":
+        from .tools.apps import parse_apps
+
+        return {name: a.command for name, a in parse_apps(cfg.apps).items()}
+    if k == "apps.processes":
+        return {n.lower(): v["process"] for n, v in cfg.apps.items() if isinstance(v, dict) and v.get("process")}
+    if k == "apps.nicknames":
+        from .tools.apps import parse_apps
+
+        return {nick: name for name, a in parse_apps(cfg.apps).items() for nick in a.also}
+    if k == "games.aliases":
+        return dict(cfg.games.get("aliases", {}))
+    if k == "spotify.playlists":
+        return dict(cfg.spotify.get("playlists", {}))
+    if k == "steam.path":
+        return str(cfg.steam.get("path", ""))
+    if k.startswith("replies.voices."):
+        return cfg.replies.voices.get(k.rsplit(".", 1)[1], "")
+    if k.startswith("voicemeeter."):
+        return cfg.voicemeeter.get(k.split(".", 1)[1], "")
+    section, name = k.split(".", 1)
+    val = getattr(getattr(cfg, section), name)
+    if val is None:
+        return ""
+    return list(val) if isinstance(val, list) else val
+
+
+def get_settings(path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
+    """{"values": {key: value}, "schema": [item, ...]} for the tile."""
+    try:
+        cfg = load_config(path)
+    except (OSError, ValueError, TypeError) as e:
+        raise RequestError(f"I can't read config.toml: {e}") from None
+    return {
+        "values": {it.key: _read(it, cfg) for it in SCHEMA},
+        "schema": [it.describe() for it in SCHEMA],
+    }
+
+
+def list_input_devices() -> list[str]:
+    """Names of the microphones Windows reports, for the "device" picker. [] if it can't tell."""
+    try:
+        from .audio import list_input_devices as _list
+
+        names: list[str] = []
+        for d in _list():
+            if d.name not in names:
+                names.append(d.name)
+        return names
+    except Exception as e:  # no sounddevice, no audio system: the picker just shows nothing
+        log.debug("Couldn't list microphones: %s", e)
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Writing
+
+def _toml_value(v: Any) -> Any:
+    if isinstance(v, str) and "\\" in v and "'" not in v:
+        return tomlkit.string(v, literal=True)  # Windows paths read better unescaped
+    return v
+
+
+def _same(old: Any, new: Any) -> bool:
+    """Equal and the same kind (True is not 1), so an unchanged value keeps its line as is."""
+    return type(old) is type(new) and old == new
+
+
+def _table(doc: Any, parts: tuple[str, ...], create: bool) -> Any:
+    cur = doc
+    for p in parts:
+        if p not in cur:
+            if not create:
+                return None
+            cur.add(p, tomlkit.table())
+        cur = cur[p]
+    return cur
+
+
+def _put(table: Any, name: str, value: Any) -> None:
+    """Set table[name], keeping any comment that sits on the same line."""
+    if name in table:
+        old = table[name]
+        if _same(old.unwrap() if hasattr(old, "unwrap") else old, value):
+            return
+        comment = old.trivia.comment if hasattr(old, "trivia") else ""
+        table[name] = _toml_value(value)
+        new = table[name]
+        if comment and hasattr(new, "trivia") and not new.trivia.comment:
+            new.comment(comment.lstrip("# ").rstrip())
+            new.trivia.comment_ws = old.trivia.comment_ws
+    else:
+        table[name] = _toml_value(value)
+
+
+def _drop(table: Any, name: str) -> None:
+    if table is not None and name in table:
+        del table[name]
+
+
+def _write_apps(doc: Any, item: Item, value: dict[str, str]) -> None:
+    apps = _table(doc, ("apps",), True)
+    existing = {str(k).lower(): k for k in apps}
+    k = item.key
+    if k == "apps.programs":
+        for name in list(existing):
+            if name not in value:
+                del apps[existing[name]]
+        for name, cmd in value.items():
+            if name in existing:
+                entry = apps[existing[name]]
+                if isinstance(entry, dict):  # keep its process and nicknames
+                    entry["open"] = _toml_value(cmd)
+                else:
+                    apps[existing[name]] = _toml_value(cmd)
+            else:
+                apps[name] = _toml_value(cmd)
+        return
+    if k == "apps.processes":
+        for name, proc in value.items():
+            if name not in existing:
+                raise RequestError(f"{item.label}: there is no app called {name!r} yet")
+        for name, key in existing.items():
+            entry = apps[key]
+            want = value.get(name)
+            if want is None:
+                if isinstance(entry, dict) and "process" in entry:
+                    del entry["process"]
+                    _collapse(apps, key)
+            elif isinstance(entry, dict):
+                entry["process"] = want
+            else:
+                apps[key] = _inline({"open": str(entry), "process": want})
+        return
+    # nicknames
+    for nick, target in value.items():
+        if target.lower() not in existing:
+            raise RequestError(f"{item.label}: there is no app called {target!r} to give the nickname {nick!r}")
+        if nick in existing:
+            raise RequestError(f"{item.label}: {nick!r} is already the name of an app")
+    by_app: dict[str, list[str]] = {}
+    for nick, target in value.items():
+        by_app.setdefault(target.lower(), []).append(nick)
+    for name, key in existing.items():
+        entry = apps[key]
+        nicks = by_app.get(name, [])
+        if nicks:
+            if isinstance(entry, dict):
+                entry["also"] = nicks
+            else:
+                apps[key] = _inline({"open": str(entry), "also": nicks})
+        elif isinstance(entry, dict) and "also" in entry:
+            del entry["also"]
+            _collapse(apps, key)
+
+
+def _inline(d: dict[str, Any]) -> Any:
+    t = tomlkit.inline_table()
+    for k, v in d.items():
+        t[k] = _toml_value(v)
+    return t
+
+
+def _collapse(apps: Any, key: str) -> None:
+    entry = apps[key]
+    if isinstance(entry, dict) and set(entry) == {"open"}:
+        apps[key] = _toml_value(str(entry["open"]))
+
+
+def _write_map(doc: Any, path: tuple[str, ...], value: dict[str, str]) -> None:
+    t = _table(doc, path, True)
+    for k in [k for k in t if k not in value]:
+        del t[k]
+    for k, v in value.items():
+        _put(t, k, v)
+
+
+def _apply(doc: Any, item: Item, value: Any) -> None:
+    k = item.key
+    if k.startswith("apps."):
+        _write_apps(doc, item, value)
+    elif k in ("games.aliases", "spotify.playlists"):
+        _write_map(doc, tuple(k.split(".")), value)
+    elif item.type == "list":
+        t = _table(doc, tuple(k.split(".")[:-1]), True)
+        _put(t, k.split(".")[-1], list(value))
+    elif item.optional and value == "":
+        _drop(_table(doc, tuple(k.split(".")[:-1]), False), k.split(".")[-1])
+    else:
+        _put(_table(doc, tuple(k.split(".")[:-1]), True), k.split(".")[-1], value)
+
+
+def _validate_whole(path: Path) -> None:
+    """Load the candidate file with Jarvis's own loader, plus checks the loader doesn't make."""
+    try:
+        cfg = load_config(path)
+    except (ValueError, TypeError) as e:
+        raise RequestError(f"That doesn't work: {e}") from None
+    except Exception as e:  # a TOML syntax error and the like
+        raise RequestError(f"That would make config.toml unreadable ({e})") from None
+    hk = cfg.hotkeys
+    if hk.mute_listening and hk.mute_listening == hk.push_to_talk:
+        raise RequestError("Mute listening and Talk now can't use the same hotkey")
+    for target in cfg.ducking.targets:
+        if target not in CHANNELS:
+            raise RequestError(f"Channels to lower: {target!r} isn't one of {', '.join(CHANNELS)}")
+
+
+_write_lock = threading.Lock()
+
+
+def set_setting(key: str, value: Any, path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
+    """Change one setting. Returns {"ok": True, "restart": bool}; raises RequestError in plain words."""
+    item = SCHEMA_BY_KEY.get(key) if isinstance(key, str) else None
+    if item is None:
+        raise RequestError("That setting can't be changed from the app")
+    clean = coerce(item, value)
+    path = Path(path)
+
+    if item.key == "startup.logon":
+        return _set_startup(clean, item)
+
+    with _write_lock:
+        try:
+            original = path.read_bytes()
+            doc = tomlkit.parse(original.decode("utf-8"))
+        except (OSError, ValueError) as e:
+            raise RequestError(f"I can't read config.toml: {e}") from None
+        _apply(doc, item, clean)
+        new = tomlkit.dumps(doc).encode("utf-8")
+        if new == original:
+            return {"ok": True, "restart": False}
+        tmp: str | None = None
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+            with os.fdopen(fd, "wb") as f:
+                f.write(new)
+            _validate_whole(Path(tmp))
+            backup = path.with_name(path.name + ".bak")
+            backup.write_bytes(original)
+            os.replace(tmp, path)
+            tmp = None
+        except RequestError:
+            raise
+        except OSError as e:
+            raise RequestError(f"I couldn't save config.toml ({e}). Nothing was changed") from None
+        finally:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+    return {"ok": True, "restart": item.restart}
+
+
+def _set_startup(on: bool, item: Item) -> dict[str, Any]:
+    from . import startup
+
+    try:
+        code = startup.install() if on else startup.remove()
+    except SystemExit as e:  # not Windows
+        raise RequestError(str(e.code) if e.code else f"{item.label}: this only works on Windows") from None
+    except Exception as e:
+        raise RequestError(f"{item.label}: {e}") from None
+    if code:
+        raise RequestError(f"{item.label}: Windows wouldn't allow that change")
+    return {"ok": True, "restart": item.restart}
+
+
+# ---------------------------------------------------------------------------
+# Hand edits
+
+class ConfigWatcher:
+    """Calls `callback()` when config.toml changes on disk (checked every `interval` seconds)."""
+
+    def __init__(self, callback: Callable[[], None], path: Path | str = DEFAULT_CONFIG_PATH,
+                 interval: float = 2.0):
+        self.path = Path(path)
+        self.callback = callback
+        self.interval = interval
+        self._sig = self._signature()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _signature(self) -> tuple[int, int] | None:
+        try:
+            st = self.path.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
+    def poll_once(self) -> bool:
+        """Check now. True (and the callback runs) if the file changed since last time."""
+        sig = self._signature()
+        if sig == self._sig:
+            return False
+        self._sig = sig
+        try:
+            self.callback()
+        except Exception:
+            log.exception("Settings change callback failed")
+        return True
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="settings-watcher", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            self.poll_once()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+# ---------------------------------------------------------------------------
+# CLI: jarvis settings list | get <key> | set <key> <value>
+
+def cli(action: str, key: str | None, value: str | None, path: Path | str) -> int:
+    try:
+        if action == "list":
+            data = get_settings(path)
+            for it in SCHEMA:
+                print(f"{it.key:<34} {it.type:<7} {json.dumps(data['values'][it.key], ensure_ascii=False)}")
+            return 0
+        if not key:
+            print("Say which setting. `jarvis settings list` shows them all.")
+            return 2
+        if action == "get":
+            if key not in SCHEMA_BY_KEY:
+                print("That setting can't be changed from the app.")
+                return 1
+            print(json.dumps(get_settings(path)["values"][key], ensure_ascii=False))
+            return 0
+        if value is None:
+            print("Say the new value: jarvis settings set <key> <value>")
+            return 2
+        result = set_setting(key, value, path)
+    except RequestError as e:
+        print(e)
+        return 1
+    print("Saved." + (" Applies after Jarvis restarts." if result["restart"] else ""))
+    return 0
