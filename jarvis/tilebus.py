@@ -26,6 +26,7 @@ import collections
 import hmac
 import json
 import logging
+import queue
 import secrets
 import socket
 import threading
@@ -41,7 +42,10 @@ MAX_LINE = 64 * 1024  # bytes; a longer line closes the connection
 MAX_CLIENTS = 4  # the tile, its console, and slack for a reconnect race
 HELLO_TIMEOUT_S = 5.0
 # Events that only matter while they are fresh are not kept for late joiners.
-EPHEMERAL = {"level"}
+EPHEMERAL = {"level", "readout", "now_playing"}
+# Of those, the latest one of each kind is still sent to a tile that joins.
+LATEST = {"readout", "now_playing"}
+SEND_QUEUE = 500  # messages waiting for a slow tile before it is dropped
 
 Handler = Callable[[dict[str, Any]], Any]
 
@@ -51,25 +55,48 @@ class RequestError(Exception):
 
 
 class _Client:
+    """One connected tile. Sends go through a queue and a writer thread, so a stalled
+    tile can never block the voice loop that publishes."""
+
     def __init__(self, sock: socket.socket):
         self.sock = sock
-        self.lock = threading.Lock()
         self.alive = True
+        self.queue: queue.Queue[bytes | None] = queue.Queue(maxsize=SEND_QUEUE)
+        threading.Thread(target=self._write, name="tilebus-writer", daemon=True).start()
 
     def send(self, msg: dict[str, Any]) -> bool:
+        if not self.alive:
+            return False
         data = (json.dumps(msg, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-        with self.lock:
-            if not self.alive:
-                return False
+        try:
+            self.queue.put_nowait(data)
+            return True
+        except queue.Full:
+            log.warning("Tile link: the tile isn't reading; dropping it")
+            self.close()
+            return False
+
+    def _write(self) -> None:
+        while self.alive:
+            data = self.queue.get()
+            if data is None:
+                break
             try:
                 self.sock.sendall(data)
-                return True
             except OSError:
                 self.alive = False
-                return False
+                break
 
     def close(self) -> None:
         self.alive = False
+        try:
+            self.queue.put_nowait(None)
+        except queue.Full:
+            pass
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         try:
             self.sock.close()
         except OSError:
@@ -85,6 +112,7 @@ class TileBus:
         self.host = host
         self.token = token or secrets.token_urlsafe(32)
         self._ring: collections.deque[dict[str, Any]] = collections.deque(maxlen=RING_SIZE)
+        self._latest: dict[str, dict[str, Any]] = {}
         self._seq = 0
         self._lock = threading.Lock()
         self._clients: list[_Client] = []
@@ -139,6 +167,8 @@ class TileBus:
             event = {"type": "event", "seq": self._seq, "ts": commandlog.now(), "kind": kind, **data}
             if kind not in EPHEMERAL:
                 self._ring.append(event)
+            elif kind in LATEST:
+                self._latest[kind] = event
             clients = list(self._clients)
         for c in clients:
             if not c.send(event):
@@ -181,7 +211,7 @@ class TileBus:
                     log.warning("Tile link: too many connections")
                     return
                 self._clients.append(client)
-                backlog = list(self._ring)
+                backlog = sorted([*self._ring, *self._latest.values()], key=lambda e: e["seq"])
                 seq = self._seq
             client.send({"type": "welcome", "seq": seq, "version": 1})
             for event in backlog:

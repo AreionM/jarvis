@@ -17,6 +17,8 @@ COLOURS = {
     "working": (241, 196, 15),
     "muted": (149, 165, 166),
     "asleep": (52, 152, 219),
+    "speaking": (26, 188, 156),
+    "confirm": (243, 156, 18),
     "stopped": (90, 90, 90),
     "error": (231, 76, 60),
 }
@@ -26,6 +28,8 @@ LABELS = {
     "working": "working",
     "muted": "not listening (muted)",
     "asleep": "asleep",
+    "speaking": "answering",
+    "confirm": "waiting for your yes or no",
     "stopped": "stopped",
     "error": "stopped after an error (see logs/jarvis.log)",
 }

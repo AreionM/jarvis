@@ -19,6 +19,7 @@ from typing import Any
 from . import tilesettings
 from .config import DEFAULT_CONFIG_PATH, PROJECT_ROOT, Config
 from .tilebus import RequestError, TileBus, history_page
+from .tools.base import ToolError
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class TileLink:
         b.handle("volume", self._volume)
         b.handle("typed_command", self._typed)
         b.handle("confirm_answer", self._confirm)
-        b.handle("history", lambda a: history_page(self.loop.commands.path, a.get("before"), a.get("limit", 50)))
+        b.handle("history", self._history)
         b.handle("want_levels", lambda a: self._want("levels", a))
         b.handle("want_now_playing", lambda a: self._want("now_playing", a))
         b.handle("want_readout", lambda a: self._want("readout", a))
@@ -64,9 +65,18 @@ class TileLink:
         b.handle("set_setting", self._set_setting)
         b.handle("teach_alias", self._teach)
 
+    def _history(self, args: dict) -> dict:
+        before, limit = args.get("before"), args.get("limit", 50)
+        if (before is not None and not isinstance(before, str)) or isinstance(limit, bool) \
+                or not isinstance(limit, int):
+            raise RequestError("history takes before (a time) and limit (a number)")
+        return history_page(self.loop.commands.path, before, limit)
+
     def _mute(self, args: dict) -> dict:
         on = args.get("on")
-        if on is None or bool(on) != self.loop.listening_muted:
+        if on is not None and not isinstance(on, bool):
+            raise RequestError("on must be true or false")
+        if on is None or on != self.loop.listening_muted:
             self.loop.toggle_mute()
         return {"muted": self.loop.listening_muted}
 
@@ -83,7 +93,10 @@ class TileLink:
             percent = int(args["percent"])
         except (KeyError, TypeError, ValueError):
             raise RequestError("Volume must be a number from 0 to 100") from None
-        result = self.loop.toolbox.spotify.set_volume(percent)
+        try:
+            result = self.loop.toolbox.spotify.set_volume(percent)
+        except ToolError as e:
+            raise RequestError(str(e)) from None
         return {"percent": result.data.get("percent", percent)}
 
     def _typed(self, args: dict) -> dict:
@@ -95,10 +108,7 @@ class TileLink:
 
         def run() -> None:
             try:
-                outcome = self.loop.handler.process(text)
-                self.loop._tell_tile(outcome, outcome.seconds)
-                self.loop.handler.log(outcome, typed=True)
-                self.loop.respond(outcome)
+                self.loop.run_typed(text)
             except Exception:
                 log.exception("Typed command failed")
 
@@ -106,12 +116,19 @@ class TileLink:
         return {"accepted": True}
 
     def _confirm(self, args: dict) -> dict:
+        yes = args.get("yes")
+        if not isinstance(yes, bool):
+            raise RequestError("yes must be true or false")
         if self.loop.state != "confirm":
             raise RequestError("Nothing is waiting for an answer")
-        self.loop.tile_answer = bool(args.get("yes"))
+        self.loop.tile_answer = yes
         return {"ok": True}
 
     def _set_setting(self, args: dict) -> dict:
+        key = args.get("key", "")
+        if key in PROGRAM_KEYS:
+            current = tilesettings.get_settings(self.config_path)["values"].get(key)
+            _check_programs(key, args.get("value"), current)
         result = tilesettings.set_setting(args.get("key", ""), args.get("value"), self.config_path)
         self.bus.publish("settings", values=tilesettings.get_settings(self.config_path)["values"])
         return result
@@ -120,13 +137,19 @@ class TileLink:
         return tilesettings.teach_alias(str(args.get("heard", "")), str(args.get("meant", "")), self.config_path)
 
     def _want(self, what: str, args: dict) -> dict:
-        self.wants[what] = bool(args.get("on"))
+        on = args.get("on")
+        if not isinstance(on, bool):
+            raise RequestError("on must be true or false")
+        self.wants[what] = on
         if what == "now_playing" and self.wants[what]:
             self._last_song = None  # send the current song at once
         return {what: self.wants[what]}
 
     def _tool(self, name: str, args: dict) -> Any:
-        result = self.loop.toolbox.run(name, args)
+        try:
+            result = self.loop.toolbox.run(name, args)
+        except ToolError as e:
+            raise RequestError(str(e)) from None
         if not result.ok:
             raise RequestError(result.message)
         return {"message": result.message}
@@ -142,6 +165,9 @@ class TileLink:
         self.bus.publish(kind, **data)
 
     def toggle(self) -> None:
+        if self.cfg.tile.enabled and (self.proc is None or self.proc.poll() is not None):
+            self.launch()  # quit or crashed: the hotkey brings it back
+            return
         self.bus.publish("tile", action="toggle")
 
     # -- pollers ----------------------------------------------------------------
@@ -170,7 +196,7 @@ class TileLink:
         except Exception as e:
             log.debug("Now playing for the tile: %s", e)
             song = None
-        if song != self._last_song:
+        if _song_key(song) != _song_key(self._last_song):
             self._last_song = song
             out = dict(song) if song else {"none": True}
             if song and song.get("art_url"):
@@ -248,3 +274,50 @@ class TileLink:
             except OSError:
                 pass
         self.bus.close()
+
+
+def _song_key(song: dict | None) -> tuple | None:
+    """What changes the card: progress alone doesn't (the tile moves the bar itself)."""
+    if not song:
+        return None
+    return (song.get("title"), song.get("artist"), song.get("is_playing"), song.get("volume_pct"),
+            song.get("art_url"))
+
+
+# Settings that choose what Jarvis runs: from the tile, only real programs on this PC.
+PROGRAM_KEYS = {"apps.programs", "steam.path"}
+PROGRAM_SUFFIXES = (".exe", ".lnk")
+
+
+def _program_ok(command: str) -> bool:
+    import os
+    import shlex
+
+    command = os.path.expandvars(command.strip())
+    if command.startswith("steam://"):
+        return True
+    try:
+        first = shlex.split(command, posix=False)[0].strip('"')
+    except (ValueError, IndexError):
+        return False
+    path = Path(first)
+    if not path.is_absolute():  # a bare name like notepad.exe is found on the PATH
+        return first.lower().endswith(".exe") and os.sep not in first and "/" not in first
+    return path.suffix.lower() in PROGRAM_SUFFIXES and path.is_file()
+
+
+def _check_programs(key: str, value: Any, current: Any = None) -> None:
+    """Only new or changed entries are checked; what's already in config.toml stays."""
+    if key == "steam.path":
+        if value and not Path(str(value)).is_dir():
+            raise RequestError("That Steam folder doesn't exist")
+        return
+    if not isinstance(value, dict):
+        return  # the settings code gives the plain-words error
+    before = current if isinstance(current, dict) else {}
+    for name, program in value.items():
+        if before.get(name) == program:
+            continue
+        command = program.get("open", "") if isinstance(program, dict) else program
+        if not isinstance(command, str) or not _program_ok(command):
+            raise RequestError(f"{name}: pick a program (.exe or shortcut) that exists on this PC")

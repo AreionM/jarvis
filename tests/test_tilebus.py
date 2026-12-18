@@ -220,3 +220,27 @@ def test_history_reads_across_blocks(tmp_path):
     for line in tilebus._lines_backwards(p, block=97):
         rows.append(line)
     assert rows[0] == "garbage" and len(rows) == 401
+
+
+def test_latest_song_replayed_but_not_kept_in_ring(bus):
+    bus.publish("now_playing", title="A")
+    bus.publish("now_playing", title="B")
+    bus.publish("readout", cpu_pct=10)
+    assert bus.recent() == []
+    t = Tile(bus)
+    t.until(lambda m: m["type"] == "welcome")
+    got = [t.recv(), t.recv()]
+    assert [(m["kind"], m.get("title")) for m in got] == [("now_playing", "B"), ("readout", None)]
+    t.close()
+
+
+def test_slow_tile_never_blocks_publish(bus, monkeypatch):
+    monkeypatch.setattr(tilebus, "SEND_QUEUE", 5)
+    t = Tile(bus)  # never reads
+    assert wait_for(lambda: bus.connected == 1)
+    start = time.monotonic()
+    for _ in range(2000):
+        bus.publish("command", text="x" * 2000)
+    assert time.monotonic() - start < 2
+    assert wait_for(lambda: bus.connected == 0)
+    t.close()

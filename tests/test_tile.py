@@ -123,13 +123,17 @@ def test_state_and_events_reach_bus(link):
     assert link.bus.recent()[-2]["line"] == "Listening is off"
 
 
+def published(link):
+    return sorted([*link.bus.recent(), *link.bus._latest.values()], key=lambda e: e["seq"])
+
+
 def test_pollers_only_when_wanted(link):
     link._now_playing()
     link._steam()
-    kinds = [e["kind"] for e in link.bus.recent()]
-    assert kinds == ["now_playing", "steam"]
+    assert [e["kind"] for e in published(link)] == ["now_playing", "steam"]
+    seq = link.bus._seq
     link._now_playing()  # unchanged song: no new event
-    assert len(link.bus.recent()) == 2
+    assert link.bus._seq == seq
 
 
 def test_history_request(link):
@@ -173,3 +177,31 @@ def test_art_becomes_data_url_and_is_cached(link):
     link._art(url)
     assert calls == [url]
     assert link._art("https://evil.example/x.png") is None
+
+
+def test_strict_booleans(link):
+    link.loop.state = "confirm"
+    with pytest.raises(RequestError):
+        call(link, "confirm_answer", {"yes": "false"})
+    with pytest.raises(RequestError):
+        call(link, "want_readout", {"on": 1})
+    with pytest.raises(RequestError):
+        call(link, "history", {"limit": "lots"})
+
+
+def test_new_app_must_be_a_real_program(link, tmp_path):
+    current = call(link, "get_settings")["values"]["apps.programs"]
+    bad = {**current, "evil": "powershell -c whatever"}
+    with pytest.raises(RequestError):
+        call(link, "set_setting", {"key": "apps.programs", "value": bad})
+    exe = tmp_path / "game.exe"
+    exe.write_bytes(b"MZ")
+    call(link, "set_setting", {"key": "apps.programs", "value": {**current, "mygame": str(exe)}})
+    assert call(link, "get_settings")["values"]["apps.programs"]["mygame"] == str(exe)
+
+
+def test_progress_alone_sends_nothing(link):
+    link._now_playing()
+    link.loop.toolbox.spotify.song = {**link.loop.toolbox.spotify.song, "progress_ms": 9000}
+    link._now_playing()
+    assert link.bus._seq == 1

@@ -46,6 +46,7 @@ class VoiceLoop:
         self.trigger = threading.Event()  # push-to-talk / "Talk now"
         self.listening_muted = False
         self.tile_answer: bool | None = None  # a Yes/No from the tile during a confirmation
+        self.busy = threading.Lock()  # one command at a time, spoken or typed
         self.state = "starting"
         self.commands = CommandLog()
         self.toolbox = Toolbox(cfg)
@@ -166,7 +167,8 @@ class VoiceLoop:
                 if detection is None:
                     continue
             try:
-                self._command(mic, detection)
+                with self.busy:
+                    self._command(mic, detection)
             except Exception:
                 # One bad command must never stop Jarvis.
                 log.exception("Command failed")
@@ -235,6 +237,23 @@ class VoiceLoop:
         if outcome.pending:
             self._confirm(mic, outcome)
         log.info("Command done in %.1fs", sw.elapsed())
+
+    def run_typed(self, text: str) -> Outcome:
+        """A command typed in the tile's console: same handler, same replies, one at a time."""
+        with self.busy:
+            self._set_state("working")
+            try:
+                outcome = self.handler.process(text)
+                if outcome.pending:  # closing an app asks out loud first
+                    outcome = Outcome(text, "typed", reply="Say that one out loud so I can ask you first.",
+                                      ok=False, news=True)
+                self._tell_tile(outcome, outcome.seconds)
+                self.handler.log(outcome, typed=True)
+                self.respond(outcome)
+                return outcome
+            finally:
+                self.ducker.restore()
+                self._idle_state()
 
     def _thinking(self) -> None:
         if self.cfg.replies.thinking_tick:
