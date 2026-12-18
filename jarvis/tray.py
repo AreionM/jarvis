@@ -6,6 +6,7 @@ import logging
 import threading
 
 from .config import Config
+from .tile import TileLink
 from .voiceloop import VoiceLoop
 
 log = logging.getLogger(__name__)
@@ -47,11 +48,24 @@ def run_tray(cfg: Config) -> int:
 
     icon = pystray.Icon("jarvis", icon_image("starting"), "Jarvis: starting up")
 
+    tile: TileLink | None = None
+
     def on_state(state: str) -> None:
         icon.icon = icon_image(state)
         icon.title = f"Jarvis: {LABELS.get(state, state)}"
+        if tile is not None:
+            tile.on_state(state)
 
-    loop = VoiceLoop(cfg, out=lambda msg: log.info(msg.strip()), on_state=on_state)
+    def on_event(kind: str, **data) -> None:
+        if tile is not None:
+            tile.on_event(kind, **data)
+
+    loop = VoiceLoop(cfg, out=lambda msg: log.info(msg.strip()), on_state=on_state, on_event=on_event)
+    try:
+        tile = TileLink(cfg, loop).start()
+    except Exception:
+        log.exception("The desktop tile couldn't start; carrying on with the tray only")
+        tile = None
 
     crashed = threading.Event()
 
@@ -66,18 +80,21 @@ def run_tray(cfg: Config) -> int:
 
     def quit_(icon_, item) -> None:
         loop.stop.set()
+        if tile is not None:
+            tile.close()
         icon_.stop()
 
     icon.menu = pystray.Menu(
         pystray.MenuItem(lambda item: f"Jarvis: {LABELS.get(loop.state, loop.state)}", None, enabled=False),
         pystray.MenuItem("Mute listening", lambda i, it: loop.toggle_mute(), checked=lambda it: loop.listening_muted),
         pystray.MenuItem("Talk now", lambda i, it: loop.talk_now()),
+        pystray.MenuItem("Show or hide the tile", lambda i, it: tile.toggle() if tile else None),
         pystray.MenuItem("Quit", quit_),
     )
 
     from .hotkeys import start_hotkeys
 
-    start_hotkeys(cfg, loop)
+    start_hotkeys(cfg, loop, toggle_tile=tile.toggle if tile else None)
     threading.Thread(target=worker, name="voice-loop", daemon=True).start()
     icon.run()
     return 1 if crashed.is_set() else 0

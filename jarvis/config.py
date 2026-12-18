@@ -105,6 +105,15 @@ class RepliesConfig:
 class HotkeysConfig:
     mute_listening: str = "<ctrl>+<alt>+m"
     push_to_talk: str = "<ctrl>+<alt>+j"
+    toggle_tile: str = "<ctrl>+<alt>+t"
+
+
+@dataclass
+class TileConfig:
+    # Open the desktop tile when Jarvis starts. Its own look and layout are set in the tile.
+    enabled: bool = True
+    # The tile program. Empty = the one built in tile/src-tauri/target/release.
+    exe: str = ""
 
 
 @dataclass
@@ -143,6 +152,7 @@ class Config:
     apps: dict[str, Any]
     games: dict[str, Any]
     steam: dict[str, Any] = field(default_factory=dict)
+    tile: TileConfig = field(default_factory=TileConfig)
 
 
 def _build(cls, data: dict[str, Any] | None):
@@ -154,7 +164,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -184,4 +194,5 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         apps=raw.get("apps", {}),
         games=raw.get("games", {}),
         steam=raw.get("steam", {}),
+        tile=_build(TileConfig, raw.get("tile")),
     )

@@ -63,3 +63,18 @@ Keys and tokens are never part of either.
 - Click a misheard log row to teach Jarvis the right word: the row offers "Fix what I heard"; the UI sends `teach_alias {heard, meant}` and Jarvis adds it to `[games.aliases]` or the app nicknames through the settings code.
 - A volume slider on the song card: what it controls is still being decided (Spotify only is the recommendation). Build the slider UI behind a `volume` request `{target: "spotify"|"pc_audio", percent}` so either choice works.
 - Not decided yet (don't build): click a row to re-run it; auto-switch to pill when a game starts.
+
+## 5. As built (2026-12-18)
+
+Additions agreed after the first build, binding from now on:
+
+- Jarvis keeps the tile's stdin open; the tile exits when it closes (no stray tile after a watchdog restart). A new line on stdin moves the link to a new port and token.
+- Volume slider: Spotify only (Aaron). `volume {target: "spotify", percent}` -> `{percent}`; `now_playing` carries `volume_pct`.
+- Extra requests: `teach_alias {heard, meant}`, `volume`. `state` may carry `word` (e.g. "Mic lost").
+- Confirmations: Jarvis sends a sticky `notice` with `id: "confirm"`, and the same id with `sticky: false` and an empty title when it's answered (the UI drops it). A tile Yes/No is used when the spoken answer window ends.
+- `tile` event actions: `toggle`, `show`, `hide`, `{action: "layout", layout}`.
+- Shell -> UI events: `dock_preview {edge, screen}`, `tile_settings` after a change.
+- UI -> shell commands: `shell_state` -> `{layout, screen, paused, link_up}`, `bus_backlog`, `screens` -> `[{name, label, primary, has_tile}]`, `notice_ready`, `notice_idle`, `notice_size {width, height}`, `open_console(tab?)` (settings live in the console's Settings tab). `show_notice` is gone.
+- Tile settings add `notice_screen` (monitor device name; null = first non-primary screen).
+- Album art: Jarvis downloads it (Spotify's image host only, 200 KB max) and sends it as a `data:` URL in `art_url`, so the tile loads nothing from the internet.
+- Not yet built: visualizer levels from the mic (needs a hook in the audio loop, owned by another thread), GPU temperature (AMD ADLX).

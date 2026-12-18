@@ -245,6 +245,10 @@ SCHEMA: tuple[Item, ...] = (
        "Empty turns it off.", "hotkey"),
     _i("hotkeys.push_to_talk", "Hotkeys", "Talk now",
        "Press, then say a command without the wake word. Empty turns it off.", "hotkey"),
+    _i("hotkeys.toggle_tile", "Hotkeys", "Show or hide the tile",
+       "Shows or hides this tile from anywhere, even in a game. Empty turns it off.", "hotkey"),
+    _i("tile.enabled", "General", "Open the tile when Jarvis starts",
+       "Off means Jarvis runs with only the tray icon.", "bool"),
     # --- Discord
     _i("discord.mute_mic_while_listening", "Discord", "Mute my mic while Jarvis listens",
        "Mutes your microphone in the mixer while Jarvis records a command, so friends on a call "
@@ -651,8 +655,9 @@ def _validate_whole(path: Path) -> None:
     except Exception as e:  # a TOML syntax error and the like
         raise RequestError(f"That would make config.toml unreadable ({e})") from None
     hk = cfg.hotkeys
-    if hk.mute_listening and hk.mute_listening == hk.push_to_talk:
-        raise RequestError("Mute listening and Talk now can't use the same hotkey")
+    keys = [k for k in (hk.mute_listening, hk.push_to_talk, hk.toggle_tile) if k]
+    if len(keys) != len(set(keys)):
+        raise RequestError("Two hotkeys can't be the same")
     for name, ch in cfg.voicemeeter.items():
         m = re.fullmatch(r"(Strip|Bus)\[(\d+)\]", ch)
         if m is None or int(m.group(2)) > 7:

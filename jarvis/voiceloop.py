@@ -35,13 +35,17 @@ STATES = ("starting", "listening", "working", "muted", "asleep", "stopped", "err
 
 class VoiceLoop:
     def __init__(self, cfg: Config, out: Callable[[str], None] = print,
-                 on_state: Callable[[str], None] | None = None):
+                 on_state: Callable[[str], None] | None = None,
+                 on_event: Callable[..., None] | None = None):
         self.cfg = cfg
         self.out = out
         self.on_state = on_state or (lambda s: None)
+        # For the desktop tile: on_event(kind, **data), e.g. ("command", text=..., ok=...).
+        self.on_event = on_event or (lambda kind, **data: None)
         self.stop = threading.Event()
         self.trigger = threading.Event()  # push-to-talk / "Talk now"
         self.listening_muted = False
+        self.tile_answer: bool | None = None  # a Yes/No from the tile during a confirmation
         self.state = "starting"
         self.commands = CommandLog()
         self.toolbox = Toolbox(cfg)
@@ -218,6 +222,7 @@ class VoiceLoop:
         # What you actually wait for: end-of-speech silence, transcription, then deciding and acting.
         sw.add("after_speech", endpoint_s + stt_s + outcome.seconds)
         report(outcome, self.out)
+        self._tell_tile(outcome, sw.as_dict().get("after_speech"))
         ts = commandlog.now()  # when it happened, not when the (possibly long) reply finished
         try:
             with sw.stage("reply"):
@@ -235,10 +240,23 @@ class VoiceLoop:
         if self.cfg.replies.thinking_tick:
             play_chime("tick")
 
+    def _tell_tile(self, outcome: Outcome, seconds: float | None = None) -> None:
+        try:
+            call, result = outcome.results[0] if outcome.results else (None, None)
+            self.on_event("command", text=outcome.text, route=outcome.route, ok=outcome.ok,
+                          tool=call.name if call else None, result=result.message if result else outcome.reply,
+                          seconds=seconds)
+        except Exception:
+            log.exception("Couldn't tell the tile about a command")
+
     def respond(self, outcome: Outcome) -> None:
         reply = plan(self.toolbox.assistant.mode, outcome)
+        text = reply.speak or outcome.reply or ""
         if reply.speak:
             self.ducker.duck(self.cfg.ducking.reply_db)
+            self._set_state("speaking")
+        if text and outcome.news:
+            self.on_event("reply", text=text, spoken=bool(reply.speak))
         if reply.speak and self.speaker.say(reply.speak):
             return
         if reply.chime:
@@ -246,10 +264,18 @@ class VoiceLoop:
 
     def _confirm(self, mic: MicStream, outcome: Outcome) -> None:
         assert outcome.pending
+        self._set_state("confirm")
+        self.tile_answer = None
+        self.on_event("notice", id="confirm", level="confirm", title="Waiting for your answer",
+                      text=outcome.reply, sticky=True)
         mic.clear()
         self.ducker.duck()
         rec = self._record(mic, start_timeout_s=5.0)
-        answer = "" if rec.status is Status.NO_SPEECH else self.stt.transcribe(rec.audio)[0]
+        if self.tile_answer is not None:  # Yes/No clicked on the tile while listening
+            answer = "yes" if self.tile_answer else "no"
+        else:
+            answer = "" if rec.status is Status.NO_SPEECH else self.stt.transcribe(rec.audio)[0]
+        self.on_event("notice", id="confirm", level="confirm", title="", text="", sticky=False)
         self.out(f"  answer: {answer or '(nothing)'}")
         if is_yes(answer):
             result = self.toolbox.run(outcome.pending.name, outcome.pending.args)
