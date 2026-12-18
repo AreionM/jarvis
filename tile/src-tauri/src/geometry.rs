@@ -1,0 +1,531 @@
+//! Window geometry: layout sizes, docking, snapping and off-screen recovery.
+//!
+//! Everything is in physical pixels (what Windows and Tauri report for
+//! monitors and windows); layout sizes are logical and multiplied by the
+//! monitor's scale factor, so mixed DPI (100 % + 125 %) stays right.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Rect {
+    pub const fn new(x: i32, y: i32, w: u32, h: u32) -> Self {
+        Self { x, y, w, h }
+    }
+    pub fn right(&self) -> i32 {
+        self.x + self.w as i32
+    }
+    pub fn bottom(&self) -> i32 {
+        self.y + self.h as i32
+    }
+    pub fn contains(&self, px: i32, py: i32) -> bool {
+        px >= self.x && px < self.right() && py >= self.y && py < self.bottom()
+    }
+    pub fn intersection(&self, o: &Rect) -> Option<Rect> {
+        let x = self.x.max(o.x);
+        let y = self.y.max(o.y);
+        let r = self.right().min(o.right());
+        let b = self.bottom().min(o.bottom());
+        (r > x && b > y).then(|| Rect::new(x, y, (r - x) as u32, (b - y) as u32))
+    }
+    pub fn area(&self) -> u64 {
+        self.w as u64 * self.h as u64
+    }
+    pub fn center(&self) -> (i32, i32) {
+        (self.x + self.w as i32 / 2, self.y + self.h as i32 / 2)
+    }
+}
+
+/// A monitor as the shell sees it. `name` is the Windows device name
+/// (e.g. `\\.\DISPLAY2`), which is how screens are remembered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Monitor {
+    pub name: String,
+    pub bounds: Rect,
+    /// Bounds minus the taskbar.
+    pub work: Rect,
+    pub scale: f64,
+    pub primary: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    Full,
+    Compact,
+    BannerTop,
+    BannerBottom,
+    Pill,
+    MiniPill,
+}
+
+impl Layout {
+    pub const ALL: [Layout; 6] = [
+        Layout::Full,
+        Layout::Compact,
+        Layout::BannerTop,
+        Layout::BannerBottom,
+        Layout::Pill,
+        Layout::MiniPill,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Layout::Full => "full",
+            Layout::Compact => "compact",
+            Layout::BannerTop => "banner_top",
+            Layout::BannerBottom => "banner_bottom",
+            Layout::Pill => "pill",
+            Layout::MiniPill => "mini_pill",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Layout> {
+        Layout::ALL.into_iter().find(|l| l.as_str() == s)
+    }
+
+    /// Size in logical pixels (CSS px at 100 %).
+    pub fn logical_size(&self) -> (f64, f64) {
+        match self {
+            Layout::Full => (420.0, 800.0),
+            Layout::Compact => (320.0, 170.0),
+            Layout::BannerTop | Layout::BannerBottom => (1192.0, 96.0),
+            Layout::Pill => (320.0, 44.0),
+            Layout::MiniPill => (140.0, 32.0),
+        }
+    }
+
+    pub fn banner_edge(&self) -> Option<Edge> {
+        match self {
+            Layout::BannerTop => Some(Edge::Top),
+            Layout::BannerBottom => Some(Edge::Bottom),
+            _ => None,
+        }
+    }
+
+    pub fn is_banner(&self) -> bool {
+        self.banner_edge().is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Edge {
+    Top,
+    Bottom,
+}
+
+impl Edge {
+    pub fn banner(&self) -> Layout {
+        match self {
+            Edge::Top => Layout::BannerTop,
+            Edge::Bottom => Layout::BannerBottom,
+        }
+    }
+}
+
+/// Margin from screen edges for recovered windows and notices (logical px).
+pub const MARGIN: f64 = 16.0;
+/// How close the cursor must get to a top/bottom edge to offer docking.
+pub const DOCK_THRESHOLD: f64 = 24.0;
+/// Edges and corners snap within this distance after a move.
+pub const SNAP_THRESHOLD: f64 = 16.0;
+/// At least this much of the window (physical px at 100 %) must be on a
+/// screen to count as reachable.
+const MIN_VISIBLE: (f64, f64) = (48.0, 24.0);
+
+fn px(logical: f64, scale: f64) -> u32 {
+    (logical * scale).round().max(1.0) as u32
+}
+
+/// Window size for a layout on a monitor, never larger than its work area.
+pub fn layout_size(layout: Layout, m: &Monitor) -> (u32, u32) {
+    let (w, h) = layout.logical_size();
+    let margin = px(MARGIN, m.scale);
+    let (max_w, max_h) = if layout.is_banner() {
+        (m.work.w, m.work.h)
+    } else {
+        (
+            m.work.w.saturating_sub(2 * margin).max(1),
+            m.work.h.saturating_sub(2 * margin).max(1),
+        )
+    };
+    (px(w, m.scale).min(max_w), px(h, m.scale).min(max_h))
+}
+
+/// A banner: centred on the work area, flush with its top or bottom edge.
+pub fn banner_rect(edge: Edge, m: &Monitor) -> Rect {
+    let layout = edge.banner();
+    let (w, h) = layout_size(layout, m);
+    let x = m.work.x + (m.work.w.saturating_sub(w) / 2) as i32;
+    let y = match edge {
+        Edge::Top => m.work.y,
+        Edge::Bottom => m.work.bottom() - h as i32,
+    };
+    Rect::new(x, y, w, h)
+}
+
+/// The monitor under a point, if any.
+pub fn monitor_at(monitors: &[Monitor], x: i32, y: i32) -> Option<usize> {
+    monitors.iter().position(|m| m.bounds.contains(x, y))
+}
+
+/// The monitor a window is mostly on (largest overlap), else the nearest.
+pub fn monitor_for_rect(monitors: &[Monitor], r: &Rect) -> Option<usize> {
+    let best = monitors
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| m.bounds.intersection(r).map(|x| (i, x.area())))
+        .max_by_key(|&(_, a)| a)
+        .map(|(i, _)| i);
+    best.or_else(|| {
+        let (cx, cy) = r.center();
+        monitors
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, m)| {
+                let (mx, my) = m.bounds.center();
+                (mx as i64 - cx as i64).pow(2) + (my as i64 - cy as i64).pow(2)
+            })
+            .map(|(i, _)| i)
+    })
+}
+
+pub fn primary_index(monitors: &[Monitor]) -> Option<usize> {
+    monitors
+        .iter()
+        .position(|m| m.primary)
+        .or(if monitors.is_empty() { None } else { Some(0) })
+}
+
+pub fn find_by_name(monitors: &[Monitor], name: &str) -> Option<usize> {
+    monitors.iter().position(|m| m.name == name)
+}
+
+/// While dragging: is the cursor close enough to a top or bottom edge to
+/// dock there? Uses the work area, so the bottom edge is the top of the
+/// taskbar (the cursor over the taskbar counts too).
+pub fn dock_edge(monitors: &[Monitor], cursor: (i32, i32)) -> Option<(usize, Edge)> {
+    let i = monitor_at(monitors, cursor.0, cursor.1)?;
+    let m = &monitors[i];
+    let th = (DOCK_THRESHOLD * m.scale).round() as i32;
+    if cursor.1 <= m.work.y + th {
+        Some((i, Edge::Top))
+    } else if cursor.1 >= m.work.bottom() - th {
+        Some((i, Edge::Bottom))
+    } else {
+        None
+    }
+}
+
+/// Is enough of the window on some screen to grab it?
+pub fn is_reachable(monitors: &[Monitor], r: &Rect) -> bool {
+    monitors.iter().any(|m| {
+        m.work.intersection(r).is_some_and(|i| {
+            i.w as f64 >= (MIN_VISIBLE.0 * m.scale).min(r.w as f64)
+                && i.h as f64 >= (MIN_VISIBLE.1 * m.scale).min(r.h as f64)
+        })
+    })
+}
+
+/// Move `r` the least amount so it lies inside `area` (top-left wins if it
+/// is bigger than the area).
+pub fn clamp_into(r: Rect, area: &Rect) -> Rect {
+    let max_x = area.right() - r.w as i32;
+    let max_y = area.bottom() - r.h as i32;
+    Rect::new(
+        r.x.min(max_x).max(area.x),
+        r.y.min(max_y).max(area.y),
+        r.w,
+        r.h,
+    )
+}
+
+/// After a move: stick to the work area's edges when within the threshold.
+pub fn snap(r: Rect, m: &Monitor) -> Rect {
+    let th = (SNAP_THRESHOLD * m.scale).round() as i32;
+    let mut out = r;
+    if (r.x - m.work.x).abs() <= th {
+        out.x = m.work.x;
+    } else if (m.work.right() - r.right()).abs() <= th {
+        out.x = m.work.right() - r.w as i32;
+    }
+    if (r.y - m.work.y).abs() <= th {
+        out.y = m.work.y;
+    } else if (m.work.bottom() - r.bottom()).abs() <= th {
+        out.y = m.work.bottom() - r.h as i32;
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Which corner of the monitor's work area the window is nearest.
+pub fn nearest_corner(r: &Rect, m: &Monitor) -> Corner {
+    let (cx, cy) = r.center();
+    let (mx, my) = m.work.center();
+    match (cx < mx, cy < my) {
+        (true, true) => Corner::TopLeft,
+        (false, true) => Corner::TopRight,
+        (true, false) => Corner::BottomLeft,
+        (false, false) => Corner::BottomRight,
+    }
+}
+
+/// A rect of size (w, h) in a corner of a monitor's work area.
+pub fn corner_rect(corner: Corner, w: u32, h: u32, m: &Monitor) -> Rect {
+    let margin = px(MARGIN, m.scale) as i32;
+    let left = m.work.x + margin;
+    let top = m.work.y + margin;
+    let right = m.work.right() - margin - w as i32;
+    let bottom = m.work.bottom() - margin - h as i32;
+    let (x, y) = match corner {
+        Corner::TopLeft => (left, top),
+        Corner::TopRight => (right, top),
+        Corner::BottomLeft => (left, bottom),
+        Corner::BottomRight => (right, bottom),
+    };
+    clamp_into(Rect::new(x, y, w, h), &m.work)
+}
+
+/// A remembered position: relative to the named monitor's work area, so it
+/// survives a monitor moving in the arrangement or changing its number.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPos {
+    pub monitor: String,
+    pub dx: i32,
+    pub dy: i32,
+    #[serde(default)]
+    pub corner: Corner,
+}
+
+impl SavedPos {
+    pub fn capture(r: &Rect, monitors: &[Monitor]) -> Option<SavedPos> {
+        let m = &monitors[monitor_for_rect(monitors, r)?];
+        Some(SavedPos {
+            monitor: m.name.clone(),
+            dx: r.x - m.work.x,
+            dy: r.y - m.work.y,
+            corner: nearest_corner(r, m),
+        })
+    }
+}
+
+/// Where to put a window of size (w, h) for a saved position.
+///
+/// - Monitor still there: same spot relative to it, pulled fully on screen.
+/// - Monitor gone or no saved spot: the same corner of the primary monitor
+///   (top-right when nothing was saved).
+pub fn restore(saved: Option<&SavedPos>, w: u32, h: u32, monitors: &[Monitor]) -> Option<Rect> {
+    if let Some(s) = saved {
+        if let Some(i) = find_by_name(monitors, &s.monitor) {
+            let m = &monitors[i];
+            let r = Rect::new(m.work.x + s.dx, m.work.y + s.dy, w, h);
+            return Some(clamp_into(r, &m.work));
+        }
+    }
+    let p = &monitors[primary_index(monitors)?];
+    let corner = saved.map(|s| s.corner).unwrap_or_default();
+    Some(corner_rect(corner, w, h, p))
+}
+
+/// If a window has ended up unreachable (monitor unplugged while open),
+/// where should it go? `None` when it is fine where it is.
+pub fn recover_if_offscreen(r: &Rect, corner: Corner, monitors: &[Monitor]) -> Option<Rect> {
+    if monitors.is_empty() || is_reachable(monitors, r) {
+        return None;
+    }
+    let p = &monitors[primary_index(monitors)?];
+    Some(corner_rect(corner, r.w, r.h, p))
+}
+
+/// Where notices go: top-right of the work area.
+pub fn notice_rect(m: &Monitor, logical: (f64, f64)) -> Rect {
+    let w = px(logical.0, m.scale).min(m.work.w);
+    let h = px(logical.1, m.scale).min(m.work.h);
+    corner_rect(Corner::TopRight, w, h, m)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn mon(name: &str, x: i32, y: i32, w: u32, h: u32, scale: f64, primary: bool) -> Monitor {
+        // 48 px taskbar at the bottom, scaled.
+        let tb = (48.0 * scale) as u32;
+        Monitor {
+            name: name.into(),
+            bounds: Rect::new(x, y, w, h),
+            work: Rect::new(x, y, w, h - tb),
+            scale,
+            primary,
+        }
+    }
+
+    /// 1440p primary at 100 % plus a 1080p screen on the right at 125 %.
+    pub fn two() -> Vec<Monitor> {
+        vec![
+            mon("\\\\.\\DISPLAY1", 0, 0, 2560, 1440, 1.0, true),
+            mon("\\\\.\\DISPLAY2", 2560, 0, 1920, 1080, 1.25, false),
+        ]
+    }
+
+    #[test]
+    fn layout_names_round_trip() {
+        for l in Layout::ALL {
+            assert_eq!(Layout::parse(l.as_str()), Some(l));
+            let json = serde_json::to_string(&l).unwrap();
+            assert_eq!(json, format!("\"{}\"", l.as_str()));
+        }
+        assert_eq!(Layout::parse("huge"), None);
+    }
+
+    #[test]
+    fn sizes_scale_with_dpi_and_fit_work_area() {
+        let ms = two();
+        assert_eq!(layout_size(Layout::Full, &ms[0]), (420, 800));
+        assert_eq!(layout_size(Layout::Pill, &ms[1]), (400, 55));
+        // Full at 125 % is 1000 tall; the 1080p work area (1020) minus margins caps it.
+        assert_eq!(layout_size(Layout::Full, &ms[1]), (525, 1020 - 40));
+        // A small laptop screen narrower than a banner: banner fits the width.
+        let small = mon("S", 0, 0, 1366, 768, 1.25, true);
+        assert_eq!(layout_size(Layout::BannerTop, &small).0, 1366);
+    }
+
+    #[test]
+    fn banner_docks_to_work_area() {
+        let ms = two();
+        let top = banner_rect(Edge::Top, &ms[0]);
+        assert_eq!(top, Rect::new((2560 - 1192) / 2, 0, 1192, 96));
+        let bottom = banner_rect(Edge::Bottom, &ms[0]);
+        assert_eq!(bottom.bottom(), 1440 - 48);
+        // Second monitor at 125 %: 1490 x 120, centred on it.
+        let b2 = banner_rect(Edge::Bottom, &ms[1]);
+        assert_eq!((b2.w, b2.h), (1490, 120));
+        assert_eq!(b2.x, 2560 + (1920 - 1490) / 2);
+        assert_eq!(b2.bottom(), ms[1].work.bottom());
+    }
+
+    #[test]
+    fn dock_edge_near_top_and_bottom_only() {
+        let ms = two();
+        assert_eq!(dock_edge(&ms, (1000, 3)), Some((0, Edge::Top)));
+        assert_eq!(dock_edge(&ms, (1000, 24)), Some((0, Edge::Top)));
+        assert_eq!(dock_edge(&ms, (1000, 25)), None);
+        assert_eq!(dock_edge(&ms, (1000, 700)), None);
+        // Bottom edge is the top of the taskbar; over the taskbar counts.
+        assert_eq!(dock_edge(&ms, (1000, 1392 - 10)), Some((0, Edge::Bottom)));
+        assert_eq!(dock_edge(&ms, (1000, 1420)), Some((0, Edge::Bottom)));
+        // Second monitor: threshold scales to 30 px.
+        assert_eq!(dock_edge(&ms, (3000, 30)), Some((1, Edge::Top)));
+        assert_eq!(dock_edge(&ms, (3000, 31)), None);
+        // Off every monitor.
+        assert_eq!(dock_edge(&ms, (-50, 0)), None);
+    }
+
+    #[test]
+    fn monitor_for_rect_prefers_largest_overlap() {
+        let ms = two();
+        assert_eq!(monitor_for_rect(&ms, &Rect::new(2400, 100, 420, 800)), Some(1));
+        assert_eq!(monitor_for_rect(&ms, &Rect::new(2300, 100, 420, 800)), Some(0));
+        // Entirely off screen: nearest.
+        assert_eq!(monitor_for_rect(&ms, &Rect::new(9000, 100, 420, 800)), Some(1));
+    }
+
+    #[test]
+    fn saved_position_is_relative_to_its_monitor() {
+        let mut ms = two();
+        let r = Rect::new(2560 + 100, 50, 420, 800);
+        let s = SavedPos::capture(&r, &ms).unwrap();
+        assert_eq!((s.monitor.as_str(), s.dx, s.dy), ("\\\\.\\DISPLAY2", 100, 50));
+        assert_eq!(s.corner, Corner::TopLeft);
+        // The second screen is moved to the left of the primary.
+        ms[1].bounds.x = -1920;
+        ms[1].work.x = -1920;
+        assert_eq!(restore(Some(&s), 420, 800, &ms), Some(Rect::new(-1820, 50, 420, 800)));
+    }
+
+    #[test]
+    fn restore_pulls_back_on_screen_after_resolution_change() {
+        let mut ms = two();
+        let s = SavedPos {
+            monitor: "\\\\.\\DISPLAY1".into(),
+            dx: 2000,
+            dy: 900,
+            corner: Corner::BottomRight,
+        };
+        ms[0] = mon("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, 1.0, true);
+        let r = restore(Some(&s), 420, 800, &ms).unwrap();
+        assert_eq!(r, Rect::new(1920 - 420, 1032 - 800, 420, 800));
+    }
+
+    #[test]
+    fn missing_monitor_goes_to_same_corner_of_primary() {
+        let ms = two();
+        let s = SavedPos {
+            monitor: "\\\\.\\DISPLAY7".into(),
+            dx: 10,
+            dy: 10,
+            corner: Corner::BottomLeft,
+        };
+        let r = restore(Some(&s), 320, 44, &ms).unwrap();
+        assert_eq!(r, Rect::new(16, 1392 - 16 - 44, 320, 44));
+        // Nothing saved: top-right of the primary.
+        let r = restore(None, 420, 800, &ms).unwrap();
+        assert_eq!(r, Rect::new(2560 - 16 - 420, 16, 420, 800));
+        assert_eq!(restore(None, 1, 1, &[]), None);
+    }
+
+    #[test]
+    fn offscreen_recovery() {
+        let ms = two();
+        // Fully on screen, or mostly hanging off but grabbable: leave it.
+        assert_eq!(recover_if_offscreen(&Rect::new(100, 100, 420, 800), Corner::TopLeft, &ms), None);
+        assert_eq!(recover_if_offscreen(&Rect::new(-370, 100, 420, 800), Corner::TopLeft, &ms), None);
+        // Only a 20 px sliver on screen: recover.
+        let r = recover_if_offscreen(&Rect::new(-400, 100, 420, 800), Corner::TopLeft, &ms);
+        assert_eq!(r, Some(Rect::new(16, 16, 420, 800)));
+        // Where the unplugged second monitor used to be.
+        let one = vec![ms[0].clone()];
+        let r = recover_if_offscreen(&Rect::new(3000, 50, 320, 44), Corner::TopRight, &one);
+        assert_eq!(r, Some(Rect::new(2560 - 16 - 320, 16, 320, 44)));
+        // A window only in the taskbar strip is not reachable.
+        assert!(!is_reachable(&ms, &Rect::new(100, 1400, 320, 40)));
+    }
+
+    #[test]
+    fn snapping() {
+        let ms = two();
+        let m = &ms[0];
+        assert_eq!(snap(Rect::new(10, 12, 420, 800), m), Rect::new(0, 0, 420, 800));
+        assert_eq!(
+            snap(Rect::new(2560 - 430, 1392 - 805, 420, 800), m),
+            Rect::new(2560 - 420, 1392 - 800, 420, 800)
+        );
+        assert_eq!(snap(Rect::new(500, 300, 420, 800), m), Rect::new(500, 300, 420, 800));
+    }
+
+    #[test]
+    fn clamp_and_notice_placement() {
+        let ms = two();
+        assert_eq!(clamp_into(Rect::new(-50, -50, 100, 100), &ms[0].work), Rect::new(0, 0, 100, 100));
+        let n = notice_rect(&ms[1], (360.0, 400.0));
+        assert_eq!((n.w, n.h), (450, 500));
+        assert_eq!(n.right(), ms[1].work.right() - 20);
+        assert_eq!(n.y, 20);
+    }
+}
