@@ -1,0 +1,57 @@
+# Tile: contracts between the parts
+
+The tile has three parts built in parallel. This file is the contract between
+them; change it first, then the code. Design: `docs/tile-design.md`.
+
+```
+Jarvis (Python)  --NDJSON over 127.0.0.1-->  Tauri shell (Rust, tile/src-tauri)  --Tauri events/commands-->  UI (TypeScript, tile/ui)
+jarvis/tilebus.py                            link client, windows, pause logic                              Redline 2.1 views
+```
+
+## 1. Jarvis <-> shell (the link)
+
+Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
+
+- Start: Jarvis spawns the tile exe and writes one line on its stdin:
+  `{"port": 51234, "token": "..."}`. The shell keeps the token in memory only.
+  Started by hand with no stdin line (development), the shell shows
+  "Jarvis is off" and retries reading nothing; `--dev-port P --dev-token T`
+  args are accepted only in debug builds.
+- Shell sends `{"type":"hello","token":"..."}` first. Then it receives
+  `welcome`, the backlog of events, and live events.
+- Events (`type: "event"`, with `seq`, `ts`, `kind`):
+  - `state`: `state` = listening | working | speaking | confirm | muted | asleep | error | stopped; optional `line` (plain-words subtitle), `prompt` (confirm question).
+  - `command`: `text` (what was heard), `route`, `tool`, `ok`, `result`, `seconds`.
+  - `reply`: `text`, `spoken` (bool; false = quiet reply, shown with a cyan marker).
+  - `notice`: `level` = done | spotify | quiet | confirm | steam | error, `title`, `text`, `sticky` (bool: stays until answered/fixed), `id`.
+  - `now_playing`: `title`, `artist`, `album`, `art_url`, `progress_ms`, `duration_ms`, `is_playing`; or `{"none": true}`.
+  - `steam`: `game` (name or null), `app_id`, `started_at` (ISO) .
+  - `readout`: `cpu_pct`, `gpu_c` (null if unknown) — sent by Jarvis every 2 s while the tile wants it.
+  - `level`: `bands` (12 floats 0..1), 12.5 per second, only while wanted. Not kept in the backlog.
+  - `settings`: `values` (full settings object, see section 3) after any change.
+- Requests (`{"type":"request","id":n,"name":...,"args":{...}}` -> `response`):
+  `ping`, `mute_listening` {on}, `talk_now`, `media` {action: play|pause|next|previous},
+  `typed_command` {text}, `confirm_answer` {yes: bool}, `history` {before?, limit?},
+  `want_levels` {on}, `want_now_playing` {on}, `want_readout` {on},
+  `get_settings`, `set_setting` {key, value}.
+
+## 2. Shell <-> UI (inside the app)
+
+- Shell -> UI: Tauri event `bus` with the raw link message (event, welcome,
+  response) as payload; Tauri event `link` with `{"up": bool}`; Tauri event
+  `layout` with `{"layout": "full"|"compact"|"banner_top"|"banner_bottom"|"pill"|"mini_pill", "screen": "...", "paused": bool}`.
+- UI -> shell (Tauri commands):
+  - `bus_request(name: string, args: object) -> result` (rejects with the error text).
+  - `set_layout(layout: string)`; `dock_preview(edge: "top"|"bottom"|null)` while dragging.
+  - `start_drag()`; `open_console()`; `hide_tile()`; `quit_tile()`.
+  - `tile_settings() -> object`, `set_tile_setting(key, value)`: settings the shell owns (layout, screen, alerts_on, pause_when, fullscreen_scope, always_on_top, remember_position).
+  - `show_notice(notice)`: only used by the shell itself for the notice window; the UI page `notice.html` renders notices it receives as `notice` Tauri events.
+- Pages: `index.html` (the tile, all layouts), `console.html` (pop-out console), `notice.html` (notice window, no focus).
+- The UI must run in a plain browser with a mock (`ui/src/mock.ts`) when `window.__TAURI__` is missing, so every state can be developed and tested without Rust.
+
+## 3. Settings
+
+`get_settings` returns `{"values": {...}, "schema": [...]}` where each schema
+item is `{key, section, label, help, type: bool|int|float|choice|text|list|map|hotkey|device, choices?, min?, max?, restart?: bool}`.
+`set_setting` validates with the typed config and answers `{"ok": true, "restart": bool}` or a plain-words error.
+Keys and tokens are never part of either.
