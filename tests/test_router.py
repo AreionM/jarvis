@@ -80,3 +80,19 @@ def test_judge():
 ])
 def test_strip_wake(heard, left):
     assert strip_wake(heard) == left
+
+
+@pytest.mark.parametrize("text, call", [
+    ("Just play my Spotify.", Call("media", {"action": "play"})),
+    ("Just pause the music.", Call("media", {"action": "pause"})),
+    ("can you skip this song", Call("media", {"action": "next"})),
+    ("go ahead and mute my mic for me", Call("mute", {"target": "mic", "on": True})),
+    ("start the music", Call("media", {"action": "play"})),
+])
+def test_casual_phrasings_take_the_fast_path(text, call):
+    assert fast_path(text) == call
+
+
+def test_play_something_specific_is_not_plain_resume():
+    assert fast_path("play some Daft Punk") is None
+    assert fast_path("just play Discover Weekly") is None

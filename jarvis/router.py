@@ -56,6 +56,10 @@ def clean(text: str) -> str:
     t = re.sub(r"[^a-z0-9' ]+", " ", t)
     t = re.sub(r"^(?:(?:hey|ok|okay) )?jarvis\b", " ", t.strip())
     t = re.sub(r"\b(?:please|thanks|thank you|now)\b", " ", t)
+    # Polite or casual openers and endings that don't change the command:
+    # "just pause the music", "can you skip this song", "go ahead and mute my mic for me".
+    t = re.sub(r"^\s*(?:(?:can|could|would|will) you |go ahead and |just |quickly |hey )+", " ", t)
+    t = re.sub(r" (?:for me|real quick|quickly)\s*$", " ", t)
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -102,7 +106,7 @@ def _pause(m):
     return Call("media", {"action": "pause"})
 
 
-@rule(r"(?:resume|unpause|continue|play)(?: (?:the )?(?:music|song|spotify|it|playback))?|keep playing")
+@rule(r"(?:resume|unpause|continue|play|start)(?: (?:the |my |some )?(?:music|song|spotify|it|playback|tunes))?|keep playing")
 def _play(m):
     return Call("media", {"action": "play"})
 
