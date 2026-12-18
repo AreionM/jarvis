@@ -27,7 +27,7 @@ function entries(app: App, topOn: boolean, toggleTop: () => Promise<void>): Entr
   ];
 }
 
-interface TauriMenu { menu?: { Menu: { new: (o: unknown) => Promise<{ popup: () => Promise<void> }> } } }
+interface TauriMenu { menu?: { Menu: { new: (o: unknown) => Promise<{ popup: () => Promise<void>; close?: () => Promise<void> }> } } }
 
 async function nativeMenu(list: Entry[]): Promise<boolean> {
   const t = (window as unknown as { __TAURI__?: TauriMenu }).__TAURI__;
@@ -39,6 +39,9 @@ async function nativeMenu(list: Entry[]): Promise<boolean> {
   try {
     const m = await t.menu.Menu.new({ items: list.map(conv) });
     await m.popup();
+    // Each menu holds shell resources and callback channels: free them once the chosen
+    // item's action has had time to arrive (it comes as a separate event after popup()).
+    window.setTimeout(() => { void m.close?.().catch(() => undefined); }, 3000);
     return true;
   } catch { return false; }
 }

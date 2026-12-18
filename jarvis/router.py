@@ -209,7 +209,7 @@ def _voice_which(m):
 
 # -- desktop tile ("widget") ------------------------------------------------------
 
-_TILE = r"(?:the |my |your )?(?:tile|widget|overlay)"
+_TILE = r"(?:the |my |your )?(?:tile|widget)"  # not "overlay": that means Steam or Discord to a gamer
 _FORM = r"(?P<form>full(?: size| tile)?|big|compact|(?:mini|small|tiny) pill|pill|(?:top |bottom )?banner(?: (?:at|on) (?:the )?(?:top|bottom))?)"
 
 

@@ -130,7 +130,7 @@ def test_tile_commands(text, action):
     assert fast_path(text) == Call("tile", {"action": action})
 
 
-@pytest.mark.parametrize("text", ["close discord", "make it bigger", "show me my playlists", "hide"])
+@pytest.mark.parametrize("text", ["close discord", "make it bigger", "show me my playlists", "hide", "show the overlay"])
 def test_tile_words_are_needed(text):
     call = fast_path(text)
     assert call is None or call.name != "tile"

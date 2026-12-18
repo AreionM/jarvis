@@ -282,3 +282,18 @@ def test_link_hands_the_tile_tool_to_the_toolbox(tmp_path):
     t = TileLink(cfg, loop, bus=TileBus(), config_path=cfg_path)
     assert loop.toolbox._made["tile"] == t.control
     t.close()
+    assert "tile" not in loop.toolbox._made
+
+
+def test_tile_tool_waits_for_a_starting_tile(link, monkeypatch):
+    sent = []
+    up = {"n": 0}
+    monkeypatch.setattr(link.bus, "publish", lambda kind, **d: sent.append((kind, d)))
+    monkeypatch.setattr(TileBus, "connected", property(lambda self: up["n"]))
+    link.proc = SimpleNamespace(poll=lambda: None)  # running, not connected yet
+    link.control("show")
+    assert sent == []
+    up["n"] = 1
+    link._control_when_up("compact", timeout_s=1, settle_s=0)
+    assert sent == [("tile", {"action": "layout", "layout": "compact"})]
+    link.proc = None

@@ -202,22 +202,28 @@ class TileLink:
 
     def control(self, action: str) -> None:
         """The `tile` tool: show/hide, one size step (done by the tile page), or a named form."""
-        if action == "hide" and not self.bus.connected:
-            return  # nothing showing
-        if self.cfg.tile.enabled and (self.proc is None or self.proc.poll() is not None) and not self.bus.connected:
-            if not self.launch():  # quit or crashed: bring it back first (it opens where it was)
-                raise ToolError("The tile isn't running.")
-            if action != "show":
-                threading.Thread(target=self._control_when_up, args=(action,), daemon=True).start()
+        if self.bus.connected:
+            self._send_control(action)
             return
-        self._send_control(action)
+        if action == "hide":
+            return  # no tile connected: nothing showing
+        if self.proc is None or self.proc.poll() is not None:
+            # Quit or crashed: bring it back first (it opens shown, where it was).
+            if not self.cfg.tile.enabled or not self.launch():
+                raise ToolError("The tile isn't running.")
+            if action == "show":
+                return
+        # Starting or reconnecting: `tile` events aren't kept for late joiners, so wait for it.
+        threading.Thread(target=self._control_when_up, args=(action,), daemon=True).start()
 
-    def _control_when_up(self, action: str, timeout_s: float = 8.0) -> None:
+    def _control_when_up(self, action: str, timeout_s: float = 8.0, settle_s: float = 1.0) -> None:
         deadline = time.monotonic() + timeout_s
         while not self.bus.connected:
             if time.monotonic() > deadline or self.stop.wait(0.1):
                 return
-        self._send_control(action)
+        # Give the page a moment to learn its current form, so a step starts from the right one.
+        if not self.stop.wait(settle_s):
+            self._send_control(action)
 
     def _send_control(self, action: str) -> None:
         if action in ("show", "hide"):
@@ -338,6 +344,9 @@ class TileLink:
 
     def close(self) -> None:
         self.stop.set()
+        set_tile = getattr(getattr(self.loop, "toolbox", None), "set_tile", None)
+        if set_tile is not None:
+            set_tile(None)
         if self.proc and self.proc.stdin:
             try:
                 self.proc.stdin.close()

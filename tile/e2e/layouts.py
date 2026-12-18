@@ -6,8 +6,8 @@ Run from the repo root (Jarvis must be stopped; the tile runs alone, so no micro
 
 How it works: the tile exe is started with WebView2 remote debugging switched on *only for this run*
 (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS), the page is driven over CDP, and the window is observed through Win32
-(GetWindowRect, EnumWindows, SendInput, a real screen capture). The user's tile-settings.json is backed up first and
-restored afterwards. Results: logs/tile-e2e/results.json, summary.md and PNGs (git-ignored).
+(GetWindowRect, EnumWindows, SendInput, a real screen capture). The tile runs with its own LOCALAPPDATA and
+WebView2 data folder under logs/tile-e2e, so the user's tile-settings.json and WebView2 profile stay untouched. Results: logs/tile-e2e/results.json, summary.md and PNGs (git-ignored).
 """
 from __future__ import annotations
 
@@ -35,7 +35,8 @@ PORT = 9229
 LAYOUTS = ["full", "compact", "banner_top", "banner_bottom", "pill", "mini_pill"]
 SIZES = {"full": (420, 800), "compact": (320, 170), "banner_top": (1192, 96), "banner_bottom": (1192, 96),
          "pill": (320, 44), "mini_pill": (140, 32)}
-# The tile runs with its own LOCALAPPDATA, so the real settings file and WebView2 profile are never touched.
+# The tile runs with its own LOCALAPPDATA (settings file) and WEBVIEW2_USER_DATA_FOLDER (WebView2 profile, which
+# Tauri finds through the Windows known-folder API, not LOCALAPPDATA), so neither real one is touched.
 SANDBOX = OUT / "localappdata"
 SETTINGS = SANDBOX / "Jarvis" / "tile-settings.json"
 RESULTS: list[dict] = []
@@ -60,7 +61,8 @@ class Tile:
     # -- lifecycle ---------------------------------------------------------------------------
     def start(self) -> None:
         SANDBOX.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}", LOCALAPPDATA=str(SANDBOX))
+        env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}", LOCALAPPDATA=str(SANDBOX),
+                   WEBVIEW2_USER_DATA_FOLDER=str(SANDBOX / "webview2"))
         self.proc = subprocess.Popen([str(self.exe)], env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
         assert self.proc.stdin
