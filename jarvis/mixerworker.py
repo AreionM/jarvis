@@ -61,6 +61,11 @@ class MixerWorker:
     def recover(self) -> None:
         self._put("recover", None, replaces=("recover",))
 
+    def warm(self) -> None:
+        """Log in to Voicemeeter now (about 0.5 s the first time), so the first mute after
+        a wake word takes milliseconds."""
+        self._put("warm", None, replaces=("warm",))
+
     def flush(self, timeout: float = 5.0) -> bool:
         end = time.monotonic() + timeout
         with self._cv:
@@ -137,6 +142,12 @@ class MixerWorker:
                 log.info("Restored PC audio in %s", _ms(self._clock() - t0))
         elif kind == "recover":
             self.ducker.recover()
+        elif kind == "warm":
+            try:
+                self.vm.is_muted(self.mic)
+                log.info("Voicemeeter ready in %s", _ms(self._clock() - t0))
+            except Exception as e:  # closed or not installed: fine, calls fail fast later
+                log.info("Voicemeeter not ready: %s", e)
 
 
 def _ms(seconds: float) -> str:
