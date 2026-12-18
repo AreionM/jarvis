@@ -15,6 +15,7 @@ export function wantsFor(layout: Layout): Wants {
     case 'banner_bottom': return { levels: true, now: true, readout: true, ping: true };
     case 'pill': return { levels: false, now: true, readout: false, ping: false };
     case 'mini_pill': return { levels: false, now: false, readout: false, ping: false };
+    default: return { levels: true, now: true, readout: true, ping: true }; // an unknown layout: show everything
   }
 }
 
@@ -45,11 +46,23 @@ export class App {
     b.listen('layout', (p: LayoutEvent) => { this.store.dispatch({ t: 'layout', ev: p }); this.sync(); });
     document.addEventListener('visibilitychange', () => this.sync());
     this.store.subscribe((s, prev) => { if (s.linkUp !== prev.linkUp || s.paused !== prev.paused || s.layout !== prev.layout || !!s.now?.is_playing !== !!prev.now?.is_playing || !!s.steam !== !!prev.steam || s.jarvis.state !== prev.jarvis.state) this.sync(); });
-    // The shell sends `layout` and `link` on its own once we are up; ask in case we missed them.
+    // The shell sends `layout` and `link` as they change. A window opened later (the console)
+    // missed them, so ask for the current state and replay what Jarvis has sent so far.
     try {
-      const l = await b.invoke<LayoutEvent | null>('current_layout');
-      if (l && typeof l === 'object') this.store.dispatch({ t: 'layout', ev: l });
+      const l = await b.invoke<(LayoutEvent & { link_up?: boolean }) | null>('current_layout');
+      if (l && typeof l === 'object') {
+        this.store.dispatch({ t: 'layout', ev: l });
+        if (typeof l.link_up === 'boolean') this.setLink(l.link_up);
+      }
     } catch { /* older shell: the event will come */ }
+    if (this.store.state.linkUp) {
+      try {
+        const backlog = await b.invoke<BusMessage[]>('bus_backlog');
+        for (const msg of Array.isArray(backlog) ? backlog : []) {
+          if (msg && !(msg.type === 'event' && msg.kind === 'level')) this.store.dispatch({ t: 'bus', msg, now: performance.now() });
+        }
+      } catch { /* nothing to replay */ }
+    }
     this.sync();
   }
 
@@ -71,9 +84,10 @@ export class App {
     const on = this.active && s.linkUp;
     if (this.tileMode) {
       const w = wantsFor(s.layout);
-      this.setWant('levels', 'want_levels', on && w.levels);
-      this.setWant('now', 'want_now_playing', on && w.now);
-      this.setWant('readout', 'want_readout', on && w.readout);
+      // Always a real true/false: Jarvis refuses {on: undefined}.
+      this.setWant('levels', 'want_levels', on && !!w.levels);
+      this.setWant('now', 'want_now_playing', on && !!w.now);
+      this.setWant('readout', 'want_readout', on && !!w.readout);
       const needPing = on && w.ping;
       if (needPing && !this.pingTimer) { void this.ping(); this.pingTimer = window.setInterval(() => void this.ping(), 5000); }
       if (!needPing && this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = 0; }
