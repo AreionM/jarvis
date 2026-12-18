@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any
 
 import tomlkit
-from tomlkit.items import Table
 
 from .config import DEFAULT_CONFIG_PATH, Config, load_config
 from .tilebus import RequestError
@@ -405,8 +404,8 @@ def coerce(item: Item, v: Any) -> Any:
         if len(v) > MAX_ITEMS:
             raise _bad(item, f"too many entries (the limit is {MAX_ITEMS})")
         out: list[str] = []
-        for e in v:
-            s = _clean_text(item, e, "each entry")
+        for entry in v:
+            s = _clean_text(item, entry, "each entry")
             if not s:
                 continue
             if item.item_choices and s not in item.item_choices:
@@ -570,7 +569,7 @@ def _write_apps(doc: Any, item: Item, value: dict[str, str]) -> None:
                 apps[name] = _toml_value(cmd)
         return
     if k == "apps.processes":
-        for name, proc in value.items():
+        for name in value:
             if name not in existing:
                 raise RequestError(f"{item.label}: there is no app called {name!r} yet")
         for name, key in existing.items():
@@ -654,6 +653,14 @@ def _validate_whole(path: Path) -> None:
     hk = cfg.hotkeys
     if hk.mute_listening and hk.mute_listening == hk.push_to_talk:
         raise RequestError("Mute listening and Talk now can't use the same hotkey")
+    for name, ch in cfg.voicemeeter.items():
+        m = re.fullmatch(r"(Strip|Bus)\[(\d+)\]", ch)
+        if m is None or int(m.group(2)) > 7:
+            raise RequestError(f"Mixer channel {ch!r} should look like Strip[0] to Strip[7], or Bus[0] to Bus[7]")
+        wants_bus = name in ("speakers", "headphones")
+        if wants_bus != (m.group(1) == "Bus"):
+            raise RequestError(f"The {name.replace('_', ' ')} channel should be a "
+                               f"{'Bus (an output)' if wants_bus else 'Strip (an input)'}")
     for target in cfg.ducking.targets:
         if target not in CHANNELS:
             raise RequestError(f"Channels to lower: {target!r} isn't one of {', '.join(CHANNELS)}")
@@ -673,16 +680,27 @@ def set_setting(key: str, value: Any, path: Path | str = DEFAULT_CONFIG_PATH) ->
     if item.key == "startup.logon":
         return _set_startup(clean, item)
 
+    changed = _edit(path, lambda doc: _apply(doc, item, clean))
+    return {"ok": True, "restart": item.restart if changed else False}
+
+
+def _edit(path: Path, change: Callable[[Any], None]) -> bool:
+    """Apply `change(doc)` to config.toml safely. True if the file changed.
+
+    The new text is written beside the file, checked with the real loader, and only then
+    swapped in (atomic). The old file is kept as config.toml.bak. Any failure leaves the
+    original untouched.
+    """
     with _write_lock:
         try:
             original = path.read_bytes()
             doc = tomlkit.parse(original.decode("utf-8"))
         except (OSError, ValueError) as e:
             raise RequestError(f"I can't read config.toml: {e}") from None
-        _apply(doc, item, clean)
+        change(doc)
         new = tomlkit.dumps(doc).encode("utf-8")
         if new == original:
-            return {"ok": True, "restart": False}
+            return False
         tmp: str | None = None
         try:
             fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
@@ -703,7 +721,7 @@ def set_setting(key: str, value: Any, path: Path | str = DEFAULT_CONFIG_PATH) ->
                     os.unlink(tmp)
                 except OSError:
                     pass
-    return {"ok": True, "restart": item.restart}
+    return True
 
 
 def _set_startup(on: bool, item: Item) -> dict[str, Any]:
@@ -718,6 +736,74 @@ def _set_startup(on: bool, item: Item) -> dict[str, Any]:
     if code:
         raise RequestError(f"{item.label}: Windows wouldn't allow that change")
     return {"ok": True, "restart": item.restart}
+
+
+# ---------------------------------------------------------------------------
+# Teaching Jarvis a misheard word
+
+def _installed_game_names(path: Path) -> list[str]:
+    try:
+        from .tools.steam import Steam
+
+        cfg = load_config(path)
+        steam = Steam(cfg.steam.get("path") or None)
+        return [g.name for g in steam.games()]
+    except Exception as e:  # Steam not installed or not found: only apps can be taught
+        log.debug("No Steam games to match against: %s", e)
+        return []
+
+
+def teach_alias(heard: str, meant: str, path: Path | str = DEFAULT_CONFIG_PATH,
+                games: list[str] | None = None) -> dict[str, Any]:
+    """Remember that `heard` means `meant` (an installed game or an app on the list).
+
+    `games` is the list of installed game names; leave it out to read it from Steam.
+    Returns {"ok": True, "kind": "game" | "app", "heard", "meant"}.
+    """
+    from .fuzzy import best_match, normalize
+    from .tools.apps import parse_apps
+
+    path = Path(path)
+    for what, text in (("What Jarvis heard", heard), ("What you meant", meant)):
+        if not isinstance(text, str) or not text.strip():
+            raise RequestError(f"{what} can't be empty")
+        if _CONTROL.search(text) or len(text.strip()) > MAX_TEXT:
+            raise RequestError(f"{what} should be a short piece of plain text")
+    heard, meant = heard.strip(), meant.strip()
+    key = heard.lower()
+    if normalize(heard) == normalize(meant):
+        raise RequestError("Those are the same word, so there is nothing to teach")
+
+    try:
+        cfg = load_config(path)
+    except (OSError, ValueError, TypeError) as e:
+        raise RequestError(f"I can't read config.toml: {e}") from None
+    apps = parse_apps(cfg.apps)
+    app_words = {n: n for n in apps} | {nick: a.name for a in apps.values() for nick in a.also}
+    if key in apps or key in app_words:
+        raise RequestError(f"{heard!r} is already the name of an app")
+
+    app_hit = best_match(meant, app_words)
+    game_names = games if games is not None else _installed_game_names(path)
+    game_hit = best_match(meant, game_names) if game_names else None
+    exact_app = app_hit is not None and app_hit[1] >= 0.98
+    use_game = game_hit is not None and (not exact_app) and (app_hit is None or game_hit[1] > app_hit[1])
+
+    if use_game and game_hit:
+        target = game_hit[0]
+        aliases = dict(cfg.games.get("aliases", {}))
+        aliases[key] = target
+        _edit(path, lambda doc: _write_map(doc, ("games", "aliases"), aliases))
+        return {"ok": True, "kind": "game", "heard": key, "meant": target}
+    if app_hit:
+        app = app_words[app_hit[0]]
+        nicks = {nick: a.name for a in apps.values() for nick in a.also}
+        nicks[key] = app
+        item = SCHEMA_BY_KEY["apps.nicknames"]
+        _edit(path, lambda doc: _write_apps(doc, item, nicks))
+        return {"ok": True, "kind": "app", "heard": key, "meant": app}
+    raise RequestError(f"I don't know a game or app called {meant!r}. Check the spelling, "
+                       "or add the app in Settings first")
 
 
 # ---------------------------------------------------------------------------
@@ -770,7 +856,7 @@ class ConfigWatcher:
 
 
 # ---------------------------------------------------------------------------
-# CLI: jarvis settings list | get <key> | set <key> <value>
+# CLI: jarvis settings list | get <key> | set <key> <value> | teach <heard> <meant>
 
 def cli(action: str, key: str | None, value: str | None, path: Path | str) -> int:
     try:
@@ -782,6 +868,13 @@ def cli(action: str, key: str | None, value: str | None, path: Path | str) -> in
         if not key:
             print("Say which setting. `jarvis settings list` shows them all.")
             return 2
+        if action == "teach":
+            if not key or value is None:
+                print("Usage: jarvis settings teach <what Jarvis heard> <what you meant>")
+                return 2
+            done = teach_alias(key, value, path)
+            print(f"Learned: {done['heard']} means {done['meant']} ({done['kind']}).")
+            return 0
         if action == "get":
             if key not in SCHEMA_BY_KEY:
                 print("That setting can't be changed from the app.")
