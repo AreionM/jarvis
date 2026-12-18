@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import logging
 import re
-import subprocess
 import sys
+import threading
+import time
 from typing import Protocol
 
 from .base import Result, ToolError
@@ -37,26 +38,94 @@ class Mixer(Protocol):
     def set(self, param: str, value: float) -> None: ...
 
 
-def voicemeeter_running() -> bool:
-    if sys.platform != "win32":
+def _scan_processes() -> bool:
+    """Is a Voicemeeter process alive? A Toolhelp snapshot, a millisecond or two
+    (the old `tasklist` call took about half a second)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessEntry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260),
+        ]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if snap in (None, wintypes.HANDLE(-1).value):
         return False
-    out = subprocess.run(
-        ["tasklist", "/NH", "/FO", "CSV"], capture_output=True, text=True,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    ).stdout.lower()
-    return any(f'"{p}"' in out for p in _PROCESSES)
+    try:
+        entry = ProcessEntry()
+        entry.dwSize = ctypes.sizeof(ProcessEntry)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            if entry.szExeFile.lower() in _PROCESSES:
+                return True
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+        return False
+    finally:
+        k32.CloseHandle(snap)
+
+
+class RunningCheck:
+    """"Is Voicemeeter running?", remembered for `ttl` seconds. `invalidate()` forgets it."""
+
+    def __init__(self, scan=None, ttl: float = 5.0, clock=time.monotonic):
+        self._scan = scan or _scan_processes
+        self.ttl = ttl
+        self._clock = clock
+        self._at: float | None = None
+        self._value = False
+        self._lock = threading.Lock()
+
+    def __call__(self) -> bool:
+        if sys.platform != "win32" and self._scan is _scan_processes:
+            return False
+        with self._lock:
+            now = self._clock()
+            if self._at is None or now - self._at >= self.ttl:
+                try:
+                    self._value = bool(self._scan())
+                except Exception as e:
+                    log.debug("Process check failed: %s", e)
+                    self._value = False
+                self._at = now
+            return self._value
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._at = None
+
+
+_running = RunningCheck()
+
+
+def voicemeeter_running(fresh: bool = False) -> bool:
+    """Cached for a few seconds; `fresh=True` looks again right now."""
+    if fresh:
+        _running.invalidate()
+    return _running()
 
 
 class RemoteMixer:
-    """voicemeeterlib, connected on first use. Won't start Voicemeeter by itself:
-    if it's closed you hear "Voicemeeter isn't running" instead."""
+    """voicemeeterlib, connected on first use and kept open. Won't start Voicemeeter by
+    itself: if it's closed you hear "Voicemeeter isn't running" instead. If a call fails
+    the connection is dropped and the next call checks again straight away."""
 
-    def __init__(self, kind: str = "banana"):
+    def __init__(self, kind: str = "banana", running=None):
         self.kind = kind
         self._vm = None
+        self._running = running or voicemeeter_running
+        self._lock = threading.RLock()
 
     def _remote(self):
-        if not voicemeeter_running():
+        if not self._running():
             self.close()
             raise VoicemeeterClosed()
         if self._vm is None:
@@ -69,31 +138,34 @@ class RemoteMixer:
             self._vm = vm
         return self._vm
 
+    def _call(self, fn):
+        with self._lock:
+            for attempt in (1, 2):
+                try:
+                    return fn(self._remote())
+                except ToolError:
+                    raise
+                except Exception as e:
+                    self.close()
+                    voicemeeter_running(fresh=True)  # recheck at once
+                    if attempt == 2:
+                        raise ToolError("Voicemeeter didn't answer.") from e
+                    log.debug("Voicemeeter call failed (%s); reconnecting", e)
+
     def get(self, param: str) -> float:
-        try:
-            return float(self._remote().get(param))
-        except ToolError:
-            raise
-        except Exception as e:
-            self.close()
-            raise ToolError("Voicemeeter didn't answer.") from e
+        return float(self._call(lambda vm: vm.get(param)))
 
     def set(self, param: str, value: float) -> None:
-        try:
-            self._remote().set(param, value)
-        except ToolError:
-            raise
-        except Exception as e:
-            self.close()
-            raise ToolError("Voicemeeter didn't answer.") from e
+        self._call(lambda vm: vm.set(param, value))
 
     def close(self) -> None:
-        if self._vm is not None:
-            try:
-                self._vm.logout()
-            except Exception:
-                pass
-            self._vm = None
+        with self._lock:
+            if self._vm is not None:
+                try:
+                    self._vm.logout()
+                except Exception:
+                    pass
+                self._vm = None
 
 
 def check_channels(channels: dict[str, str]) -> dict[str, str]:
