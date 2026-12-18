@@ -306,3 +306,23 @@ def test_mic_levels_reach_the_tile_only_while_wanted(loop):
     loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     levels = [d["bands"] for k, d in seen if k == "level"]
     assert levels and all(len(b) == 12 for b in levels)
+
+
+@pytest.mark.parametrize("text", ["Yeah.", "Mm-hmm.", "Oh.", "uh-huh", "yeah yeah", "Okay, so."])
+def test_chatter_counts_as_nothing_heard(text):
+    from jarvis.commands import is_empty, only_filler
+
+    assert is_empty(text) and only_filler(text)
+
+
+@pytest.mark.parametrize("text", ["yeah play the next song", "no more music", "skip", "pause"])
+def test_real_commands_are_not_chatter(text):
+    from jarvis.commands import is_empty
+
+    assert not is_empty(text)
+
+
+def test_chatter_after_a_wake_ends_quietly(loop):
+    loop.stt = FakeSTT("Yeah.", "Mm-hmm.")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert loop.speaker.said == []
