@@ -11,6 +11,7 @@ pub mod link;
 pub mod ndjson;
 pub mod pending;
 pub mod policy;
+pub mod preview;
 pub mod settings;
 pub mod winplat;
 

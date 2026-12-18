@@ -8,6 +8,9 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "core:menu:allow-new",
+    "core:menu:allow-popup",
+    "core:menu:allow-append",
     "allow-bus-request",
     "allow-shell-state",
     "allow-set-layout",

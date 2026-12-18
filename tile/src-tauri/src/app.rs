@@ -64,6 +64,9 @@ pub struct Shell {
     /// Set while the shell itself moves/resizes the tile, so those moves
     /// aren't saved as the user's position.
     applying: AtomicBool,
+    /// The tile's window handle (0 until created), kept so a thread that must not wait on the UI
+    /// thread can still dismiss an open right-click menu.
+    main_hwnd: std::sync::atomic::AtomicIsize,
     notices: Mutex<NoticeState>,
     /// The link starts once the tile page has loaded, so the page gets the
     /// welcome and backlog instead of missing them.
@@ -77,6 +80,7 @@ impl Shell {
     fn new(settings_path: PathBuf) -> Self {
         Self {
             link: Arc::new(Link::new()),
+            main_hwnd: std::sync::atomic::AtomicIsize::new(0),
             settings: Mutex::new(TileSettings::load(&settings_path)),
             settings_path,
             paused: AtomicBool::new(false),
@@ -194,6 +198,7 @@ fn remember_position(app: &AppHandle, win: &WebviewWindow) {
 /// current monitors) or wherever it is now. `anchor` keeps a point (the
 /// cursor after undocking) inside the new rect.
 fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Option<(i32, i32)>) {
+    close_open_menu(app);
     let Some(win) = main_window(app) else { return };
     let ms = monitors(&win);
     if ms.is_empty() {
@@ -238,6 +243,7 @@ fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Opti
             },
         }
     };
+    // A right-click menu left open would now be pointing at the old layout.
     set_rect(app, &win, rect);
     {
         let mut s = lock(&shell.settings);
@@ -288,6 +294,11 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             }
         })
         .build()?;
+    #[cfg(windows)]
+    if let Ok(h) = win.hwnd() {
+        shell.main_hwnd.store(h.0 as isize, Ordering::SeqCst);
+        winplat::make_toolwindow(h);
+    }
     let app2 = app.clone();
     win.on_window_event(move |e| match e {
         WindowEvent::CloseRequested { api, .. } => {
@@ -343,7 +354,24 @@ fn show_main(app: &AppHandle) {
     check_pause(app);
 }
 
+/// Dismiss a right-click menu that is open on the tile. The native menu runs its own message loop and
+/// the UI thread does not answer anything else while it is open, so this must come first, before any
+/// call that waits on that thread; it only posts a message. A layout change or hiding the tile must
+/// not leave the menu behind.
+fn close_open_menu(app: &AppHandle) {
+    #[cfg(windows)]
+    {
+        let h = app.state::<Shell>().main_hwnd.load(Ordering::SeqCst);
+        if h != 0 {
+            winplat::cancel_menu(h);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
 fn hide_main(app: &AppHandle) {
+    close_open_menu(app);
     if let Some(win) = main_window(app) {
         if !lock(&app.state::<Shell>().settings).layout.is_banner() {
             remember_position(app, &win);
@@ -567,18 +595,54 @@ fn start_link(app: &AppHandle) -> bool {
     let Some(rx) = lock(&shell.link_rx).take() else {
         return false;
     };
-    let sink: Arc<dyn LinkSink> = Arc::new(AppSink(app.clone()));
+    let sink: Arc<dyn LinkSink> = Arc::new(AppSink::new(app.clone()));
     tauri::async_runtime::spawn(shell.link.clone().run(rx, sink, Backoff::standard()));
     true
 }
 
-struct AppSink(AppHandle);
+struct AppSink {
+    app: AppHandle,
+    /// Events for the page go through a queue and their own thread: `emit` waits for the UI thread,
+    /// which is stuck while a native menu or a window drag is open, and the link must keep reading
+    /// (and answering pings) meanwhile.
+    out: std::sync::mpsc::Sender<(&'static str, Value)>,
+}
+
+impl AppSink {
+    fn new(app: AppHandle) -> Self {
+        let (out, rx) = std::sync::mpsc::channel::<(&'static str, Value)>();
+        let emitter = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("tile-emit".into())
+            .spawn(move || {
+                for (event, payload) in rx {
+                    let _ = emitter.emit(event, payload);
+                }
+            });
+        Self { app, out }
+    }
+}
 
 impl LinkSink for AppSink {
     fn message(&self, msg: &Value) {
-        let _ = self.0.emit("bus", msg);
+        // Things that act on the window go first, so a stuck page can never delay them.
+        if msg.get("type").and_then(Value::as_str) == Some("event") {
+            let app = self.app.clone();
+            match msg.get("kind").and_then(Value::as_str) {
+                Some("tile") => {
+                    let m = msg.clone();
+                    tauri::async_runtime::spawn_blocking(move || on_tile_event(&app, &m));
+                }
+                Some("notice") => {
+                    let m = msg.clone();
+                    tauri::async_runtime::spawn_blocking(move || on_notice(&app, &m));
+                }
+                _ => {}
+            }
+        }
+        let _ = self.out.send(("bus", msg.clone()));
         {
-            let shell = self.0.state::<Shell>();
+            let shell = self.app.state::<Shell>();
             let mut ring = lock(&shell.backlog);
             match msg.get("type").and_then(Value::as_str) {
                 // Jarvis replays its backlog after welcome: start afresh.
@@ -592,24 +656,10 @@ impl LinkSink for AppSink {
                 _ => {}
             }
         }
-        if msg.get("type").and_then(Value::as_str) == Some("event") {
-            let app = self.0.clone();
-            match msg.get("kind").and_then(Value::as_str) {
-                Some("tile") => {
-                    let m = msg.clone();
-                    tauri::async_runtime::spawn(async move { on_tile_event(&app, &m) });
-                }
-                Some("notice") => {
-                    let m = msg.clone();
-                    tauri::async_runtime::spawn(async move { on_notice(&app, &m) });
-                }
-                _ => {}
-            }
-        }
     }
 
     fn link(&self, up: bool) {
-        let _ = self.0.emit("link", json!({"up": up}));
+        let _ = self.out.send(("link", json!({"up": up})));
     }
 }
 
@@ -663,6 +713,8 @@ async fn drag_session(app: AppHandle) {
     let mut last_cursor: Option<(i32, i32)> = None;
     let mut still_since = Instant::now();
     let mut showing = false;
+    // The outline shown near an edge. Made now (on its own thread) so the first preview is instant.
+    let preview = crate::preview::Preview::start();
     loop {
         tokio::time::sleep(SAMPLE_EVERY).await;
         let (cursor, down) = match winplat::cursor_and_button() {
@@ -675,6 +727,16 @@ async fn drag_session(app: AppHandle) {
         let step = lock(&shell.drag).as_mut().map(|d| d.sample(cursor));
         if let Some(DragStep::Preview(p)) = step {
             showing = p.is_some();
+            if let Some(pv) = &preview {
+                match &p {
+                    Some(d) => {
+                        if let Some(m) = ms.get(d.monitor) {
+                            pv.show(banner_rect(d.edge, m));
+                        }
+                    }
+                    None => pv.hide(),
+                }
+            }
             let screen = p
                 .as_ref()
                 .and_then(|d| ms.get(d.monitor))
@@ -701,6 +763,7 @@ async fn drag_session(app: AppHandle) {
     if showing {
         let _ = app.emit("dock_preview", json!({"edge": null, "screen": null}));
     }
+    drop(preview);
     let tracker = lock(&shell.drag).take();
     let ms = monitors(&win);
     let tile_mon = tile_monitor(&win, &ms);
@@ -750,7 +813,8 @@ fn shell_state(app: AppHandle, shell: tauri::State<'_, Shell>) -> Value {
 #[tauri::command]
 async fn set_layout(app: AppHandle, layout: String) -> Result<(), String> {
     let l = Layout::parse(&layout).ok_or_else(|| format!("Unknown layout: {layout}"))?;
-    apply_layout(&app, l, None, None);
+    // Off the async workers: it waits on the UI thread.
+    let _ = tauri::async_runtime::spawn_blocking(move || apply_layout(&app, l, None, None)).await;
     Ok(())
 }
 
@@ -979,7 +1043,10 @@ pub fn run() {
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
                     tick.tick().await;
-                    check_pause(&h2);
+                    // On the blocking pool: it waits for the UI thread, and a worker stuck there while
+                    // a menu is open would hold up the link's reader (see `AppSink`).
+                    let h3 = h2.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || check_pause(&h3)).await;
                 }
             });
             Ok(())

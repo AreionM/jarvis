@@ -93,3 +93,13 @@ describe('events', () => {
     expect(reduce(s, { t: 'historyStart' })).toBe(s); // nothing more: no request
   });
 });
+
+describe('events the page does not show', () => {
+  it('leave the state alone', () => {
+    const s = initialState();
+    for (const kind of ['tile', 'something_new']) {
+      const next = reduce(s, { t: 'bus', msg: { type: 'event', kind, action: 'toggle', seq: 1 } as never, now: 0 });
+      expect(next).toBe(s);
+    }
+  });
+});

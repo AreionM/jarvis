@@ -89,15 +89,37 @@ export async function openMenu(x: number, y: number, app: App, topOn: boolean, t
     const i = all.indexOf(document.activeElement as HTMLElement);
     if (ev.key === 'ArrowDown') { all[(i + 1) % all.length]?.focus(); ev.preventDefault(); }
     else if (ev.key === 'ArrowUp') { all[(i - 1 + all.length) % all.length]?.focus(); ev.preventDefault(); }
-    else if (ev.key === 'Escape') { done(); ev.preventDefault(); }
     else if (ev.key === 'Tab') { done(); }
   });
-  const away = (ev: Event) => { if (!menu.contains(ev.target as Node)) closeMenu(); };
-  setTimeout(() => { window.addEventListener('mousedown', away, { once: true }); window.addEventListener('blur', () => closeMenu(), { once: true }); });
+  // Everything that should dismiss the menu. All listeners are removed together in closeMenu, so a
+  // click inside the menu (e.g. on "Layout") can never use up the one that handles clicks outside.
+  const dismiss = () => closeMenu();
+  const outside = (ev: Event) => { if (!menu.contains(ev.target as Node)) dismiss(); };
+  const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { closeMenu(true); ev.preventDefault(); } };
+  const hidden = () => { if (document.hidden) dismiss(); };
+  const unsub = app.store.subscribe((s, prev) => { if (s.layout !== prev.layout) dismiss(); });
+  window.addEventListener('pointerdown', outside, true);
+  window.addEventListener('mousedown', outside, true);
+  window.addEventListener('blur', dismiss);
+  window.addEventListener('resize', dismiss);
+  window.addEventListener('keydown', esc, true);
+  document.addEventListener('visibilitychange', hidden);
+  teardown = () => {
+    window.removeEventListener('pointerdown', outside, true);
+    window.removeEventListener('mousedown', outside, true);
+    window.removeEventListener('blur', dismiss);
+    window.removeEventListener('resize', dismiss);
+    window.removeEventListener('keydown', esc, true);
+    document.removeEventListener('visibilitychange', hidden);
+    unsub();
+  };
 }
 
 let lastFocus: Element | null = null;
+let teardown: (() => void) | null = null;
 export function closeMenu(refocus = false): void {
+  teardown?.();
+  teardown = null;
   const m = document.querySelector('.menu');
   if (!m) return;
   m.remove();

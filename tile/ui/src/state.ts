@@ -152,6 +152,10 @@ function reduceBus(s: AppState, m: BusMessage, now: number): AppState {
       return { ...s, settingsValues: m.values, settingsRev: s.settingsRev + 1 };
     case 'level':
       return s;
+    // Kinds meant for the shell (`tile`: show, hide, toggle, layout) and any a newer Jarvis adds. Returning
+    // nothing here used to wipe the whole state and break every view after Ctrl+Alt+T.
+    default:
+      return s;
   }
 }
 

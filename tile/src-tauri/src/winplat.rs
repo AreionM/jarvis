@@ -18,10 +18,10 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClassNameW, GetCursorPos, GetForegroundWindow, GetShellWindow, GetSystemMetrics,
-        GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, SetWindowLongPtrW,
+        GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, PostMessageW, SetWindowLongPtrW,
         SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, SM_SWAPBUTTON,
         SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW,
+        WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WM_CANCELMODE,
     };
 
     /// Shell windows that cover a monitor without being "full screen".
@@ -137,6 +137,16 @@ mod imp {
         }
     }
 
+    /// A tool window: no taskbar button and not in Alt+Tab (tao's skip-taskbar alone leaves it in
+    /// Alt+Tab, because it sets WS_EX_APPWINDOW). Focus behaviour is left alone.
+    pub fn make_toolwindow(hwnd: HWND) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let ex = (ex | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+        }
+    }
+
     /// Show without activating (the game keeps focus).
     ///
     /// The shell shows and hides its windows with plain `ShowWindow` and
@@ -147,6 +157,19 @@ mod imp {
     pub fn show_noactivate(hwnd: HWND) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    /// Close a right-click menu open on this window (raw handle, so any thread can call it). Posting
+    /// WM_CANCELMODE is what ends the menu loop; harmless when no menu is open.
+    pub fn cancel_menu(hwnd: isize) {
+        unsafe {
+            let _ = PostMessageW(
+                Some(HWND(hwnd as *mut core::ffi::c_void)),
+                WM_CANCELMODE,
+                Default::default(),
+                Default::default(),
+            );
         }
     }
 
