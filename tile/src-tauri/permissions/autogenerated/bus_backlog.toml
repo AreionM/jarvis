@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bus-backlog"
+description = "Enables the bus_backlog command without any pre-configured scope."
+commands.allow = ["bus_backlog"]
+
+[[permission]]
+identifier = "deny-bus-backlog"
+description = "Denies the bus_backlog command without any pre-configured scope."
+commands.deny = ["bus_backlog"]

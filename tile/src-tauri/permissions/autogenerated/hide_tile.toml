@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hide-tile"
+description = "Enables the hide_tile command without any pre-configured scope."
+commands.allow = ["hide_tile"]
+
+[[permission]]
+identifier = "deny-hide-tile"
+description = "Denies the hide_tile command without any pre-configured scope."
+commands.deny = ["hide_tile"]

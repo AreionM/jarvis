@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notice-idle"
+description = "Enables the notice_idle command without any pre-configured scope."
+commands.allow = ["notice_idle"]
+
+[[permission]]
+identifier = "deny-notice-idle"
+description = "Denies the notice_idle command without any pre-configured scope."
+commands.deny = ["notice_idle"]

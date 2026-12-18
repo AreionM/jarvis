@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bus-request"
+description = "Enables the bus_request command without any pre-configured scope."
+commands.allow = ["bus_request"]
+
+[[permission]]
+identifier = "deny-bus-request"
+description = "Denies the bus_request command without any pre-configured scope."
+commands.deny = ["bus_request"]
