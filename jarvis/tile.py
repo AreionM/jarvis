@@ -30,6 +30,8 @@ NOW_PLAYING_S = (5.0, 15.0)  # poll while playing, while paused
 READOUT_S = 2.0
 STEAM_S = 10.0
 ART_MAX_BYTES = 200_000
+# Tools built from a config section, rebuilt when a setting in it changes live.
+REBUILD = {"apps": ("apps",), "games": ("steam",), "steam": ("steam",), "spotify": ("spotify",)}
 
 
 class TileLink:
@@ -132,8 +134,22 @@ class TileLink:
             current = tilesettings.get_settings(self.config_path)["values"].get(key)
             _check_programs(key, args.get("value"), current)
         result = tilesettings.set_setting(args.get("key", ""), args.get("value"), self.config_path)
+        if not result.get("restart"):
+            self._apply_live(key)
         self.bus.publish("settings", values=tilesettings.get_settings(self.config_path)["values"])
         return result
+
+    def _apply_live(self, key: str) -> None:
+        """Settings that don't need a restart take effect now: the running config is updated in
+        place, and tools built from the changed section are rebuilt on next use."""
+        try:
+            section = tilesettings.apply_live(self.cfg, self.config_path, key)
+        except Exception:
+            log.exception("Couldn't apply %s live; it applies after a restart", key)
+            return
+        forget = getattr(getattr(self.loop, "toolbox", None), "forget", None)
+        if section and forget is not None:
+            forget(*REBUILD.get(section, ()))
 
     def _teach(self, args: dict) -> dict:
         return tilesettings.teach_alias(str(args.get("heard", "")), str(args.get("meant", "")), self.config_path)

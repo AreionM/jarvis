@@ -33,7 +33,7 @@ chime = true
 # Silero VAD speech probability that counts as talking.
 vad_threshold = 0.5
 # Give up if you don't start talking within this many seconds of the wake word.
-start_timeout_s = 4.0
+start_timeout_s = 7.0
 # Stop recording after this much silence once you've started talking.
 # Shorter feels faster; if Jarvis cuts you off mid-sentence, raise it (0.6-0.7).
 end_silence_s = 0.5
@@ -136,6 +136,9 @@ headphones = "Bus[1]"     # A2
 
 [spotify]
 redirect_uri = "http://127.0.0.1:8888/callback"
+# What "turn the music down" changes: "spotify" (Spotify's own volume) or
+# "mixer" (the music channel in [voicemeeter]).
+music_volume = "spotify"
 
 [spotify.playlists]
 # Playlists you own or follow are found by name automatically. List one here

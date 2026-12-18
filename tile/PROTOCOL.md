@@ -71,6 +71,7 @@ Additions agreed after the first build, binding from now on:
 - Jarvis keeps the tile's stdin open; the tile exits when it closes (no stray tile after a watchdog restart). A new line on stdin moves the link to a new port and token.
 - Volume slider: Spotify only (Aaron). `volume {target: "spotify", percent}` -> `{percent}`; `now_playing` carries `volume_pct`.
 - Extra requests: `teach_alias {heard, meant}`, `volume`. `state` may carry `word` (e.g. "Mic lost").
+- Command notices (v1.3.1): after a command, Jarvis sends a `notice` (`id` `cmd-<n>`, not sticky) when it failed (`error`) or when it has news that wasn't said out loud, e.g. in quiet mode (`spotify` for music tools, `steam` for game launches, else `quiet`). Spoken news and routine actions send none.
 - Confirmations: Jarvis sends a sticky `notice` with `id: "confirm"`, and the same id with `sticky: false` and an empty title when it's answered (the UI drops it). A tile Yes/No is used when the spoken answer window ends.
 - `tile` event actions: `toggle`, `show`, `hide`, `{action: "layout", layout}`.
 - Shell -> UI events: `dock_preview {edge, screen}`, `tile_settings` after a change.

@@ -2,7 +2,7 @@
 // One form builder for all types; each field checks what you typed, sends it, and shows the answer
 // right next to it.
 import type { App } from './app';
-import { h, setText } from './dom';
+import { errorText, h, setText } from './dom';
 import { request } from './bridge';
 import { bySection, choiceValues, hotkeyFromKeys, hotkeyLabel, TILE_SCHEMA, validate } from './settings';
 import * as A from './actions';
@@ -100,7 +100,7 @@ export class SettingsView {
         say(restart ? 'Saved. Applies after you restart Jarvis.' : 'Saved.', 'ok');
         return true;
       } catch (e) {
-        say(e instanceof Error ? e.message : 'That did not work.', 'err');
+        say(errorText(e), 'err');
         return false;
       }
     };

@@ -16,6 +16,7 @@ Nothing here is wired into the voice loop.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -161,7 +162,7 @@ SCHEMA: tuple[Item, ...] = (
        min=0, max=5, advanced=True),
     _i("wake.cooldown_s", "Wake word", "Pause after a command (seconds)",
        "Seconds to ignore the wake word after a command, so one \"hey Jarvis\" can't count twice.",
-       "float", min=0.0, max=10.0, restart=False),
+       "float", min=0.0, max=10.0),
     _i("wake.chime", "Wake word", "Chime when it hears the wake word",
        "Play a short sound when Jarvis wakes, so you know it is listening.", "bool"),
     # --- Listening
@@ -307,6 +308,9 @@ SCHEMA: tuple[Item, ...] = (
        "Playlists you own or follow are found by name. Add one here to give it a nickname or "
        "to reach one Spotify hides from apps. Paste the share link or the id.", "map",
        restart=False),
+    _i("spotify.music_volume", "Spotify", "Music volume controls",
+       "What \"turn the music down\" changes: Spotify's own volume, or the music channel "
+       "in your audio mixer.", "choice", choices=("spotify", "mixer")),
     _i("steam.path", "Steam", "Steam folder",
        "Leave empty and Jarvis finds Steam itself.", "text", optional=True),
     # --- General
@@ -484,6 +488,8 @@ def _read(item: Item, cfg: Config) -> Any:
         return dict(cfg.spotify.get("playlists", {}))
     if k == "steam.path":
         return str(cfg.steam.get("path", ""))
+    if k == "spotify.music_volume":
+        return str(cfg.spotify.get("music_volume", "spotify"))
     if k.startswith("replies.voices."):
         return cfg.replies.voices.get(k.rsplit(".", 1)[1], "")
     if k.startswith("voicemeeter."):
@@ -701,6 +707,26 @@ def set_setting(key: str, value: Any, path: Path | str = DEFAULT_CONFIG_PATH) ->
 
     changed = _edit(path, lambda doc: _apply(doc, item, clean))
     return {"ok": True, "restart": item.restart if changed else False}
+
+
+def apply_live(live: Any, path: Path | str, key: str) -> str | None:
+    """Copy the changed setting's section from config.toml into the running config, in place,
+    so every object holding that section (ducking, the speaker, the voice loop) sees it at once.
+    Returns the section name, or None when there is nothing to apply (start at logon)."""
+    section = key.split(".")[0]
+    if section not in {f.name for f in dataclasses.fields(live)}:
+        return None
+    new = getattr(load_config(path), section)
+    old = getattr(live, section)
+    if isinstance(old, dict):
+        old.clear()
+        old.update(new)
+    elif dataclasses.is_dataclass(old):
+        for f in dataclasses.fields(old):
+            setattr(old, f.name, getattr(new, f.name))
+    else:
+        setattr(live, section, new)
+    return section
 
 
 def _edit(path: Path, change: Callable[[Any], None]) -> bool:

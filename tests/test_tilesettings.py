@@ -36,7 +36,7 @@ SAMPLES: dict[str, object] = {
     "discord.mute_mic_while_listening": True,
     "ducking.enabled": False, "ducking.targets": ["pc_audio", "music"], "ducking.db": 8.0,
     "ducking.reply_db": 3.0,
-    "voicemeeter.mic": "Strip[1]", "voicemeeter.pc_audio": "Strip[2]", "voicemeeter.music": "Strip[3]",
+    "spotify.music_volume": "mixer", "voicemeeter.mic": "Strip[1]", "voicemeeter.pc_audio": "Strip[2]", "voicemeeter.music": "Strip[3]",
     "voicemeeter.speakers": "Bus[2]", "voicemeeter.headphones": "Bus[3]",
     "apps.programs": {"notepad": "notepad.exe", "calc": "calc.exe"},
     "apps.processes": {"firefox": "Firefox.exe"},
@@ -377,3 +377,13 @@ def test_cli(cfg: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert ts.cli("set", "wake.threshold", None, cfg) == 2
     assert ts.cli("teach", "x", None, cfg) == 2
     assert ts.cli("teach", "fire fox", "firefox", cfg) == 0
+
+
+def test_apply_live_updates_sections_in_place(cfg):
+    live = load_config(cfg)
+
+    games = live.games
+    ts.set_setting("games.aliases", {"hd2": "Helldivers 2"}, cfg)
+    assert ts.apply_live(live, cfg, "games.aliases") == "games"
+    assert live.games is games and live.games["aliases"] == {"hd2": "Helldivers 2"}
+    assert ts.apply_live(live, cfg, "startup.logon") is None

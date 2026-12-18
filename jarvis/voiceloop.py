@@ -27,6 +27,10 @@ from .wake import Detection, from_config
 
 log = logging.getLogger(__name__)
 
+# Tools whose news shows as a music notice on the tile.
+MUSIC_TOOLS = frozenset({"play_playlist", "play_music", "play_my_music", "now_playing", "my_listening",
+                         "music_volume"})
+
 class MicLost(Exception):
     pass
 
@@ -47,6 +51,7 @@ class VoiceLoop:
         self.trigger = threading.Event()  # push-to-talk / "Talk now"
         self.listening_muted = False
         self.tile_answer: bool | None = None  # a Yes/No from the tile during a confirmation
+        self._notices = 0  # numbers the tile's pop-up notices so they stack
         self.busy = threading.Lock()  # one command at a time, spoken or typed
         self.state = "starting"
         self.commands = CommandLog()
@@ -358,10 +363,28 @@ class VoiceLoop:
             self._set_state("speaking")
         if text and outcome.news:
             self.on_event("reply", text=text, spoken=bool(reply.speak))
+        self._notice(outcome, spoken=bool(reply.speak))
         if reply.speak and self.speaker.say(reply.speak):
             return
         if reply.chime:
             play_chime(reply.chime)
+
+    def _notice(self, outcome: Outcome, spoken: bool) -> None:
+        """Pop-up for the compact, banner and pill tiles (the full tile's log already shows it):
+        problems always, news only when it wasn't said out loud (quiet mode)."""
+        text = outcome.reply
+        if outcome.route == "asleep" or outcome.pending or not text:
+            return
+        tool = outcome.results[0][0].name if outcome.results else None
+        if not outcome.ok:
+            level, title = "error", "That didn't work"
+        elif outcome.news and not spoken:
+            level = "spotify" if tool in MUSIC_TOOLS else "steam" if tool == "launch_game" else "quiet"
+            title = {"spotify": "Music", "steam": "Game"}.get(level, "Jarvis")
+        else:
+            return
+        self._notices += 1
+        self.on_event("notice", id=f"cmd-{self._notices}", level=level, title=title, text=text, sticky=False)
 
     def _confirm(self, mic: MicStream, outcome: Outcome) -> None:
         assert outcome.pending

@@ -23,6 +23,8 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **v1.3 desktop tile is merged** (PR #34: `jarvis/tilebus.py`, `jarvis/tile.py`, `jarvis/tilesettings.py`, `tile/`; contract in `tile/PROTOCOL.md`). The first PC test felt slow, so the **speed pass** (`docs/speed.md`) followed: speech recognition is Parakeet through sherpa-onnx (`[stt] engine`, `jarvis stt download`, about 0.16 s instead of Whisper's 1.9 s). Voicemeeter calls are cached and run on `MixerWorker`. The mic mutes on the first wake frame. A leaked "Jarvis" is stripped from the transcript, and Jarvis listens again if nothing is left. Short speech waits a longer pause. Replies use a voice cache plus ElevenLabs streaming, and the Claude connection is kept warm.
 
+**Test-day fixes (2026-12-18):** "turn the music down" changes Spotify's own volume (`[spotify] music_volume = "spotify"`, or `"mixer"` for the old Voicemeeter AUX channel; Claude gets a `music_volume` tool in percent). Jarvis waits 7 s (was 4 s) for you to start talking after the wake word. The tile now gets pop-up notices for failed commands and for news that wasn't spoken (quiet mode); before, only the yes/no confirm made one.
+
 **Next step:** Aaron runs `uv sync` and `jarvis stt download`, then tests the speed pass with the tile (`docs/speed.md`, "Checking it on the PC").
 
 Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to start if another is running (lock on `state/jarvis.lock`, `jarvis/instance.py`); quit the tray app before `jarvis listen`.

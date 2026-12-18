@@ -23,7 +23,7 @@ def test_definitions_are_valid_and_narrow():
     names = [d["name"] for d in defs]
     assert names == [
         "launch_game", "media", "play_playlist", "now_playing", "play_music", "play_my_music",
-        "my_listening", "set_volume", "mute", "output",
+        "my_listening", "music_volume", "set_volume", "mute", "output",
         "open_app", "close_app", "assistant", "voice",
     ]
     for d in defs:
@@ -75,3 +75,65 @@ def test_music_tools_dispatch_to_spotify():
     )
     r = b.run("play_my_music", {"source": "liked", "shuffle": True})
     assert not r.ok and "liked songs" in r.message
+
+
+# --- music volume is Spotify's own volume by default -----------------------------
+
+
+class FakeSpotifyVolume:
+    def __init__(self, now=50):
+        self.now, self.calls = now, []
+
+    def change_volume(self, delta):
+        self.calls.append(("change", delta))
+        self.now = max(0, min(100, self.now + delta))
+        from jarvis.tools.base import Result
+
+        return Result.done(f"Spotify volume {self.now}%")
+
+    def set_volume(self, pct):
+        self.calls.append(("set", pct))
+        self.now = pct
+        from jarvis.tools.base import Result
+
+        return Result.done(f"Spotify volume {pct}%")
+
+
+def _box(music_volume="spotify"):
+    from jarvis.config import DEFAULT_CONFIG_PATH, load_config
+    from jarvis.tools import Toolbox
+    from jarvis.tools.voicemeeter import Voicemeeter
+
+    from .fakes import FakeMixer
+
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    cfg.spotify["music_volume"] = music_volume
+    mixer = FakeMixer()
+    sp = FakeSpotifyVolume()
+    return Toolbox(cfg, voicemeeter=Voicemeeter(cfg.voicemeeter, mixer=mixer), spotify=sp), sp, mixer
+
+
+def test_turn_the_music_down_changes_spotify_not_the_mixer():
+    from jarvis.router import fast_path
+
+    box, sp, mixer = _box()
+    call = fast_path("turn the music down a bit")
+    assert box.run(call.name, call.args).ok
+    assert sp.calls == [("change", -5)] and not any(p.startswith("Strip[4]") for p, _ in mixer.log)
+    call = fast_path("turn the music up a lot")
+    box.run(call.name, call.args)
+    assert sp.calls[-1] == ("change", 33)
+
+
+def test_claude_gets_music_volume_tool_and_no_music_mixer_target():
+    box, sp, _ = _box()
+    defs = {d["name"]: d for d in box.definitions()}
+    assert "music" not in defs["set_volume"]["input_schema"]["properties"]["target"]["enum"]
+    assert box.run("music_volume", {"mode": "level", "amount": 40}).ok and sp.now == 40
+
+
+def test_mixer_choice_keeps_the_old_behaviour():
+    box, sp, mixer = _box("mixer")
+    assert "music_volume" not in {d["name"] for d in box.definitions()}
+    assert box.run("set_volume", {"target": "music", "mode": "change", "db": -3}).ok
+    assert sp.calls == [] and any(p.startswith("Strip[4]") for p, _ in mixer.log)

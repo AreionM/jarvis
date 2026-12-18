@@ -1,6 +1,6 @@
 // The pop-out console: All / Commands / Timings, a typed command box, and the settings tab.
 import { App } from './app';
-import { h, setText } from './dom';
+import { errorText, h, setText } from './dom';
 import { VList } from './vlist';
 import { hhmmss, routeLabel, type Row } from './log';
 import type { ConsoleLine, AppState } from './state';
@@ -70,7 +70,7 @@ export async function startConsole(root: HTMLElement): Promise<App> {
     if (!text) return;
     hist.unshift(text); hi = -1; input.value = '';
     setText(result, 'Sending…');
-    try { await typed(text); setText(result, ''); } catch (err) { setText(result, err instanceof Error ? err.message : 'That did not work.'); }
+    try { await typed(text); setText(result, ''); } catch (err) { setText(result, errorText(err)); }
   } } }, h('label', { class: 'kicker', text: 'TYPE A COMMAND', attrs: { for: 'cmd' } }), input, result);
 
   const el = h('div', { class: 'console' }, h('div', { class: 'chead' }, h('div', { class: 'brand', text: 'JARVIS // CONSOLE' })), tablist, body, form);
