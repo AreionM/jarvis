@@ -288,3 +288,9 @@ def test_problems_always_pop_up(loop):
     loop.respond(FAILED)
     notices = [d for k, d in seen if k == "notice"]
     assert notices[0]["level"] == "error" and notices[0]["text"] == "Voicemeeter isn't running."
+
+
+def test_nothing_heard_makes_no_notice(loop):
+    seen = _events(loop)
+    loop.respond(Outcome("", "empty", reply="Didn't catch that.", ok=False, news=True))
+    assert [k for k, _ in seen if k == "notice"] == []

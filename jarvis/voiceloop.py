@@ -373,7 +373,7 @@ class VoiceLoop:
         """Pop-up for the compact, banner and pill tiles (the full tile's log already shows it):
         problems always, news only when it wasn't said out loud (quiet mode)."""
         text = outcome.reply
-        if outcome.route == "asleep" or outcome.pending or not text:
+        if outcome.route in ("asleep", "empty") or outcome.pending or not text:
             return
         tool = outcome.results[0][0].name if outcome.results else None
         if not outcome.ok:

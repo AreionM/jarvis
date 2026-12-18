@@ -137,3 +137,13 @@ def test_mixer_choice_keeps_the_old_behaviour():
     assert "music_volume" not in {d["name"] for d in box.definitions()}
     assert box.run("set_volume", {"target": "music", "mode": "change", "db": -3}).ok
     assert sp.calls == [] and any(p.startswith("Strip[4]") for p, _ in mixer.log)
+
+
+def test_mute_the_music_pauses_spotify_when_music_is_on_spotify():
+    from jarvis.tools.media import Media
+
+    box, sp, mixer = _box()
+    pressed = []
+    box._made["media"] = Media(send=pressed.append)
+    assert box.run("mute", {"target": "music", "on": True}).ok
+    assert pressed and "Strip[4].Mute" not in mixer.values

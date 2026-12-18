@@ -172,6 +172,9 @@ class Toolbox:
         raise ToolError("Volume mode must be change or level.")
 
     def _do_mute(self, target: str, on: bool) -> Result:
+        if target == "music" and self.music_on_spotify():
+            # The music isn't on its own mixer channel, so "mute the music" pauses Spotify.
+            return self.media("pause" if on else "play")
         return self.voicemeeter.mute(target, on)
 
     def _do_output(self, where: str) -> Result:
