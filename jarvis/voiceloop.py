@@ -5,7 +5,6 @@ Shared by `jarvis listen` (console) and `jarvis run` (tray icon, no console).
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import logging
 import queue
@@ -15,11 +14,13 @@ from collections.abc import Callable
 from . import commandlog
 from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, Status, play_chime, record_command
 from .commandlog import CommandLog
-from .commands import CommandHandler, Outcome
+from .commands import CommandHandler, Outcome, is_empty
 from .config import Config
 from .ducking import Ducker
+from .mixerworker import MixerWorker
 from .replies import is_yes, plan
-from .speech import Speaker
+from .router import strip_wake
+from .speech import Speaker, VoiceCache
 from .timing import Stopwatch
 from .tools import Toolbox
 from .wake import Detection, from_config
@@ -51,8 +52,31 @@ class VoiceLoop:
         self.commands = CommandLog()
         self.toolbox = Toolbox(cfg)
         self.handler = CommandHandler(self.toolbox, commands=self.commands, on_thinking=self._thinking)
-        self.speaker = Speaker(cfg.replies, state=self.toolbox.voice_state)
-        self.ducker = Ducker(cfg.ducking, self.toolbox.voicemeeter)
+        self.speaker = Speaker(cfg.replies, state=self.toolbox.voice_state, cache=VoiceCache())
+        self._mixworker: MixerWorker | None = None
+        self._early_mute = False  # mic muted on a wake candidate that may yet be turned down
+
+    @property
+    def mixworker(self) -> MixerWorker:
+        """Voicemeeter changes (mic mute, ducking) on a background thread, so the audio
+        loop never waits on them. Built on first use, from the current toolbox."""
+        if self._mixworker is None:
+            vm = self.toolbox.voicemeeter
+            self._mixworker = MixerWorker(vm, Ducker(self.cfg.ducking, vm))
+        return self._mixworker
+
+    def _mute_mic(self, on: bool) -> None:
+        """Mute the mic in Voicemeeter while Jarvis listens, so Discord doesn't hear the command."""
+        if self.cfg.discord.mute_mic_while_listening:
+            self.mixworker.mute_mic(on)
+
+    def _on_wake_candidate(self, phrase: str) -> None:
+        # The first frame over the threshold: mute now rather than after the peak wait.
+        if not self.listening_muted:
+            self._early_mute = True
+            self._mute_mic(True)
+            # While you speak, make sure the line to Claude is open (free, skipped if fresh).
+            self.handler.warm_brain(if_idle_s=60.0)
 
     # -- controls (safe to call from other threads) ---------------------------
 
@@ -81,17 +105,20 @@ class VoiceLoop:
     # -- main loop ----------------------------------------------------------
 
     def load(self) -> None:
-        self.ducker.recover()  # sound left low by a crash
+        self.mixworker.recover()  # sound left low by a crash
         self.out("Loading models (the first run downloads the speech model, about 250 MB)...")
-        from .stt import Transcriber
+        from .stt import load_transcriber
 
         self.wake = from_config(self.cfg.wake)
+        self.wake.on_candidate = self._on_wake_candidate
         self.wake.on_reject = lambda phrase, peak, v: self.commands.write(
             outcome="wake_rejected", wake_phrase=phrase, wake_score=round(peak, 3), wake_verifier=round(v, 3))
         if self.cfg.wake.verifier and self.wake.verifier is None:
             self.out("Any voice can wake Jarvis. To make it yours: uv run jarvis wake train")
         self.vad = SpeechDetector(self.cfg.record.vad_threshold)
-        self.stt = Transcriber(self._stt_config())
+        self.stt = load_transcriber(self._stt_config(), out=self.out)
+        self.handler.warm_brain()  # connect to Claude now, not on the first command
+        self.speaker.prewarm()  # common replies made ahead of time, in the background
         if not self.speaker.available():
             self.out("No voice ready yet, so replies are chimes. Run: uv run jarvis voice download")
 
@@ -133,6 +160,8 @@ class VoiceLoop:
                 told = True
             self.stop.wait(delay)
             delay = min(delay * 2, 30.0)
+        if self._mixworker is not None:
+            self._mixworker.close()  # puts mic and sound back first
         self._set_state("stopped")
 
     def _say_problem(self, text: str) -> None:
@@ -140,7 +169,19 @@ class VoiceLoop:
         if not self.speaker.say(text):
             play_chime("fail")
 
+    def _undo_early_mute(self) -> None:
+        """A wake candidate muted the mic but no command followed: give it back."""
+        if self._early_mute:
+            self._early_mute = False
+            self._mute_mic(False)
+
     def _listen(self, mic: MicStream) -> None:
+        try:
+            self._listen_frames(mic)
+        finally:
+            self._undo_early_mute()  # mic lost or stopping mid-decision
+
+    def _listen_frames(self, mic: MicStream) -> None:
         where = mic.device.name if mic.device else "default mic"
         self.out(f"Listening on {where}. Say \"hey Jarvis\", then a command. Ctrl+C to quit.")
         self._idle_state()
@@ -161,10 +202,13 @@ class VoiceLoop:
                 detection = None
             elif self.listening_muted:
                 self.wake.reset()  # drop any half-decided wake from before the mute
+                self._undo_early_mute()
                 continue
             else:
                 detection = self.wake.detect(frame)
                 if detection is None:
+                    if not self.wake.deciding:  # turned down after all
+                        self._undo_early_mute()
                     continue
             try:
                 with self.busy:
@@ -174,26 +218,33 @@ class VoiceLoop:
                 log.exception("Command failed")
                 play_chime("fail")
             finally:
-                self.ducker.restore()
+                self._early_mute = False
+                self.mixworker.restore()
+                self._mute_mic(False)
                 mic.clear()  # drop audio that queued up while busy (and our own voice)
                 self.wake.start_cooldown()
                 self._idle_state()
             if mic.dropped_frames:
                 log.debug("Dropped %d mic frames so far", mic.dropped_frames)
 
-    def _record(self, mic: MicStream, start_timeout_s: float | None = None, preroll=None):
+    def _record(self, mic: MicStream, start_timeout_s: float | None = None, preroll=None, short_wait: bool = True):
         r = self.cfg.record
-        endpointer = Endpointer(FRAME_S, start_timeout_s or r.start_timeout_s, r.end_silence_s, r.max_s)
-        with self._discord_mic_muted():
+        endpointer = Endpointer(FRAME_S, start_timeout_s or r.start_timeout_s, r.end_silence_s, r.max_s,
+                                r.short_speech_s if short_wait else 0.0, r.short_end_silence_s)
+        self._mute_mic(True)
+        try:
             return record_command(mic, self.vad, endpointer, preroll=preroll)
+        finally:
+            self._mute_mic(False)  # friends hear you again while Jarvis works and answers
 
     def _command(self, mic: MicStream, detection: Detection | None) -> None:
         """detection is None for push-to-talk."""
         self._set_state("working")
         sw = Stopwatch()
+        self._mute_mic(True)  # first: Discord shouldn't hear the command
+        self.mixworker.duck()
         if self.cfg.wake.chime:
             play_chime("wake")
-        self.ducker.duck()
         if detection is None:
             self.out("[hotkey] listening...")
             wake: dict = {"wake_score": None}
@@ -213,11 +264,41 @@ class VoiceLoop:
             self.commands.write(**wake, outcome="no_speech", timings=sw.as_dict())
             return
 
+        # Recording is over: bring the sound back now, so a volume command works from the
+        # real level (not the ducked one) and you aren't left in a dip while Jarvis thinks.
+        self.mixworker.restore()
         with sw.stage("stt"):
             text, stt_s = self.stt.transcribe(rec.audio)
-        endpoint_s = self.cfg.record.end_silence_s if rec.status is Status.DONE else 0.0
+        endpoint_s = rec.end_silence_s
         wait_s = stt_s + endpoint_s
         self.out(f"  heard: {text or '(nothing)'}  (transcribe {stt_s:.2f}s, waited ~{wait_s:.2f}s)")
+        raw = text
+        text = strip_wake(text)
+        if detection is not None and is_empty(text):
+            # Only the wake word made it in ("Jarvis" ... pause): keep listening for the
+            # command itself instead of answering "Didn't catch that".
+            self.out("  (just the wake word; still listening)")
+            self.mixworker.duck()
+            with sw.stage("record"):
+                rec = self._record(mic)
+            self.mixworker.restore()
+            if rec.status is Status.NO_SPEECH:
+                self.out("  (no command heard)\n")
+                self.commands.write(**wake, outcome="no_speech", heard_raw=raw, relistened=True,
+                                    timings=sw.as_dict())
+                return
+            with sw.stage("stt"):
+                raw, more_s = self.stt.transcribe(rec.audio)
+            stt_s += more_s
+            wake["relistened"] = True
+            text = strip_wake(raw)
+            self.out(f"  heard: {raw or '(nothing)'}  (transcribe {more_s:.2f}s)")
+        if raw != text:
+            wake["heard_raw"] = raw
+        # Sound back at its real level, and the mic unmute done, before a volume or mute command
+        # (which would otherwise race the queued requests). Normally a few ms.
+        if not self.mixworker.flush(0.3):
+            self.mixworker.flush(2.0)
         outcome = self.handler.process(text)
         for stage, seconds in outcome.timings.items():
             sw.add(stage, seconds)
@@ -252,7 +333,7 @@ class VoiceLoop:
                 self.respond(outcome)
                 return outcome
             finally:
-                self.ducker.restore()
+                self.mixworker.restore()
                 self._idle_state()
 
     def _thinking(self) -> None:
@@ -272,7 +353,7 @@ class VoiceLoop:
         reply = plan(self.toolbox.assistant.mode, outcome)
         text = reply.speak or outcome.reply or ""
         if reply.speak:
-            self.ducker.duck(self.cfg.ducking.reply_db)
+            self.mixworker.duck(self.cfg.ducking.reply_db)
             self._set_state("speaking")
         if text and outcome.news:
             self.on_event("reply", text=text, spoken=bool(reply.speak))
@@ -288,8 +369,8 @@ class VoiceLoop:
         self.on_event("notice", id="confirm", level="confirm", title="Waiting for your answer",
                       text=outcome.reply, sticky=True)
         mic.clear()
-        self.ducker.duck()
-        rec = self._record(mic, start_timeout_s=5.0)
+        self.mixworker.duck()
+        rec = self._record(mic, start_timeout_s=5.0, short_wait=False)  # "yes"/"no" are short on purpose
         if self.tile_answer is not None:  # Yes/No clicked on the tile while listening
             answer = "yes" if self.tile_answer else "no"
         else:
@@ -308,29 +389,6 @@ class VoiceLoop:
             done = Outcome(answer, "confirm", reply="OK, leaving it.", ok=True, news=True)
         report(done, self.out)
         self.respond(done)
-
-    @contextlib.contextmanager
-    def _discord_mic_muted(self):
-        """Optionally mute the mic in Voicemeeter (so Discord doesn't hear the command)."""
-        if not self.cfg.discord.mute_mic_while_listening:
-            yield
-            return
-        muted_here = False
-        try:
-            vm = self.toolbox.voicemeeter
-            if not vm.is_muted("mic"):
-                vm.mute("mic", True)
-                muted_here = True
-        except Exception as e:
-            log.info("Couldn't mute the Discord mic: %s", e)
-        try:
-            yield
-        finally:
-            if muted_here:
-                try:
-                    self.toolbox.voicemeeter.mute("mic", False)
-                except Exception as e:
-                    log.warning("Couldn't unmute the Discord mic: %s", e)
 
 
 def report(outcome: Outcome, out: Callable[[str], None] = print) -> None:

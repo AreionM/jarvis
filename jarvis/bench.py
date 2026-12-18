@@ -31,15 +31,15 @@ BENCH_LOG = LOG_DIR / "bench.jsonl"
 
 # name: (budget, unit, what it means)
 BUDGETS: dict[str, tuple[float, str, str]] = {
-    "startup_s": (20.0, "s", "load wake word, VAD and Whisper"),
+    "startup_s": (20.0, "s", "load wake word, VAD and speech recognition"),
     "wake_frame_ms": (6.0, "ms", "wake word on one 80 ms frame"),
     "vad_frame_ms": (3.0, "ms", "speech detector on one 80 ms frame (only while recording)"),
     "idle_cpu_pct": (2.0, "%", "whole-CPU use while waiting for the wake word"),
     "ram_mb": (1500.0, "MB", "memory with everything loaded"),
-    "stt_s": (1.8, "s", "Whisper on a short spoken command"),
+    "stt_s": (0.5, "s", "speech recognition on a short spoken command (Parakeet; Whisper small.en takes ~1.9 s)"),
     "route_ms": (5.0, "ms", "fast-path routing of one typed command"),
     "tts_s": (1.5, "s", "the chosen voice making a short reply (cloud voices include the round trip)"),
-    "after_speech_s": (2.5, "s", "end-of-speech wait + Whisper + routing, for a fast-path command"),
+    "after_speech_s": (1.2, "s", "end-of-speech wait + speech recognition + routing, for a fast-path command"),
 }
 
 ROUTE_PHRASES = ["skip this song", "pause", "turn it up", "mute my mic", "switch to headphones",
@@ -129,10 +129,11 @@ def run_bench(cfg: Config, quick: bool = False, out: Callable[[str], None] = pri
     vad = SpeechDetector(cfg.record.vad_threshold)
     stt = None
     if not quick:
-        out("Loading Whisper (the first run downloads it, which makes startup_s look slow once)...")
-        from .stt import Transcriber
+        out("Loading speech recognition (a first Whisper run downloads it, which makes startup_s look slow once)...")
+        from .stt import load_transcriber
 
-        stt = Transcriber(cfg.stt)
+        stt = load_transcriber(cfg.stt, out=out)
+        res.notes.append(f"Speech recognition: {stt.label}.")
     res.values["startup_s"] = time.perf_counter() - t0
 
     frames = _test_frames(150)
@@ -167,7 +168,7 @@ def run_bench(cfg: Config, quick: bool = False, out: Callable[[str], None] = pri
     except Exception as e:  # no voice installed or the cloud is unreachable: not a bench failure
         res.notes.append(f"Reply voice not timed: {e}")
     res.values["ram_mb"] = proc.memory_info().rss / 1e6
-    res.notes.append(f"{psutil.cpu_count()} logical CPUs; Whisper {cfg.stt.model} on {cfg.stt.cpu_threads} threads.")
+    res.notes.append(f"{psutil.cpu_count()} logical CPUs; speech recognition on {cfg.stt.cpu_threads} threads.")
     return res
 
 

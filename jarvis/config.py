@@ -48,12 +48,18 @@ class RecordConfig:
     vad_threshold: float = 0.5
     start_timeout_s: float = 4.0
     end_silence_s: float = 0.5
+    # Until this much speech is heard, wait short_end_silence_s instead (a pause right
+    # after "Jarvis", or "play... Helldivers", shouldn't end the command).
+    short_speech_s: float = 0.6
+    short_end_silence_s: float = 0.75
     max_s: float = 10.0
 
 
 @dataclass
 class SttConfig:
-    model: str = "small.en"
+    # "parakeet" (fast, needs `jarvis stt download`) or "whisper".
+    engine: str = "parakeet"
+    model: str = "small.en"  # the Whisper model
     compute_type: str = "int8"
     cpu_threads: int = 4
     beam_size: int = 1
@@ -61,6 +67,10 @@ class SttConfig:
     # Add installed Steam game names (most recently played first) to the vocabulary.
     add_game_names: bool = True
     max_game_names: int = 30
+
+    def __post_init__(self):
+        if self.engine not in ("parakeet", "whisper"):
+            raise ValueError(f"stt.engine must be parakeet or whisper, not {self.engine!r}")
 
 
 @dataclass
@@ -81,6 +91,8 @@ class RepliesConfig:
     cartesia_model: str = "sonic-3.6"
     # Seconds to wait for a cloud voice before using the local fallback.
     cloud_timeout_s: float = 4.0
+    # Start playing a cloud reply as soon as the first audio arrives (ElevenLabs).
+    stream: bool = True
 
     def voice_for(self, engine: str) -> str:
         defaults = {"piper": self.voice, "kokoro": "bm_george", "elevenlabs": "JBFqnCBsd6RMkjVDRZzb", "cartesia": ""}

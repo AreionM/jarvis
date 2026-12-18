@@ -26,6 +26,37 @@ def _setup_logging(verbose: bool) -> None:
 
 
 
+def _stt_command(cfg, args) -> int:
+    from . import stt
+
+    if args.action == "download":
+        try:
+            stt.download_parakeet(again=args.again)
+        except Exception as e:
+            print(f"Download failed: {e}")
+            return 1
+        if cfg.stt.engine != "parakeet":
+            print('Set [stt] engine = "parakeet" (or pick it in the tile\'s settings) to use it.')
+        return 0
+    if args.action == "status":
+        ready = stt.parakeet_ready()
+        print(f"Engine in config: {cfg.stt.engine}. Parakeet downloaded: {'yes' if ready else 'no'}.")
+        return 0
+    # test: say something, see the text and the time
+    import numpy as np
+
+    from .audio import FRAME_S, Endpointer, MicStream, SpeechDetector, record_command
+
+    t = stt.load_transcriber(cfg.stt, out=print)
+    print(f"{t.label} ready. Say a command (Ctrl+C to stop).")
+    vad = SpeechDetector(cfg.record.vad_threshold)
+    with MicStream(cfg.audio.input_device) as mic:
+        while True:
+            rec = record_command(mic, vad, Endpointer(FRAME_S, 30.0, cfg.record.end_silence_s, cfg.record.max_s))
+            text, s = t.transcribe(np.asarray(rec.audio))
+            print(f"  {text or '(nothing)'}   [{s * 1000:.0f} ms for {rec.seconds:.1f} s of audio]")
+
+
 def _voice_command(cfg, args) -> int:
     from .speech import Speaker
     from .tools.voice import VoiceTool
@@ -106,6 +137,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("voice", help="the spoken-reply voice (download, test, set, list, compare)")
     p.add_argument("action", choices=["download", "test", "set", "list", "compare"])
     p.add_argument("text", nargs="*", help="download: piper or kokoro; set: a voice or engine; list: elevenlabs or cartesia; test: what to say")
+    p = sub.add_parser("stt", help="speech recognition: download the fast Parakeet model, or test it")
+    p.add_argument("action", choices=["download", "test", "status"])
+    p.add_argument("--again", action="store_true", help="download: replace a damaged copy")
     p = sub.add_parser("tune", help="suggestions from your command history")
     p.add_argument("what", choices=["wake", "mishears"])
     p = sub.add_parser("do", help="run a typed command as if it were spoken")
@@ -221,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_tool(cfg, args)
     if args.command == "voice":
         return _voice_command(cfg, args)
+    if args.command == "stt":
+        return _stt_command(cfg, args)
     if args.command == "tune":
         from . import tune
 

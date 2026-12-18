@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -20,6 +21,12 @@ log = logging.getLogger(__name__)
 # What Whisper tends to "hear" in silence or noise. Treated as nothing heard.
 HALLUCINATIONS = {"you", "thank you", "thanks", "thanks for watching", "thank you for watching", "bye", "okay",
                   "so", "uh", "um", "hmm", "i", "the"}
+
+
+def is_empty(text: str) -> bool:
+    """Nothing usable: no words left, or one of Whisper's silence phrases ("Thank you.")."""
+    bare = " ".join(re.sub(r"[^a-z' ]+", " ", text.lower()).split())
+    return not clean(text) or bare in HALLUCINATIONS
 
 
 @dataclass
@@ -53,12 +60,41 @@ class CommandHandler:
         self.commands = commands
         # Called just before a command is sent to Claude (the slow route).
         self.on_thinking = on_thinking
+        self._brain_lock = threading.Lock()
+        self._warming = False
+        self._warm_failed_at = -1e9
 
     @property
     def brain(self) -> Brain:
-        if self._brain is None:
-            self._brain = self._make_brain(self.toolbox)
-        return self._brain
+        with self._brain_lock:  # the warm-up thread and a command may ask at once
+            if self._brain is None:
+                self._brain = self._make_brain(self.toolbox)
+            return self._brain
+
+    def warm_brain(self, if_idle_s: float = 0.0) -> None:
+        """Open the connection to Claude in the background, so the next command that needs
+        it doesn't pay for setting it up. Skipped if Claude was reached in the last if_idle_s."""
+        brain = self._brain
+        now = time.monotonic()
+        if self._warming or now - self._warm_failed_at < 300:  # after a failure, try again in 5 min
+            return
+        if brain is not None and now - getattr(brain, "last_contact", 0.0) < if_idle_s:
+            return
+        self._warming = True
+
+        def work() -> None:
+            ok = False
+            try:
+                warm = getattr(self.brain, "warm", None)
+                ok = warm() if warm is not None else True
+            except Exception as e:  # e.g. no key yet
+                log.info("Claude warm-up skipped: %s", e)
+            finally:
+                if not ok:
+                    self._warm_failed_at = time.monotonic()
+                self._warming = False
+
+        threading.Thread(target=work, name="claude-warm", daemon=True).start()
 
     def handle(self, text: str, **log_fields: Any) -> Outcome:
         """Decide, act and log in one go."""
@@ -74,8 +110,7 @@ class CommandHandler:
         return outcome
 
     def _handle(self, text: str) -> Outcome:
-        bare = " ".join(re.sub(r"[^a-z' ]+", " ", text.lower()).split())
-        if not clean(text) or bare in HALLUCINATIONS:
+        if is_empty(text):
             return Outcome(text, "empty", reply="Didn't catch that.", ok=False, news=True)
 
         call = fast_path(text)

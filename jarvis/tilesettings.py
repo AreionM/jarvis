@@ -177,13 +177,24 @@ SCHEMA: tuple[Item, ...] = (
     _i("record.end_silence_s", "Listening", "Pause that ends a command (seconds)",
        "How long you must be quiet before Jarvis decides you're done. Shorter feels faster; "
        "if it cuts you off mid-sentence, make this longer.", "float", min=0.2, max=2.0, restart=False),
+    _i("record.short_end_silence_s", "Listening", "Pause allowed after a short start (seconds)",
+       "While you've only said a word or two, Jarvis waits this long before deciding you're done, "
+       "so a pause after \"Jarvis\" doesn't cut you off.", "float", min=0.2, max=2.5, restart=False,
+       advanced=True),
+    _i("record.short_speech_s", "Listening", "What counts as a short start (seconds)",
+       "How much speech Jarvis needs before it uses the normal pause.", "float", min=0.0, max=2.0,
+       restart=False, advanced=True),
     _i("record.max_s", "Listening", "Longest command (seconds)",
        "Jarvis stops listening after this long, however much you are still saying.", "float",
        min=3.0, max=30.0, restart=False),
     # --- Speech recognition
-    _i("stt.model", "Speech recognition", "Recognition accuracy",
-       "Bigger models understand you better but take longer. \"small.en\" is a good balance; "
-       "\"base.en\" is faster.", "choice",
+    _i("stt.engine", "Speech recognition", "Speech recognizer",
+       "Parakeet is fast (about a fifth of a second per command). Whisper is the older, slower "
+       "choice. Parakeet needs a one-time download: uv run jarvis stt download.", "choice",
+       choices=("parakeet", "whisper")),
+    _i("stt.model", "Speech recognition", "Whisper model",
+       "Only used when the recognizer is Whisper. Bigger models understand you better but take "
+       "longer. \"small.en\" is a good balance; \"base.en\" is faster.", "choice",
        choices=("tiny.en", "base.en", "small.en", "medium.en")),
     _i("stt.compute_type", "Speech recognition", "Number format",
        "How the recognition model does its sums. Leave this unless you know you need to change it.",
@@ -239,6 +250,9 @@ SCHEMA: tuple[Item, ...] = (
     _i("replies.cloud_timeout_s", "Replies", "How long to wait for an online voice (seconds)",
        "After this long, Jarvis uses the offline voice instead.", "float", min=1.0, max=15.0,
        advanced=True),
+    _i("replies.stream", "Replies", "Start speaking straight away",
+       "Play an online voice's reply as it arrives instead of waiting for the whole sentence.",
+       "bool", advanced=True),
     # --- Hotkeys
     _i("hotkeys.mute_listening", "Hotkeys", "Mute listening",
        "Stops and starts Jarvis hearing the wake word. Works everywhere, even in a game. "

@@ -1,21 +1,140 @@
 """Spoken replies. Plays whichever voice engine is chosen (see jarvis/tts) and falls back to a
-local voice when a cloud one fails, so Jarvis still talks with no internet."""
+local voice when a cloud one fails, so Jarvis still talks with no internet.
+
+Speed:
+- Lines already spoken once are kept on disk (VoiceCache, state/voicecache/) and play at once.
+  Common lines are made ahead of time in the background (prewarm), so "Didn't catch that"
+  never waits on the internet.
+- A cloud voice that can stream (ElevenLabs) starts playing as the first audio arrives
+  instead of after the whole reply is made.
+"""
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import logging
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
-from .config import RepliesConfig
+from .config import PROJECT_ROOT, RepliesConfig
 from .tts import Choice, Engine, TTSError, VoiceState, make_engine
 from .tts.piper import VOICES_DIR, download_voice  # noqa: F401  (download_voice is used by the CLI)
 
 log = logging.getLogger(__name__)
 
 CLOUD_RETRY_S = 30.0  # after a cloud failure, go straight to the local voice for this long
+CACHE_DIR = PROJECT_ROOT / "state" / "voicecache"
+CLOUD = ("elevenlabs", "cartesia")
+
+# Said often enough to make ahead of time (one-off cost of a few hundred characters).
+PREWARM_LINES = (
+    "Didn't catch that.",
+    "OK, leaving it.",
+    "Say that one out loud so I can ask you first.",
+    "Voicemeeter isn't running.",
+    "I can't reach Claude.",
+    "I can't reach Spotify.",
+    "Nothing is playing.",
+    "Microphone is back.",
+    "I lost the microphone. I'll keep trying.",
+    "Going to sleep.",
+    "I'm awake.",
+    "Quiet mode.",
+    "Talkative mode.",
+    "Normal mode.",
+)
+
+
+class VoiceCache:
+    """Spoken lines on disk, keyed by voice, settings and text. Oldest go first past max_files."""
+
+    def __init__(self, folder: Path = CACHE_DIR, max_files: int = 400, max_chars: int = 160):
+        self.folder = folder
+        self.max_files = max_files
+        self.max_chars = max_chars
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def key(*parts: object) -> str:
+        return hashlib.sha1("\x1f".join(str(p) for p in parts).encode()).hexdigest()
+
+    def get(self, key: str) -> tuple[np.ndarray, int] | None:
+        for path in self.folder.glob(f"{key}.*.npy"):  # finished files only (temp ones end .part)
+            try:
+                rate = int(path.name.split(".")[1])
+                audio = np.load(path).astype(np.float32) / 32767.0
+                path.touch()  # recently used
+                return audio, rate
+            except Exception as e:  # damaged or being replaced: make it again
+                log.debug("Voice cache read failed for %s: %s", path.name, e)
+                with contextlib.suppress(OSError):
+                    path.unlink(missing_ok=True)
+        return None
+
+    def put(self, key: str, audio: np.ndarray, rate: int) -> None:
+        if not len(audio):
+            return
+        with self._lock:
+            try:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                tmp = self.folder / f"{key}.{rate}.{threading.get_ident()}.part"
+                with tmp.open("wb") as f:
+                    np.save(f, (np.clip(audio, -1, 1) * 32767).astype(np.int16))
+                try:
+                    tmp.replace(self.folder / f"{key}.{rate}.npy")
+                finally:
+                    with contextlib.suppress(OSError):
+                        tmp.unlink(missing_ok=True)
+                files = sorted(self.folder.glob("*.npy"), key=lambda p: p.stat().st_mtime)
+                for old in files[: max(0, len(files) - self.max_files)]:
+                    old.unlink(missing_ok=True)
+            except OSError as e:
+                log.debug("Voice cache write failed: %s", e)
+
+
+class StreamPlayer:
+    """Plays audio as it arrives. Starts once a little is buffered so a slow network
+    doesn't stutter the first word."""
+
+    def __init__(self, rate: int, start_after_s: float = 0.25):
+        self.rate = rate
+        self.start_after = int(rate * start_after_s)
+        self._pending: list[np.ndarray] = []
+        self._buffered = 0
+        self._stream: Any = None
+
+    def write(self, audio: np.ndarray) -> None:
+        if self._stream is None:
+            self._pending.append(audio)
+            self._buffered += len(audio)
+            if self._buffered < self.start_after:
+                return
+            self._open()
+            audio = np.concatenate(self._pending)
+            self._pending = []
+        assert self._stream is not None
+        self._stream.write(audio.astype(np.float32).reshape(-1, 1))
+
+    def _open(self) -> None:
+        import sounddevice as sd
+
+        self._stream = sd.OutputStream(samplerate=self.rate, channels=1, dtype="float32")
+        self._stream.start()
+
+    def close(self) -> None:
+        if self._stream is None and self._pending:
+            self._open()
+            assert self._stream is not None
+            self._stream.write(np.concatenate(self._pending).astype(np.float32).reshape(-1, 1))
+        if self._stream is not None:
+            self._stream.stop()  # waits for what's queued to finish playing
+            self._stream.close()
 
 
 def _play(audio: np.ndarray, rate: int) -> None:
@@ -30,8 +149,11 @@ class Speaker:
     `say` returns False, so the caller plays a chime instead."""
 
     def __init__(self, cfg: RepliesConfig, state: VoiceState | None = None,
-                 play: Callable[[np.ndarray, int], None] = _play, factory=make_engine):
+                 play: Callable[[np.ndarray, int], None] = _play, factory=make_engine,
+                 cache: VoiceCache | None = None, player: Callable[[int], StreamPlayer] = StreamPlayer):
         self.cfg = cfg
+        self.cache = cache
+        self._player = player
         self.state = state or VoiceState(cfg)
         self._play = play
         self._factory = factory
@@ -61,34 +183,102 @@ class Speaker:
         choices = [self.state.choice, self._fallback_choice()]
         return any(c and self.engine(c).problem() is None for c in choices)
 
-    def synthesize(self, text: str) -> tuple[np.ndarray, int]:
-        """Audio from the chosen voice, or the fallback if that one can't speak. Raises TTSError."""
+    def _order(self) -> list[Choice]:
         main, fallback = self.state.choice, self._fallback_choice()
         order = [main]
         if fallback and fallback != main:
             order.append(fallback)
+        return order
+
+    def _cache_key(self, choice: Choice, text: str) -> str:
+        model = {"elevenlabs": self.cfg.elevenlabs_model, "cartesia": self.cfg.cartesia_model}.get(choice.engine, "")
+        return VoiceCache.key(choice.engine, choice.voice, model, self.cfg.speed, text)
+
+    def _cacheable(self, text: str) -> bool:
+        return self.cache is not None and len(text) <= self.cache.max_chars
+
+    def _usable(self, choice: Choice) -> Engine | None:
+        engine = self.engine(choice)
+        if choice.engine in CLOUD and time.monotonic() < self._cloud_down_until:
+            return None
+        problem = engine.problem()
+        if problem:
+            self._warn_once(f"{choice.label}:problem", f"{choice.label} can't speak: {problem}")
+            return None
+        return engine
+
+    def _cloud_failed(self, choice: Choice, e: Exception) -> None:
+        log.warning("%s failed: %s", choice.label, e)
+        if choice.engine in CLOUD:
+            self._cloud_down_until = time.monotonic() + CLOUD_RETRY_S
+
+    def synthesize(self, text: str) -> tuple[np.ndarray, int]:
+        """Audio from the chosen voice, or the fallback if that one can't speak. Raises TTSError."""
         errors: list[str] = []
-        for choice in order:
-            engine = self.engine(choice)
-            is_cloud = choice.engine in ("elevenlabs", "cartesia")
-            if is_cloud and time.monotonic() < self._cloud_down_until:
-                continue
-            problem = engine.problem()
-            if problem:
-                self._warn_once(f"{choice.label}:problem", f"{choice.label} can't speak: {problem}")
-                errors.append(problem)
+        for choice in self._order():
+            cached = self._from_cache(choice, text)
+            if cached is not None:
+                self.last_used = choice.label
+                return cached[0] * np.float32(self.cfg.volume), cached[1]
+            engine = self._usable(choice)
+            if engine is None:
+                errors.append(engine_problem(self.engine(choice)) or f"{choice.label} is resting after a failure.")
                 continue
             try:
                 audio, rate = engine.synthesize(text)
             except TTSError as e:
-                log.warning("%s failed: %s", choice.label, e)
+                self._cloud_failed(choice, e)
                 errors.append(str(e))
-                if is_cloud:
-                    self._cloud_down_until = time.monotonic() + CLOUD_RETRY_S
                 continue
             self.last_used = choice.label
+            if self._cacheable(text):
+                assert self.cache is not None
+                self.cache.put(self._cache_key(choice, text), audio, rate)
             return audio * np.float32(self.cfg.volume), rate
         raise TTSError(errors[0] if errors else "No voice is available.")
+
+    def _from_cache(self, choice: Choice, text: str) -> tuple[np.ndarray, int] | None:
+        if not self._cacheable(text):
+            return None
+        assert self.cache is not None
+        return self.cache.get(self._cache_key(choice, text))
+
+    def _stream_say(self, text: str) -> bool | None:
+        """Speak by streaming, if the chosen voice can. True when spoken, None to fall back
+        to the normal path (nothing was played)."""
+        choice = self.state.choice
+        if not self.cfg.stream or self._from_cache(choice, text) is not None:
+            return None
+        engine = self._usable(choice)
+        stream = getattr(engine, "stream", None)
+        if engine is None or stream is None:
+            return None
+        chunks: Iterator[np.ndarray] = stream(text)
+        player: StreamPlayer | None = None
+        got: list[np.ndarray] = []
+        complete = False
+        try:
+            for chunk in chunks:
+                if player is None:
+                    player = self._player(engine.rate)  # type: ignore[attr-defined]
+                got.append(chunk)
+                player.write(chunk * np.float32(self.cfg.volume))
+            complete = True
+        except TTSError as e:
+            if not got:  # failed before a sound: let the normal path (and fallback) try
+                self._cloud_failed(choice, e)
+                return None
+            log.warning("%s stopped mid-reply: %s", choice.label, e)
+        finally:
+            if player is not None:
+                player.close()
+        if not got:
+            return None
+        self.last_used = choice.label
+        if complete and self._cacheable(text):  # never keep a reply that was cut off
+            assert self.cache is not None
+            self.cache.put(self._cache_key(choice, text), np.concatenate(got), engine.rate)  # type: ignore[attr-defined]
+        return True
 
     def say(self, text: str) -> bool:
         """Speak and wait until done. False if speech isn't available."""
@@ -96,6 +286,8 @@ class Speaker:
         if not text:
             return False
         try:
+            if self._stream_say(text):
+                return True
             audio, rate = self.synthesize(text)
             if not len(audio):
                 return False
@@ -107,3 +299,40 @@ class Speaker:
         except Exception as e:
             log.warning("Speech failed, using chimes instead: %s", e)
             return False
+
+    def prewarm(self, lines: Iterable[str] = PREWARM_LINES) -> threading.Thread | None:
+        """Make common lines ahead of time, in the background, for a cloud voice (local
+        voices are quick enough). Returns the thread, or None if there's nothing to do."""
+        choice = self.state.choice
+        if self.cache is None or choice.engine not in CLOUD:
+            return None
+
+        def work() -> None:
+            made = 0
+            for line in lines:
+                if self._from_cache(choice, line) is not None:
+                    continue
+                engine = self._usable(choice)
+                if engine is None:
+                    return
+                try:
+                    audio, rate = engine.synthesize(line)
+                except TTSError as e:
+                    log.info("Prewarm stopped: %s", e)
+                    return
+                assert self.cache is not None
+                self.cache.put(self._cache_key(choice, line), audio, rate)
+                made += 1
+            if made:
+                log.info("Made %d common replies ahead of time", made)
+
+        t = threading.Thread(target=work, name="voice-prewarm", daemon=True)
+        t.start()
+        return t
+
+
+def engine_problem(engine: Engine) -> str | None:
+    try:
+        return engine.problem()
+    except Exception as e:
+        return str(e)

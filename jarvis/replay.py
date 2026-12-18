@@ -180,14 +180,14 @@ def command_audio(result: ClipResult, audio: np.ndarray) -> np.ndarray | None:
 def run_replay(cfg: Config, root: Path | None = None, use_claude: bool = False, out: Callable[[str], None] = print) -> int:
     from .evalset import CASES, judge
     from .router import fast_path
-    from .stt import Transcriber
+    from .stt import load_transcriber
 
     clips = [c for c in load_manifest(root) if c.kind == "commands"]
     if not clips:
         out("No command clips. Record some with `uv run jarvis clips record`.")
         return 1
     wake = from_config(cfg.wake, cooldown_s=0)
-    stt = Transcriber(cfg.stt)
+    stt = load_transcriber(cfg.stt, out=out)
     by_text = {c.text: c for c in CASES}
     passed = total = missed = 0
     for clip in clips:

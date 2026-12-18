@@ -8,6 +8,7 @@ the router and Claude go through to use them.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -30,6 +31,7 @@ class Toolbox:
     def __init__(self, cfg: Config, **overrides: Any):
         self.cfg = cfg
         self._made: dict[str, Any] = dict(overrides)
+        self._lock = threading.RLock()  # the Claude warm-up thread may build tools too
         from .assistant import AssistantState
 
         self._made.setdefault("assistant", AssistantState(mode=cfg.replies.mode))
@@ -40,9 +42,10 @@ class Toolbox:
     # -- tool objects -----------------------------------------------------
 
     def _get(self, key: str, make: Callable[[], Any]) -> Any:
-        if key not in self._made:
-            self._made[key] = make()
-        return self._made[key]
+        with self._lock:
+            if key not in self._made:
+                self._made[key] = make()
+            return self._made[key]
 
     @property
     def steam(self):

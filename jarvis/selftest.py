@@ -85,15 +85,17 @@ def check_vad(cfg: Config) -> Check:
 
 
 def check_whisper(cfg: Config) -> Check:
-    from .stt import Transcriber
+    from .stt import load_transcriber, parakeet_ready
 
     t = time.perf_counter()
-    stt = Transcriber(cfg.stt)
+    stt = load_transcriber(cfg.stt)
     load_s = time.perf_counter() - t
     _, s = stt.transcribe(np.zeros(16000, dtype=np.int16))
-    status = PASS if s < 2.0 else WARN
-    fix = "" if status == PASS else 'Slow: try [stt] model = "base.en".'
-    return Check("Whisper", status, f"{cfg.stt.model} loaded in {load_s:.1f}s; 1 s of audio took {s:.2f}s.", fix)
+    status = PASS if s < 1.0 else WARN
+    fix = "" if status == PASS else "Slow: use the Parakeet recognizer ([stt] engine = \"parakeet\")."
+    if cfg.stt.engine == "parakeet" and not parakeet_ready():
+        status, fix = WARN, "The fast recognizer isn't downloaded: uv run jarvis stt download"
+    return Check("Speech recognition", status, f"{stt.label} loaded in {load_s:.1f}s; 1 s of audio took {s:.2f}s.", fix)
 
 
 def check_voice(cfg: Config) -> Check:
@@ -255,7 +257,7 @@ def default_checks(online: bool = False, mic: bool = True) -> list[tuple[str, Ch
     checks += [
         ("Wake word", check_wake),
         ("Speech detector", check_vad),
-        ("Whisper", check_whisper),
+        ("Speech recognition", check_whisper),
         ("Voice", check_voice),
         ("Claude", lambda c: check_claude(c, online)),
         ("Spotify", lambda c: check_spotify(c, online)),

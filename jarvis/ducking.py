@@ -31,11 +31,12 @@ class Ducker:
     def active(self) -> bool:
         return bool(self._saved)
 
-    def duck(self, db: float | None = None) -> None:
+    def duck(self, db: float | None = None) -> bool:
         """Lower each target by `db` dB below where it was (default: the listening depth).
         Calling it again while ducked just moves to the new depth."""
         if not self.cfg.enabled:
-            return
+            return True
+        ok = True
         db = abs(self.cfg.db if db is None else db)
         for target in self.cfg.targets:
             try:
@@ -49,19 +50,24 @@ class Ducker:
                 self.vm.set_volume(target, level_db=level)
                 self._applied[target] = level
             except Exception as e:  # Voicemeeter closed etc.: never get in the way of a command
-                log.info("Couldn't duck %s: %s", target, e)
+                log.warning("Couldn't duck %s: %s", target, e)
                 self._saved.pop(target, None)
+                ok = False
+        return ok
 
-    def restore(self) -> None:
+    def restore(self) -> bool:
+        ok = True
         for target, original in list(self._saved.items()):
             try:
                 if self.vm.gain(target) == self._applied.get(target, original):
                     self.vm.set_volume(target, level_db=original)
             except Exception as e:
                 log.warning("Couldn't restore %s volume: %s", target, e)
+                ok = False
         self._saved.clear()
         self._applied.clear()
         self._clear()
+        return ok
 
     def recover(self) -> None:
         """After a crash: put back levels saved by an earlier run that never restored them."""

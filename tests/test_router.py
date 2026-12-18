@@ -1,7 +1,7 @@
 import pytest
 
 from jarvis.evalset import CASES, judge, run_eval
-from jarvis.router import Call, clean, fast_path
+from jarvis.router import Call, clean, fast_path, strip_wake
 
 
 def test_clean_strips_wake_word_and_politeness():
@@ -65,3 +65,39 @@ def test_judge():
     assert judge(case, [Call("media", {"action": "next"})])
     assert not judge(case, [Call("media", {"action": "pause"})])
     assert not judge(case, [])
+
+
+@pytest.mark.parametrize("heard, left", [
+    ("Jarvis, play music.", "play music."),
+    ("Hey Jarvis.", ""),
+    ("Jarvis", ""),
+    ("okay jarvis pause the music", "pause the music"),
+    ("Jarvis. Hey Jarvis, pause", "pause"),
+    ("  hey, Jarvis! skip", "skip"),
+    ("Play Jarvis mix", "Play Jarvis mix"),  # only a leading wake word goes
+    ("Jarvises", "Jarvises"),
+    ("turn it down", "turn it down"),
+])
+def test_strip_wake(heard, left):
+    assert strip_wake(heard) == left
+
+
+@pytest.mark.parametrize("text, call", [
+    ("Just play my Spotify.", Call("media", {"action": "play"})),
+    ("Just pause the music.", Call("media", {"action": "pause"})),
+    ("can you skip this song", Call("media", {"action": "next"})),
+    ("go ahead and mute my mic for me", Call("mute", {"target": "mic", "on": True})),
+    ("start the music", Call("media", {"action": "play"})),
+])
+def test_casual_phrasings_take_the_fast_path(text, call):
+    assert fast_path(text) == call
+
+
+def test_play_something_specific_is_not_plain_resume():
+    assert fast_path("play some Daft Punk") is None
+    assert fast_path("just play Discover Weekly") is None
+
+
+def test_start_spotify_is_not_the_play_key():
+    assert fast_path("start spotify") is None
+    assert fast_path("can you start spotify") is None

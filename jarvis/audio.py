@@ -148,28 +148,42 @@ class Status(Enum):
 
 
 class Endpointer:
-    """Decides when a spoken command has ended, from per-frame speech yes/no."""
+    """Decides when a spoken command has ended, from per-frame speech yes/no.
 
-    def __init__(self, frame_s: float, start_timeout_s: float, end_silence_s: float, max_s: float):
+    A short burst of speech (under short_speech_s) waits a little longer for the rest
+    (short_end_silence_s): "play... Helldivers" or a pause right after the wake word
+    shouldn't end the command. Longer commands end after end_silence_s, as before."""
+
+    def __init__(self, frame_s: float, start_timeout_s: float, end_silence_s: float, max_s: float,
+                 short_speech_s: float = 0.0, short_end_silence_s: float = 0.0):
         self.frame_s = frame_s
         self.start_timeout_s = start_timeout_s
         self.end_silence_s = end_silence_s
         self.max_s = max_s
+        self.short_speech_s = short_speech_s
+        self.short_end_silence_s = short_end_silence_s
         self.elapsed = 0.0
         self.heard_speech = False
+        self.speech_s = 0.0
         self._silence = 0.0
+
+    def silence_needed(self) -> float:
+        if self.speech_s < self.short_speech_s - 1e-6:
+            return max(self.end_silence_s, self.short_end_silence_s)
+        return self.end_silence_s
 
     def update(self, is_speech: bool) -> Status:
         self.elapsed += self.frame_s
         if is_speech:
             self.heard_speech = True
+            self.speech_s += self.frame_s
             self._silence = 0.0
         elif self.heard_speech:
             self._silence += self.frame_s
 
         # Small epsilon so float drift in the running sums can't add an extra frame.
         eps = 1e-6
-        if self.heard_speech and self._silence >= self.end_silence_s - eps:
+        if self.heard_speech and self._silence >= self.silence_needed() - eps:
             return Status.DONE
         if not self.heard_speech and self.elapsed >= self.start_timeout_s - eps:
             return Status.NO_SPEECH
@@ -198,6 +212,7 @@ class SpeechDetector:
 class Recording:
     audio: np.ndarray  # int16, 16 kHz
     status: Status
+    end_silence_s: float = 0.0  # the pause that ended it (DONE only)
 
     @property
     def seconds(self) -> float:
@@ -206,22 +221,29 @@ class Recording:
 
 def record_command(mic: MicStream, vad: SpeechDetector, endpointer: Endpointer,
                    preroll: list[np.ndarray] | None = None) -> Recording:
-    """Record until the endpointer stops. preroll: frames already heard (after the wake
-    word fired, while its score peaked) that belong to the command."""
+    """Record until the endpointer stops.
+
+    preroll: frames already heard while the wake word's score peaked. They are kept in
+    the recording (a command said in one breath may start there) and run through the
+    VAD, but they don't count as the command starting: they are mostly the end of
+    "Jarvis", and counting them made a pause after the wake word end the recording."""
     vad.reset()
     frames: list[np.ndarray] = []
-    pending = list(preroll or [])
+    for frame in preroll or []:
+        vad.is_speech(frame)  # keep the VAD's state continuous
+        frames.append(frame)
     while True:
-        frame = pending.pop(0) if pending else mic.read()
+        frame = mic.read()
         frames.append(frame)
         status = endpointer.update(vad.is_speech(frame))
         if status is not Status.CONTINUE:
             # Trim trailing silence but keep a little so the last word isn't clipped.
             if status is Status.DONE:
-                silence_frames = math.ceil(endpointer.end_silence_s / FRAME_S - 1e-6)
+                silence_frames = math.ceil(endpointer.silence_needed() / FRAME_S - 1e-6)
                 keep = len(frames) - silence_frames + 2
                 frames = frames[: max(keep, 1)]
-            return Recording(np.concatenate(frames), status)
+            ended = endpointer.silence_needed() if status is Status.DONE else 0.0
+            return Recording(np.concatenate(frames), status, ended)
 
 
 # ---------------------------------------------------------------------------

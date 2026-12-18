@@ -146,10 +146,42 @@ def loop(monkeypatch):
 def test_routine_command_chimes_and_mutes_discord_mic_only_while_recording(loop):
     loop.stt = FakeSTT("turn it down")
     loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert loop.mixworker.flush(2)
     assert loop.mixer.values["Strip[3].Gain"] == -3.0
     assert loop.chimes == ["wake", "ok"] and loop.speaker.said == []
-    mic_mutes = [v for p, v in loop.mixer.log if p == "Strip[0].Mute"]
-    assert mic_mutes == [1.0, 0.0]
+    assert loop.mixer.get("Strip[0].Mute") == 0.0  # back on when the recording ended
+
+
+def test_mic_is_muted_while_recording(loop, monkeypatch):
+    seen = []
+    real = vl.record_command
+
+    def recording(*args, **kw):
+        loop.mixworker.flush(2)
+        seen.append(loop.mixer.get("Strip[0].Mute"))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(vl, "record_command", recording)
+    loop.stt = FakeSTT("turn it down")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert loop.mixworker.flush(2)
+    assert seen == [1.0] and loop.mixer.get("Strip[0].Mute") == 0.0
+
+
+def test_mic_you_muted_stays_muted_after_a_command(loop):
+    loop.mixer.set("Strip[0].Mute", 1.0)
+    loop.stt = FakeSTT("turn it down")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert loop.mixworker.flush(2)
+    assert loop.mixer.get("Strip[0].Mute") == 1.0
+
+
+def test_no_discord_mute_when_off(loop):
+    loop.cfg.discord.mute_mic_while_listening = False
+    loop.stt = FakeSTT("turn it down")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert loop.mixworker.flush(2)
+    assert not any(p == "Strip[0].Mute" for p, _ in loop.mixer.log)
 
 
 def test_close_app_asks_and_closes_on_yes(loop):
@@ -185,3 +217,43 @@ def test_mute_listening_toggle_updates_state(loop):
     loop.toggle_mute()
     loop.toggle_mute()
     assert states == ["muted", "listening"]
+
+
+# --- "Jarvis" leaking into the command ------------------------------------------
+
+
+def test_leading_wake_word_is_stripped(loop):
+    loop.stt = FakeSTT("Jarvis, turn it down.")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert loop.mixer.values["Strip[3].Gain"] == -3.0
+
+
+def test_only_the_wake_word_keeps_listening(loop):
+    loop.stt = FakeSTT("Jarvis.", "turn it down")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert loop.mixworker.flush(2)
+    assert loop.mixer.values["Strip[3].Gain"] == -3.0
+    assert "Didn't catch that." not in loop.speaker.said
+
+
+def test_relistens_only_once(loop):
+    loop.stt = FakeSTT("Jarvis.", "Jarvis")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert loop.stt.texts == []
+    assert loop.speaker.said == ["Didn't catch that."]
+
+
+def test_muting_listening_mid_wake_gives_the_mic_back(loop):
+    loop._early_mute = True
+    loop._mute_mic(True)
+    loop._undo_early_mute()
+    assert loop.mixworker.flush(2)
+    assert loop.mixer.get("Strip[0].Mute") == 0.0 and not loop._early_mute
+
+
+def test_close_puts_mic_and_sound_back(loop):
+    loop.mixworker.duck()
+    loop._mute_mic(True)
+    loop.mixworker.close()
+    assert loop.mixer.get("Strip[0].Mute") == 0.0
+    assert loop.mixer.get("Strip[3].Gain") == 0.0
