@@ -17,6 +17,7 @@ const COMMANDS: &[&str] = &[
     "notice_size",
     "current_layout",
     "bus_backlog",
+    "screens",
 ];
 
 fn main() {

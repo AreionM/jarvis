@@ -824,6 +824,14 @@ async fn set_tile_setting(app: AppHandle, key: String, value: Value) -> Result<V
         lock(&shell.settings).layout = before.layout;
         apply_layout(&app, after.layout, None, None);
     }
+    if after.screen != before.screen && after.layout.is_banner() {
+        if let (Some(w), Some(name)) = (main_window(&app), after.screen.as_deref()) {
+            let idx = geometry::find_by_name(&monitors(&w), name);
+            if idx.is_some() {
+                apply_layout(&app, after.layout, idx, None);
+            }
+        }
+    }
     if after.always_on_top != before.always_on_top {
         if let Some(w) = main_window(&app) {
             let _ = w.set_always_on_top(after.always_on_top);
@@ -858,6 +866,31 @@ async fn notice_empty(app: AppHandle) {
 #[tauri::command]
 async fn notice_size(app: AppHandle, width: f64, height: f64) {
     resize_notice(&app, width, height);
+}
+
+/// The monitors, for the settings screen pickers: `name` is what the
+/// `screen` and `notice_screen` settings store.
+#[tauri::command]
+fn screens(app: AppHandle) -> Vec<Value> {
+    let Some(win) = main_window(&app) else {
+        return Vec::new();
+    };
+    let ms = monitors(&win);
+    let tile = tile_monitor(&win, &ms);
+    ms.iter()
+        .enumerate()
+        .map(|(i, m)| {
+            json!({
+                "name": m.name,
+                "label": format!("Screen {} ({}x{})", i + 1, m.bounds.w, m.bounds.h),
+                "primary": m.primary,
+                "has_tile": tile == Some(i),
+                "width": m.bounds.w,
+                "height": m.bounds.h,
+                "scale": m.scale,
+            })
+        })
+        .collect()
 }
 
 /// Recent events (up to 200, no `level`), oldest first, for pages opened
@@ -901,6 +934,7 @@ pub fn run() {
             notice_size,
             current_layout,
             bus_backlog,
+            screens,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

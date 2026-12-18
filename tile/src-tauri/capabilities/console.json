@@ -12,6 +12,7 @@
     "allow-shell-state",
     "allow-tile-settings",
     "allow-current-layout",
-    "allow-bus-backlog"
+    "allow-bus-backlog",
+    "allow-screens"
   ]
 }

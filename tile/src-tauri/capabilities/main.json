@@ -19,6 +19,7 @@
     "allow-tile-settings",
     "allow-set-tile-setting",
     "allow-current-layout",
-    "allow-bus-backlog"
+    "allow-bus-backlog",
+    "allow-screens"
   ]
 }
