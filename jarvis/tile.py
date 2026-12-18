@@ -14,6 +14,7 @@ import logging
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,9 @@ class TileLink:
         self._art_data: str | None = None
         self._log_lock = threading.Lock()
         self._register()
+        set_tile = getattr(getattr(loop, "toolbox", None), "set_tile", None)
+        if set_tile is not None:
+            set_tile(self.control)  # "make the tile smaller", "hide the widget"
 
     # -- requests from the tile -------------------------------------------------
 
@@ -195,6 +199,34 @@ class TileLink:
             self.launch()  # quit or crashed: the hotkey brings it back
             return
         self.bus.publish("tile", action="toggle")
+
+    def control(self, action: str) -> None:
+        """The `tile` tool: show/hide, one size step (done by the tile page), or a named form."""
+        if action == "hide" and not self.bus.connected:
+            return  # nothing showing
+        if self.cfg.tile.enabled and (self.proc is None or self.proc.poll() is not None) and not self.bus.connected:
+            if not self.launch():  # quit or crashed: bring it back first (it opens where it was)
+                raise ToolError("The tile isn't running.")
+            if action != "show":
+                threading.Thread(target=self._control_when_up, args=(action,), daemon=True).start()
+            return
+        self._send_control(action)
+
+    def _control_when_up(self, action: str, timeout_s: float = 8.0) -> None:
+        deadline = time.monotonic() + timeout_s
+        while not self.bus.connected:
+            if time.monotonic() > deadline or self.stop.wait(0.1):
+                return
+        self._send_control(action)
+
+    def _send_control(self, action: str) -> None:
+        if action in ("show", "hide"):
+            self.bus.publish("tile", action=action)
+        elif action in ("larger", "smaller"):
+            self.bus.publish("tile", action="show")
+            self.bus.publish("tile", action="step", dir=1 if action == "larger" else -1)
+        else:
+            self.bus.publish("tile", action="layout", layout=action)
 
     # -- pollers ----------------------------------------------------------------
 

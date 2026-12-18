@@ -207,6 +207,47 @@ def _voice_which(m):
     return Call("voice", {"action": "which", "name": ""})
 
 
+# -- desktop tile ("widget") ------------------------------------------------------
+
+_TILE = r"(?:the |my |your )?(?:tile|widget|overlay)"
+_FORM = r"(?P<form>full(?: size| tile)?|big|compact|(?:mini|small|tiny) pill|pill|(?:top |bottom )?banner(?: (?:at|on) (?:the )?(?:top|bottom))?)"
+
+
+@rule(rf"(?:show|bring up|bring back|pop up|unhide) (?:me )?{_TILE}")
+def _tile_show(m):
+    return Call("tile", {"action": "show"})
+
+
+@rule(rf"(?:hide|close|minimi[sz]e|put away|get rid of|dismiss) {_TILE}")
+def _tile_hide(m):
+    return Call("tile", {"action": "hide"})
+
+
+@rule(
+    rf"(?:make|turn) {_TILE} (?:a (?:bit |little )?|one size )?(?P<d>bigger|larger|smaller|tinier)",
+    rf"(?P<d>grow|enlarge|expand|shrink) {_TILE}",
+    rf"{_TILE} (?P<d>bigger|larger|smaller)",
+)
+def _tile_step(m):
+    return Call("tile", {"action": "larger" if m["d"] in ("bigger", "larger", "grow", "enlarge", "expand") else "smaller"})
+
+
+@rule(
+    rf"(?:(?:make|turn|set|switch|change|put|move) )?{_TILE}(?: (?:to|into|in|as))? (?:a |the )?{_FORM}(?: mode| size| form| view)?",
+    rf"(?:switch to |go to |use )?(?:the |a )?{_FORM} (?:tile|widget)(?: mode| view)?",
+    r"(?:switch to |go to |use )?(?P<form>compact|(?:mini |small |tiny )?pill|(?:top |bottom )?banner) mode",
+)
+def _tile_form(m):
+    form = m["form"]
+    if "banner" in form:
+        action = "banner_bottom" if "bottom" in form else "banner_top"
+    elif "pill" in form:
+        action = "pill" if form == "pill" else "mini_pill"
+    else:
+        action = "compact" if form == "compact" else "full"
+    return Call("tile", {"action": action})
+
+
 def fast_path(text: str) -> Call | None:
     t = clean(text)
     if not t:

@@ -101,3 +101,36 @@ def test_play_something_specific_is_not_plain_resume():
 def test_start_spotify_is_not_the_play_key():
     assert fast_path("start spotify") is None
     assert fast_path("can you start spotify") is None
+
+
+@pytest.mark.parametrize(
+    "text, action",
+    [
+        ("show the tile", "show"),
+        ("bring up the widget", "show"),
+        ("hide the tile", "hide"),
+        ("close the widget", "hide"),
+        ("make the tile bigger", "larger"),
+        ("make the widget a bit smaller", "smaller"),
+        ("shrink the tile", "smaller"),
+        ("tile larger", "larger"),
+        ("make the tile compact", "compact"),
+        ("switch the tile to a pill", "pill"),
+        ("tile to mini pill", "mini_pill"),
+        ("set the widget to full size", "full"),
+        ("put the tile as a banner at the bottom", "banner_bottom"),
+        ("tile to banner", "banner_top"),
+        ("compact tile", "compact"),
+        ("banner mode", "banner_top"),
+        ("switch to mini pill mode", "mini_pill"),
+        ("Hey Jarvis, make the tile a pill please.", "pill"),
+    ],
+)
+def test_tile_commands(text, action):
+    assert fast_path(text) == Call("tile", {"action": action})
+
+
+@pytest.mark.parametrize("text", ["close discord", "make it bigger", "show me my playlists", "hide"])
+def test_tile_words_are_needed(text):
+    call = fast_path(text)
+    assert call is None or call.name != "tile"

@@ -24,7 +24,7 @@ def test_definitions_are_valid_and_narrow():
     assert names == [
         "launch_game", "media", "play_playlist", "now_playing", "play_music", "play_my_music",
         "my_listening", "music_volume", "set_volume", "mute", "output",
-        "open_app", "close_app", "assistant", "voice",
+        "open_app", "close_app", "assistant", "voice", "tile",
     ]
     for d in defs:
         schema = d["input_schema"]
@@ -147,3 +147,15 @@ def test_mute_the_music_pauses_spotify_when_music_is_on_spotify():
     box._made["media"] = Media(send=pressed.append)
     assert box.run("mute", {"target": "music", "on": True}).ok
     assert pressed and "Strip[4].Mute" not in mixer.values
+
+
+def test_tile_tool_needs_a_running_tile_and_passes_the_action():
+    b = box()
+    assert not b.run("tile", {"action": "pill"}).ok
+    seen = []
+    b.set_tile(seen.append)
+    assert b.run("tile", {"action": "smaller"}).ok
+    assert seen == ["smaller"]
+    assert not b.run("tile", {"action": "explode"}).ok
+    b.cfg.tile.enabled = False
+    assert "tile" not in [d["name"] for d in b.definitions()]

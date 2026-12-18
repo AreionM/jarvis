@@ -233,7 +233,10 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   to the top or bottom edge, where a dashed outline previews it; drag it away to go back).
   Picked also in the console's Settings, from the right-click menu (direct picks plus **Larger** and
   **Smaller**), by the smaller / larger buttons (tooltips name the form they go to; double-click the
-  header, or press twice, toggles the full tile and back) and by voice ("Jarvis, banner mode").
+  header, or press twice, toggles the full tile and back) and by voice: "banner mode", "tile to compact",
+  "make the tile bigger / smaller" (one form at a time), "show / hide the tile" (also "widget"). These
+  are fast-path rules in `jarvis/router.py` calling the `tile` tool; looser wording goes to Claude, which
+  has the same tool while `[tile] enabled` is on.
 - **Notices:** small pop-ups for what quiet mode didn't say out loud, and
   for errors (in red). They appear when the tile is compact, a banner, a
   pill or a mini pill, never on the full tile (its log already shows them).

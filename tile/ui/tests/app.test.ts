@@ -36,3 +36,34 @@ describe('wantsFor', () => {
     expect(typeof w.levels).toBe('boolean');
   });
 });
+
+describe('tile step events', () => {
+  it('step one form along the ladder, in the tile window only', async () => {
+    vi.resetModules();
+    const sent: unknown[] = [];
+    let busCb: (m: unknown) => void = () => {};
+    (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
+      core: {
+        invoke: vi.fn(async (cmd: string, args?: { name?: string; args?: unknown }) => {
+          if (cmd === 'current_layout') return { layout: 'compact', screen: '', link_up: false };
+          if (args?.name === 'set_layout' || cmd === 'set_layout') sent.push(args);
+          return { ok: true };
+        }),
+      },
+      event: { listen: vi.fn(async (ev: string, cb: (e: { payload: unknown }) => void) => { if (ev === 'bus') busCb = (m) => cb({ payload: m }); return () => {}; }) },
+    };
+    const { App } = await import('../src/app');
+    const app = new App(true);
+    await app.start();
+    busCb({ type: 'event', kind: 'tile', action: 'step', dir: -1 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(JSON.stringify(sent)).toContain('pill');
+    expect(JSON.stringify(sent)).not.toContain('mini_pill');
+    sent.length = 0;
+    const consoleApp = new App(false);
+    await consoleApp.start();
+    busCb({ type: 'event', kind: 'tile', action: 'step', dir: 1 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent).toEqual([]);
+  });
+});

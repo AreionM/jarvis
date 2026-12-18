@@ -20,6 +20,10 @@ log = logging.getLogger(__name__)
 __all__ = ["Result", "ToolError", "Toolbox"]
 
 
+# Desktop tile: show/hide, one size step, or a named form (the layouts in tile/PROTOCOL.md).
+TILE_ACTIONS = ("show", "hide", "larger", "smaller", "full", "compact", "banner_top", "banner_bottom", "pill", "mini_pill")
+
+
 def _schema(props: dict[str, Any]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
@@ -52,6 +56,14 @@ class Toolbox:
         with self._lock:
             for key in keys:
                 self._made.pop(key, None)
+
+    def set_tile(self, control: Callable[[str], None] | None) -> None:
+        """The running tile link's handler for the `tile` tool (None when the tile is off)."""
+        with self._lock:
+            if control is None:
+                self._made.pop("tile", None)
+            else:
+                self._made["tile"] = control
 
     @property
     def steam(self):
@@ -191,6 +203,15 @@ class Toolbox:
 
     def _do_voice(self, action: str, name: str = "") -> Result:
         return self.voice(action, name)
+
+    def _do_tile(self, action: str) -> Result:
+        if action not in TILE_ACTIONS:
+            raise ToolError(f"Unknown tile action {action!r}.")
+        control = self._made.get("tile")  # set by the running tile link (jarvis/tile.py)
+        if control is None:
+            raise ToolError("The tile isn't running.")
+        control(action)
+        return Result.done("OK.")
 
     # -- definitions for Claude --------------------------------------------
 
@@ -359,4 +380,14 @@ class Toolbox:
                 ),
             }
         )
+        if self.cfg.tile.enabled:
+            tools.append(
+                {
+                    "name": "tile",
+                    "description": "Jarvis's desktop tile (also called the widget): show or hide it, make it one "
+                    "size larger or smaller, or switch it to a form: full, compact, banner_top, banner_bottom, "
+                    "pill, mini_pill.",
+                    "input_schema": _schema({"action": {"type": "string", "enum": list(TILE_ACTIONS)}}),
+                }
+            )
         return tools

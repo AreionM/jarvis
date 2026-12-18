@@ -49,7 +49,9 @@ export type BusEvent =
   | (Base & { kind: 'steam' } & SteamInfo)
   | (Base & { kind: 'readout'; cpu_pct: number | null; gpu_c: number | null })
   | (Base & { kind: 'level'; bands: number[] })
-  | (Base & { kind: 'settings'; values: Record<string, unknown> });
+  | (Base & { kind: 'settings'; values: Record<string, unknown> })
+  /** Meant for the shell (show, hide, toggle, layout); `step` (dir -1 or 1) is done by the tile page. */
+  | (Base & { kind: 'tile'; action: string; layout?: Layout; dir?: number });
 
 export type BusMessage = BusEvent | { type: 'welcome'; [k: string]: unknown } | { type: 'response'; [k: string]: unknown };
 
