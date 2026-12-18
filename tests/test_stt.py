@@ -84,3 +84,30 @@ def test_download_refuses_a_bad_checksum(monkeypatch, tmp_path):
         stt.download_parakeet(tmp_path, out=lambda m: None, sha256="0" * 64)
     assert not (tmp_path / stt.PARAKEET_NAME).exists()
     assert not list(tmp_path.glob("*.part"))
+
+
+def test_broken_parakeet_falls_back_to_whisper(monkeypatch):
+    def boom(cfg):
+        raise RuntimeError("bad model")
+
+    monkeypatch.setattr(stt, "parakeet_ready", lambda folder=None: True)
+    monkeypatch.setattr(stt, "ParakeetTranscriber", boom)
+    monkeypatch.setattr(stt, "WhisperTranscriber", lambda cfg: "whisper")
+    said = []
+    assert stt.load_transcriber(SttConfig(), out=said.append) == "whisper" and "didn't load" in said[0]
+
+
+def test_failed_unpack_leaves_no_complete_looking_folder(monkeypatch, tmp_path):
+    import httpx
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:bz2") as tar:  # one model file missing
+        for name in stt.PARAKEET_FILES[:2]:
+            info = tarfile.TarInfo(f"{stt.PARAKEET_NAME}/{name}")
+            info.size = 1
+            tar.addfile(info, io.BytesIO(b"x"))
+    data = buf.getvalue()
+    monkeypatch.setattr(httpx, "stream", lambda *a, **kw: FakeStream(data))
+    with pytest.raises(RuntimeError, match="expected model files"):
+        stt.download_parakeet(tmp_path, out=lambda m: None, sha256=hashlib.sha256(data).hexdigest())
+    assert list(tmp_path.iterdir()) == []

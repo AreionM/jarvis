@@ -96,3 +96,8 @@ def test_casual_phrasings_take_the_fast_path(text, call):
 def test_play_something_specific_is_not_plain_resume():
     assert fast_path("play some Daft Punk") is None
     assert fast_path("just play Discover Weekly") is None
+
+
+def test_start_spotify_is_not_the_play_key():
+    assert fast_path("start spotify") is None
+    assert fast_path("can you start spotify") is None

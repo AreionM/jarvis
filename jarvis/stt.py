@@ -59,7 +59,14 @@ def load_transcriber(cfg: SttConfig, out: Callable[[str], None] | None = None) -
     """The engine [stt] asks for, or Whisper if Parakeet isn't downloaded yet."""
     if cfg.engine == "parakeet":
         if parakeet_ready():
-            return ParakeetTranscriber(cfg)
+            try:
+                return ParakeetTranscriber(cfg)
+            except Exception as e:  # damaged download, missing runtime: Whisper still works
+                log.exception("Parakeet failed to load")
+                msg = f"The fast speech model didn't load ({e}), so Jarvis uses Whisper. Try: uv run jarvis stt download --again"
+                if out:
+                    out(msg)
+                return WhisperTranscriber(cfg)
         msg = "The fast speech model isn't downloaded, so Jarvis uses Whisper. Run: uv run jarvis stt download"
         log.warning(msg)
         if out:
@@ -138,12 +145,14 @@ Transcriber = WhisperTranscriber
 
 
 def download_parakeet(folder: Path = STT_DIR, out: Callable[[str], None] = print,
-                      url: str = PARAKEET_URL, sha256: str = PARAKEET_SHA256) -> Path:
+                      url: str = PARAKEET_URL, sha256: str = PARAKEET_SHA256, again: bool = False) -> Path:
     """Fetch and unpack the Parakeet model into models/stt/. Checks the archive's SHA-256
     and only unpacks the four files Jarvis uses."""
     import httpx
 
     target = folder / PARAKEET_NAME
+    if again and target.exists():
+        shutil.rmtree(target)
     if parakeet_ready(target):
         out(f"Already downloaded: {target}")
         return target
@@ -167,17 +176,26 @@ def download_parakeet(folder: Path = STT_DIR, out: Callable[[str], None] = print
         archive.unlink(missing_ok=True)
         raise RuntimeError("The download didn't match the expected checksum; nothing was installed. Try again.")
     out("Unpacking...")
-    target.mkdir(parents=True, exist_ok=True)
+    # Unpack beside the target and move it into place at the end, so an interrupted unpack
+    # never leaves a folder that looks complete.
+    staging = folder / f"{PARAKEET_NAME}.unpacking"
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
     with tarfile.open(archive, "r:bz2") as tar:
         for member in tar.getmembers():
             name = Path(member.name).name
             if member.isfile() and name in PARAKEET_FILES:
                 src = tar.extractfile(member)
                 assert src is not None
-                with src, (target / name).open("wb") as dst:
+                with src, (staging / name).open("wb") as dst:
                     shutil.copyfileobj(src, dst, 1 << 20)
     archive.unlink(missing_ok=True)
-    if not parakeet_ready(target):
+    if not parakeet_ready(staging):
+        shutil.rmtree(staging)
         raise RuntimeError("The archive didn't contain the expected model files.")
+    if target.exists():
+        shutil.rmtree(target)
+    staging.replace(target)
     out(f"Done: {target}")
     return target

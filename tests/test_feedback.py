@@ -241,3 +241,19 @@ def test_relistens_only_once(loop):
     loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     assert loop.stt.texts == []
     assert loop.speaker.said == ["Didn't catch that."]
+
+
+def test_muting_listening_mid_wake_gives_the_mic_back(loop):
+    loop._early_mute = True
+    loop._mute_mic(True)
+    loop._undo_early_mute()
+    assert loop.mixworker.flush(2)
+    assert loop.mixer.get("Strip[0].Mute") == 0.0 and not loop._early_mute
+
+
+def test_close_puts_mic_and_sound_back(loop):
+    loop.mixworker.duck()
+    loop._mute_mic(True)
+    loop.mixworker.close()
+    assert loop.mixer.get("Strip[0].Mute") == 0.0
+    assert loop.mixer.get("Strip[3].Gain") == 0.0

@@ -106,7 +106,8 @@ def _pause(m):
     return Call("media", {"action": "pause"})
 
 
-@rule(r"(?:resume|unpause|continue|play|start)(?: (?:the |my |some )?(?:music|song|spotify|it|playback|tunes))?|keep playing")
+@rule(r"(?:resume|unpause|continue|play)(?: (?:the |my |some )?(?:music|song|spotify|it|playback|tunes))?"
+      r"|start (?:the |my |some )?(?:music|tunes|playback)|keep playing")
 def _play(m):
     return Call("media", {"action": "play"})
 

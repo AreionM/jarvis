@@ -212,6 +212,7 @@ class SpeechDetector:
 class Recording:
     audio: np.ndarray  # int16, 16 kHz
     status: Status
+    end_silence_s: float = 0.0  # the pause that ended it (DONE only)
 
     @property
     def seconds(self) -> float:
@@ -241,7 +242,8 @@ def record_command(mic: MicStream, vad: SpeechDetector, endpointer: Endpointer,
                 silence_frames = math.ceil(endpointer.silence_needed() / FRAME_S - 1e-6)
                 keep = len(frames) - silence_frames + 2
                 frames = frames[: max(keep, 1)]
-            return Recording(np.concatenate(frames), status)
+            ended = endpointer.silence_needed() if status is Status.DONE else 0.0
+            return Recording(np.concatenate(frames), status, ended)
 
 
 # ---------------------------------------------------------------------------

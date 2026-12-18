@@ -62,6 +62,7 @@ class CommandHandler:
         self.on_thinking = on_thinking
         self._brain_lock = threading.Lock()
         self._warming = False
+        self._warm_failed_at = -1e9
 
     @property
     def brain(self) -> Brain:
@@ -74,18 +75,23 @@ class CommandHandler:
         """Open the connection to Claude in the background, so the next command that needs
         it doesn't pay for setting it up. Skipped if Claude was reached in the last if_idle_s."""
         brain = self._brain
-        if self._warming or (brain is not None and time.monotonic() - getattr(brain, "last_contact", 0.0) < if_idle_s):
+        now = time.monotonic()
+        if self._warming or now - self._warm_failed_at < 300:  # after a failure, try again in 5 min
+            return
+        if brain is not None and now - getattr(brain, "last_contact", 0.0) < if_idle_s:
             return
         self._warming = True
 
         def work() -> None:
+            ok = False
             try:
                 warm = getattr(self.brain, "warm", None)
-                if warm is not None:
-                    warm()
+                ok = warm() if warm is not None else True
             except Exception as e:  # e.g. no key yet
                 log.info("Claude warm-up skipped: %s", e)
             finally:
+                if not ok:
+                    self._warm_failed_at = time.monotonic()
                 self._warming = False
 
         threading.Thread(target=work, name="claude-warm", daemon=True).start()

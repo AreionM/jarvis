@@ -40,7 +40,7 @@ end_silence_s = 0.5
 # While you've said less than short_speech_s seconds, wait short_end_silence_s
 # instead, so a pause right after "Jarvis" (or "play... Helldivers") doesn't cut you off.
 short_speech_s = 0.6
-short_end_silence_s = 0.9
+short_end_silence_s = 0.75
 # Hard cap on one command.
 max_s = 10.0
 

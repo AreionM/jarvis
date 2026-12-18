@@ -72,6 +72,9 @@ class MixerWorker:
         return True
 
     def close(self, timeout: float = 2.0) -> None:
+        """Put sound and mic back, wait briefly for that, then stop the thread."""
+        self.restore()
+        self.mute_mic(False)  # only acts if we muted it
         self.flush(timeout)
         with self._cv:
             self._closed = True

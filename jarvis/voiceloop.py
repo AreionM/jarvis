@@ -169,7 +169,19 @@ class VoiceLoop:
         if not self.speaker.say(text):
             play_chime("fail")
 
+    def _undo_early_mute(self) -> None:
+        """A wake candidate muted the mic but no command followed: give it back."""
+        if self._early_mute:
+            self._early_mute = False
+            self._mute_mic(False)
+
     def _listen(self, mic: MicStream) -> None:
+        try:
+            self._listen_frames(mic)
+        finally:
+            self._undo_early_mute()  # mic lost or stopping mid-decision
+
+    def _listen_frames(self, mic: MicStream) -> None:
         where = mic.device.name if mic.device else "default mic"
         self.out(f"Listening on {where}. Say \"hey Jarvis\", then a command. Ctrl+C to quit.")
         self._idle_state()
@@ -190,13 +202,13 @@ class VoiceLoop:
                 detection = None
             elif self.listening_muted:
                 self.wake.reset()  # drop any half-decided wake from before the mute
+                self._undo_early_mute()
                 continue
             else:
                 detection = self.wake.detect(frame)
                 if detection is None:
-                    if self._early_mute and not self.wake.deciding:  # turned down after all
-                        self._early_mute = False
-                        self._mute_mic(False)
+                    if not self.wake.deciding:  # turned down after all
+                        self._undo_early_mute()
                     continue
             try:
                 with self.busy:
@@ -215,10 +227,10 @@ class VoiceLoop:
             if mic.dropped_frames:
                 log.debug("Dropped %d mic frames so far", mic.dropped_frames)
 
-    def _record(self, mic: MicStream, start_timeout_s: float | None = None, preroll=None):
+    def _record(self, mic: MicStream, start_timeout_s: float | None = None, preroll=None, short_wait: bool = True):
         r = self.cfg.record
         endpointer = Endpointer(FRAME_S, start_timeout_s or r.start_timeout_s, r.end_silence_s, r.max_s,
-                                r.short_speech_s, r.short_end_silence_s)
+                                r.short_speech_s if short_wait else 0.0, r.short_end_silence_s)
         self._mute_mic(True)
         try:
             return record_command(mic, self.vad, endpointer, preroll=preroll)
@@ -257,7 +269,7 @@ class VoiceLoop:
         self.mixworker.restore()
         with sw.stage("stt"):
             text, stt_s = self.stt.transcribe(rec.audio)
-        endpoint_s = self.cfg.record.end_silence_s if rec.status is Status.DONE else 0.0
+        endpoint_s = rec.end_silence_s
         wait_s = stt_s + endpoint_s
         self.out(f"  heard: {text or '(nothing)'}  (transcribe {stt_s:.2f}s, waited ~{wait_s:.2f}s)")
         raw = text
@@ -283,7 +295,10 @@ class VoiceLoop:
             self.out(f"  heard: {raw or '(nothing)'}  (transcribe {more_s:.2f}s)")
         if raw != text:
             wake["heard_raw"] = raw
-        self.mixworker.flush(0.3)  # sound back at its real level before any volume command
+        # Sound back at its real level, and the mic unmute done, before a volume or mute command
+        # (which would otherwise race the queued requests). Normally a few ms.
+        if not self.mixworker.flush(0.3):
+            self.mixworker.flush(2.0)
         outcome = self.handler.process(text)
         for stage, seconds in outcome.timings.items():
             sw.add(stage, seconds)
@@ -355,7 +370,7 @@ class VoiceLoop:
                       text=outcome.reply, sticky=True)
         mic.clear()
         self.mixworker.duck()
-        rec = self._record(mic, start_timeout_s=5.0)
+        rec = self._record(mic, start_timeout_s=5.0, short_wait=False)  # "yes"/"no" are short on purpose
         if self.tile_answer is not None:  # Yes/No clicked on the tile while listening
             answer = "yes" if self.tile_answer else "no"
         else:

@@ -31,7 +31,7 @@ def _stt_command(cfg, args) -> int:
 
     if args.action == "download":
         try:
-            stt.download_parakeet()
+            stt.download_parakeet(again=args.again)
         except Exception as e:
             print(f"Download failed: {e}")
             return 1
@@ -139,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("text", nargs="*", help="download: piper or kokoro; set: a voice or engine; list: elevenlabs or cartesia; test: what to say")
     p = sub.add_parser("stt", help="speech recognition: download the fast Parakeet model, or test it")
     p.add_argument("action", choices=["download", "test", "status"])
+    p.add_argument("--again", action="store_true", help="download: replace a damaged copy")
     p = sub.add_parser("tune", help="suggestions from your command history")
     p.add_argument("what", choices=["wake", "mishears"])
     p = sub.add_parser("do", help="run a typed command as if it were spoken")

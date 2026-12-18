@@ -51,7 +51,7 @@ class RecordConfig:
     # Until this much speech is heard, wait short_end_silence_s instead (a pause right
     # after "Jarvis", or "play... Helldivers", shouldn't end the command).
     short_speech_s: float = 0.6
-    short_end_silence_s: float = 0.9
+    short_end_silence_s: float = 0.75
     max_s: float = 10.0
 
 

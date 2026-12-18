@@ -158,3 +158,19 @@ def test_elevenlabs_stream_error_is_short(monkeypatch):
     monkeypatch.setattr(creds, "get", lambda name: "secret")
     with pytest.raises(TTSError, match="refused"):
         list(ElevenLabsEngine("VID").stream("hi"))
+
+
+def test_cut_off_stream_is_not_cached(tmp_path):
+    eng = StreamingEngine("elevenlabs", "v", fail_at=2)
+    sp, _ = speaker(tmp_path, eng)
+    sp.say("hello")
+    eng.fail_at = None
+    sp.say("hello")
+    assert eng.streams == 2  # streamed again, not the cut-off copy
+
+
+def test_cache_ignores_temp_and_damaged_files(tmp_path):
+    c = VoiceCache(tmp_path)
+    (tmp_path / "abc.24000.123.part").write_bytes(b"half")
+    (tmp_path / "abc.24000.npy").write_bytes(b"not numpy")
+    assert c.get("abc") is None and not (tmp_path / "abc.24000.npy").exists()

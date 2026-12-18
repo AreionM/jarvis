@@ -11,6 +11,7 @@ Speed:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import threading
@@ -64,14 +65,16 @@ class VoiceCache:
         return hashlib.sha1("\x1f".join(str(p) for p in parts).encode()).hexdigest()
 
     def get(self, key: str) -> tuple[np.ndarray, int] | None:
-        for path in self.folder.glob(f"{key}.*.npy"):
+        for path in self.folder.glob(f"{key}.*.npy"):  # finished files only (temp ones end .part)
             try:
                 rate = int(path.name.split(".")[1])
                 audio = np.load(path).astype(np.float32) / 32767.0
                 path.touch()  # recently used
                 return audio, rate
-            except (OSError, ValueError):
-                path.unlink(missing_ok=True)
+            except Exception as e:  # damaged or being replaced: make it again
+                log.debug("Voice cache read failed for %s: %s", path.name, e)
+                with contextlib.suppress(OSError):
+                    path.unlink(missing_ok=True)
         return None
 
     def put(self, key: str, audio: np.ndarray, rate: int) -> None:
@@ -80,9 +83,14 @@ class VoiceCache:
         with self._lock:
             try:
                 self.folder.mkdir(parents=True, exist_ok=True)
-                tmp = self.folder / f"{key}.{rate}.tmp.npy"
-                np.save(tmp, (np.clip(audio, -1, 1) * 32767).astype(np.int16))
-                tmp.replace(self.folder / f"{key}.{rate}.npy")
+                tmp = self.folder / f"{key}.{rate}.{threading.get_ident()}.part"
+                with tmp.open("wb") as f:
+                    np.save(f, (np.clip(audio, -1, 1) * 32767).astype(np.int16))
+                try:
+                    tmp.replace(self.folder / f"{key}.{rate}.npy")
+                finally:
+                    with contextlib.suppress(OSError):
+                        tmp.unlink(missing_ok=True)
                 files = sorted(self.folder.glob("*.npy"), key=lambda p: p.stat().st_mtime)
                 for old in files[: max(0, len(files) - self.max_files)]:
                     old.unlink(missing_ok=True)
@@ -248,12 +256,14 @@ class Speaker:
         chunks: Iterator[np.ndarray] = stream(text)
         player: StreamPlayer | None = None
         got: list[np.ndarray] = []
+        complete = False
         try:
             for chunk in chunks:
                 if player is None:
                     player = self._player(engine.rate)  # type: ignore[attr-defined]
                 got.append(chunk)
                 player.write(chunk * np.float32(self.cfg.volume))
+            complete = True
         except TTSError as e:
             if not got:  # failed before a sound: let the normal path (and fallback) try
                 self._cloud_failed(choice, e)
@@ -265,7 +275,7 @@ class Speaker:
         if not got:
             return None
         self.last_used = choice.label
-        if self._cacheable(text):
+        if complete and self._cacheable(text):  # never keep a reply that was cut off
             assert self.cache is not None
             self.cache.put(self._cache_key(choice, text), np.concatenate(got), engine.rate)  # type: ignore[attr-defined]
         return True
