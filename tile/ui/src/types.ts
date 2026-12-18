@@ -1,0 +1,86 @@
+// Shapes of the messages in tile/PROTOCOL.md. Keep this file and that one in step.
+
+export type JarvisState = 'listening' | 'working' | 'speaking' | 'confirm' | 'muted' | 'asleep' | 'error' | 'stopped';
+/** What the tile shows: a Jarvis state, or "offline" when the link is down or Jarvis stopped. */
+export type ViewState = 'listening' | 'working' | 'speaking' | 'confirm' | 'muted' | 'asleep' | 'offline' | 'error';
+export const VIEW_STATES: ViewState[] = ['listening', 'working', 'speaking', 'confirm', 'muted', 'asleep', 'offline', 'error'];
+
+export type Layout = 'full' | 'compact' | 'banner_top' | 'banner_bottom' | 'pill' | 'mini_pill';
+export const LAYOUTS: Layout[] = ['full', 'compact', 'banner_top', 'banner_bottom', 'pill', 'mini_pill'];
+
+export type NoticeLevel = 'done' | 'spotify' | 'quiet' | 'confirm' | 'steam' | 'error';
+
+export interface NowPlaying {
+  title: string;
+  artist: string;
+  album: string;
+  art_url?: string | null;
+  progress_ms: number;
+  duration_ms: number;
+  is_playing: boolean;
+  /** Proposed addition (see report): Spotify volume 0..100, so the slider can start in the right place. */
+  volume_pct?: number | null;
+}
+
+export interface SteamInfo {
+  game: string | null;
+  app_id?: number | null;
+  started_at?: string | null;
+}
+
+export interface Notice {
+  id: string;
+  level: NoticeLevel;
+  title: string;
+  text?: string;
+  sticky?: boolean;
+  /** ISO time the notice was made; the shell adds it if Jarvis did not. */
+  ts?: string;
+}
+
+// ---- events (Jarvis -> UI) ----
+interface Base { type: 'event'; seq?: number; ts?: string }
+export type BusEvent =
+  | (Base & { kind: 'state'; state: JarvisState; line?: string; prompt?: string; word?: string })
+  | (Base & { kind: 'command'; text: string; route?: string; tool?: string; ok?: boolean; result?: string; seconds?: number })
+  | (Base & { kind: 'reply'; text: string; spoken: boolean })
+  | (Base & { kind: 'notice' } & Notice)
+  | (Base & { kind: 'now_playing' } & (Partial<NowPlaying> & { none?: boolean }))
+  | (Base & { kind: 'steam' } & SteamInfo)
+  | (Base & { kind: 'readout'; cpu_pct: number | null; gpu_c: number | null })
+  | (Base & { kind: 'level'; bands: number[] })
+  | (Base & { kind: 'settings'; values: Record<string, unknown> });
+
+export type BusMessage = BusEvent | { type: 'welcome'; [k: string]: unknown } | { type: 'response'; [k: string]: unknown };
+
+export interface LayoutEvent { layout: Layout; screen?: string; paused: boolean }
+
+// ---- history ----
+export interface HistoryItem {
+  ts: string;
+  text?: string;
+  route?: string;
+  tool?: string;
+  ok?: boolean;
+  result?: string;
+  reply?: string;
+  outcome?: string;
+  spoken?: boolean;
+  seconds?: number;
+}
+export interface HistoryPage { items: HistoryItem[]; more: boolean }
+
+// ---- settings ----
+export type SettingType = 'bool' | 'int' | 'float' | 'choice' | 'text' | 'list' | 'map' | 'hotkey' | 'device';
+export interface SettingItem {
+  key: string;
+  section: string;
+  label: string;
+  help: string;
+  type: SettingType;
+  choices?: Array<string | { value: string; label: string }>;
+  min?: number;
+  max?: number;
+  restart?: boolean;
+}
+export interface SettingsPayload { values: Record<string, unknown>; schema: SettingItem[] }
