@@ -24,6 +24,7 @@ dependencies = [
     "psutil>=5.9",
     "kokoro-onnx>=0.6.1",
     "tomlkit>=0.15.3",
+    "sherpa-onnx>=2.0.4",
 ]
 
 [project.scripts]

@@ -105,7 +105,7 @@ class VoiceLoop:
     def load(self) -> None:
         self.mixworker.recover()  # sound left low by a crash
         self.out("Loading models (the first run downloads the speech model, about 250 MB)...")
-        from .stt import Transcriber
+        from .stt import load_transcriber
 
         self.wake = from_config(self.cfg.wake)
         self.wake.on_candidate = self._on_wake_candidate
@@ -114,7 +114,7 @@ class VoiceLoop:
         if self.cfg.wake.verifier and self.wake.verifier is None:
             self.out("Any voice can wake Jarvis. To make it yours: uv run jarvis wake train")
         self.vad = SpeechDetector(self.cfg.record.vad_threshold)
-        self.stt = Transcriber(self._stt_config())
+        self.stt = load_transcriber(self._stt_config(), out=self.out)
         if not self.speaker.available():
             self.out("No voice ready yet, so replies are chimes. Run: uv run jarvis voice download")
 

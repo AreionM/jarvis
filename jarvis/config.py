@@ -57,7 +57,9 @@ class RecordConfig:
 
 @dataclass
 class SttConfig:
-    model: str = "small.en"
+    # "parakeet" (fast, needs `jarvis stt download`) or "whisper".
+    engine: str = "parakeet"
+    model: str = "small.en"  # the Whisper model
     compute_type: str = "int8"
     cpu_threads: int = 4
     beam_size: int = 1
@@ -65,6 +67,10 @@ class SttConfig:
     # Add installed Steam game names (most recently played first) to the vocabulary.
     add_game_names: bool = True
     max_game_names: int = 30
+
+    def __post_init__(self):
+        if self.engine not in ("parakeet", "whisper"):
+            raise ValueError(f"stt.engine must be parakeet or whisper, not {self.engine!r}")
 
 
 @dataclass

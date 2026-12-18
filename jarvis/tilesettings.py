@@ -188,9 +188,13 @@ SCHEMA: tuple[Item, ...] = (
        "Jarvis stops listening after this long, however much you are still saying.", "float",
        min=3.0, max=30.0, restart=False),
     # --- Speech recognition
-    _i("stt.model", "Speech recognition", "Recognition accuracy",
-       "Bigger models understand you better but take longer. \"small.en\" is a good balance; "
-       "\"base.en\" is faster.", "choice",
+    _i("stt.engine", "Speech recognition", "Speech recognizer",
+       "Parakeet is fast (about a fifth of a second per command). Whisper is the older, slower "
+       "choice. Parakeet needs a one-time download: uv run jarvis stt download.", "choice",
+       choices=("parakeet", "whisper")),
+    _i("stt.model", "Speech recognition", "Whisper model",
+       "Only used when the recognizer is Whisper. Bigger models understand you better but take "
+       "longer. \"small.en\" is a good balance; \"base.en\" is faster.", "choice",
        choices=("tiny.en", "base.en", "small.en", "medium.en")),
     _i("stt.compute_type", "Speech recognition", "Number format",
        "How the recognition model does its sums. Leave this unless you know you need to change it.",

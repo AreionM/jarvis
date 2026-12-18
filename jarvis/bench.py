@@ -129,10 +129,11 @@ def run_bench(cfg: Config, quick: bool = False, out: Callable[[str], None] = pri
     vad = SpeechDetector(cfg.record.vad_threshold)
     stt = None
     if not quick:
-        out("Loading Whisper (the first run downloads it, which makes startup_s look slow once)...")
-        from .stt import Transcriber
+        out("Loading speech recognition (a first Whisper run downloads it, which makes startup_s look slow once)...")
+        from .stt import load_transcriber
 
-        stt = Transcriber(cfg.stt)
+        stt = load_transcriber(cfg.stt, out=out)
+        res.notes.append(f"Speech recognition: {stt.label}.")
     res.values["startup_s"] = time.perf_counter() - t0
 
     frames = _test_frames(150)
@@ -167,7 +168,7 @@ def run_bench(cfg: Config, quick: bool = False, out: Callable[[str], None] = pri
     except Exception as e:  # no voice installed or the cloud is unreachable: not a bench failure
         res.notes.append(f"Reply voice not timed: {e}")
     res.values["ram_mb"] = proc.memory_info().rss / 1e6
-    res.notes.append(f"{psutil.cpu_count()} logical CPUs; Whisper {cfg.stt.model} on {cfg.stt.cpu_threads} threads.")
+    res.notes.append(f"{psutil.cpu_count()} logical CPUs; speech recognition on {cfg.stt.cpu_threads} threads.")
     return res
 
 

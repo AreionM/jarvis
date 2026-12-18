@@ -45,14 +45,17 @@ short_end_silence_s = 0.9
 max_s = 10.0
 
 [stt]
-# Runs on the CPU (faster-whisper can't use AMD GPUs).
-# "base.en" is faster, "small.en" is more accurate.
+# Which speech recognizer: "parakeet" (fast: about 0.2 s per command; download it once
+# with `uv run jarvis stt download`) or "whisper" (about 2 s per command with small.en).
+# If Parakeet isn't downloaded, Jarvis uses Whisper and says so.
+engine = "parakeet"
+# The Whisper model, when Whisper is used. "base.en" is faster, "small.en" more accurate.
 model = "small.en"
 compute_type = "int8"
 # Leave half the Ryzen's cores for games.
 cpu_threads = 4
 beam_size = 1
-# Words Whisper should expect.
+# Words Whisper should expect (Parakeet doesn't use hints; game names are matched loosely).
 vocabulary = ["Jarvis", "Spotify", "Steam", "Voicemeeter", "Discord", "Discover Weekly", "Helldivers"]
 # Also add your installed Steam games (most recently played first). Whisper only
 # reads about 200 words of hints, so keep the number modest.
