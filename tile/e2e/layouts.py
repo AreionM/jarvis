@@ -873,6 +873,77 @@ def case_resources(t: Tile) -> None:
            failures=bad)
 
 
+def case_aero_snap(t: Tile) -> None:
+    """Windows' snapping (Win+Left/Right, dragging against a screen edge, Win+Up/Down) must never take the tile."""
+    bad: list[str] = []
+    mons = W.monitors()
+    i = park(t, "compact")
+    mon = monitor_of(i, mons)
+    # focus the tile (click an empty part of it), then the snap shortcuts
+    gx, gy = header_point(t)
+    W.click(gx, gy)
+    time.sleep(0.4)
+    for combo in (("win", "left"), ("win", "right"), ("win", "up"), ("win", "down")):
+        W.key(*combo)
+        time.sleep(0.7)
+        j = t.info()
+        if (j["x"], j["y"], j["w"], j["h"]) != (i["x"], i["y"], i["w"], i["h"]):
+            bad.append(f"{'+'.join(combo)} changed the tile {(i['x'], i['y'], i['w'], i['h'])} -> {(j['x'], j['y'], j['w'], j['h'])}")
+            i = park(t, "compact")
+            W.click(*header_point(t))
+            time.sleep(0.3)
+    # dragging against the left, right and top screen edges
+    bx, by, bw, bh = mon["bounds"]
+    for name, (tx, ty) in {"left edge": (bx, by + bh // 2), "right edge": (bx + bw - 1, by + bh // 2)}.items():
+        i = park(t, "compact")
+        sx, sy = header_point(t)
+        W.drag(sx, sy, tx, ty, steps=30)
+        time.sleep(0.9)
+        j = t.info()
+        if (j["w"], j["h"]) != (i["w"], i["h"]):
+            bad.append(f"dragging to the {name} resized the tile {i['w']}x{i['h']} -> {j['w']}x{j['h']} (snapped?)")
+        if j["maximized"]:
+            bad.append(f"dragging to the {name} maximized it")
+    record("C10 Aero Snap never takes the tile (Win+arrows, drag against the left/right edge)", not bad, "; ".join(bad) if bad else "ok", failures=bad)
+
+
+def case_quick_click_grip(t: Tile) -> None:
+    """A quick click on a grip, then moving the mouse, must not leave the tile following the cursor."""
+    bad: list[str] = []
+    for handle in ("east", "southeast", "north"):
+        i = park(t, "compact")
+        gx, gy = grip_point(i, handle)
+        for _ in range(5):
+            W.click(gx, gy)  # press and release at once
+            time.sleep(0.05)
+        W.move(gx + 120, gy + 90)
+        time.sleep(0.2)
+        W.move(gx + 200, gy + 150)
+        time.sleep(0.6)
+        j = t.info()
+        if (j["x"], j["y"], j["w"], j["h"]) != (i["x"], i["y"], i["w"], i["h"]):
+            bad.append(f"{handle}: quick clicks then moving changed the tile {(i['w'], i['h'])} -> {(j['w'], j['h'])}")
+            W.click(5, 5)
+    record("R7 a quick click on a grip does not start a resize that follows the mouse", not bad, "; ".join(bad) if bad else "ok", failures=bad)
+
+
+def case_monitor_clamp_free(t: Tile) -> None:
+    """The shell may place the tile at any size: the user-resize limits are not applied to its own set_rect."""
+    bad: list[str] = []
+    for layout in ("full", "pill", "mini_pill", "compact"):
+        park(t, layout)  # sets (and remembers) the preset size for each form
+    t.set_layout("compact", 0.6)
+    # shrink the full tile via the shell and check it reached exactly the preset (no stale limit squashing it)
+    for layout in ("mini_pill", "full", "banner_top", "pill", "full"):
+        t.set_layout(layout, 0.6)
+        j = t.info()
+        mon = monitor_of(j, W.monitors())
+        ew, eh = expected(layout, mon)
+        if abs(j["w"] - ew) > 1 or abs(j["h"] - eh) > 1:
+            bad.append(f"{layout}: {j['w']}x{j['h']}, expected {ew}x{eh}")
+    record("A1 the shell's own placement is not squashed by the user-resize limits", not bad, "; ".join(bad) if bad else "ok", failures=bad)
+
+
 def case_console_clean(t: Tile) -> None:
     t.console()
     record("E19 no JS errors during the run", not t.console_errors, "; ".join(t.console_errors[:3]) if t.console_errors else "no errors", errors=t.console_errors[:20])
@@ -884,6 +955,7 @@ CASES = {
     "drag": case_drag_dock, "headeronly": case_header_only, "flags": case_window_flags,
     "redges": case_resize_edges, "rforms": case_resize_forms, "rwidth": case_resize_width_forms,
     "rsnap": case_resize_snap, "rlimits": case_resize_limits, "rmemory": case_resize_memory, "rbuttons": case_size_buttons,
+    "snap": case_aero_snap, "quickgrip": case_quick_click_grip, "shellsize": case_monitor_clamp_free,
     "resources": case_resources,
     "memory": case_memory, "gonemonitor": case_gone_monitor, "corrupt": case_corrupt_settings,
 }

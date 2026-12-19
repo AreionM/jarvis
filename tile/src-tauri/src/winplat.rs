@@ -18,10 +18,10 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClassNameW, GetCursorPos, GetForegroundWindow, GetShellWindow, GetSystemMetrics,
-        GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, PostMessageW, SetWindowLongPtrW,
-        SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, SM_SWAPBUTTON,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE,
-        WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WM_CANCELMODE,
+        GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, PostMessageW,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+        SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
+        WM_CANCELMODE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     /// Shell windows that cover a monitor without being "full screen".
@@ -127,7 +127,6 @@ mod imp {
         }
     }
 
-
     // -- resizing: limits and snapping -------------------------------------------------
 
     use crate::geometry::{self, Rect};
@@ -135,7 +134,9 @@ mod imp {
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_MENU};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows::Win32::UI::WindowsAndMessaging::{MINMAXINFO, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_NCHITTEST, WM_SIZING};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MINMAXINFO, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_NCHITTEST, WM_SIZING,
+    };
 
     /// True while Windows is in its own move/size loop for the tile (between a press on an edge and the
     /// release). Nothing may reposition the window then: the loop would put its own rectangle back.
@@ -144,6 +145,10 @@ mod imp {
     pub fn in_size_move() -> bool {
         IN_SIZE_MOVE.load(std::sync::atomic::Ordering::SeqCst)
     }
+
+    /// Set by `begin_resize` (the first size query arrives before WM_ENTERSIZEMOVE) and cleared when the
+    /// loop ends: the limits below apply only while this is true.
+    static USER_SIZING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     /// Set when the tile is a docked banner: its size is then fixed (physical px).
     static BANNER_LOCK: Mutex<Option<(u32, u32)>> = Mutex::new(None);
@@ -162,7 +167,14 @@ mod imp {
             if !GetMonitorInfoW(hmon, &mut info).as_bool() {
                 return None;
             }
-            let r = |r: RECT| Rect::new(r.left, r.top, (r.right - r.left) as u32, (r.bottom - r.top) as u32);
+            let r = |r: RECT| {
+                Rect::new(
+                    r.left,
+                    r.top,
+                    (r.right - r.left) as u32,
+                    (r.bottom - r.top) as u32,
+                )
+            };
             Some(Monitor {
                 name: String::new(),
                 bounds: r(info.rcMonitor),
@@ -194,15 +206,22 @@ mod imp {
             }
             WM_EXITSIZEMOVE => {
                 IN_SIZE_MOVE.store(false, std::sync::atomic::Ordering::SeqCst);
+                USER_SIZING.store(false, std::sync::atomic::Ordering::SeqCst);
                 DefSubclassProc(hwnd, msg, wp, lp)
             }
             WM_GETMINMAXINFO => {
                 let r = DefSubclassProc(hwnd, msg, wp, lp);
                 if let (Some(m), true) = (monitor_of(hwnd), lp.0 != 0) {
                     let mmi = &mut *(lp.0 as *mut MINMAXINFO);
+                    // Limits apply to the user's own resizing only. The shell's own set_rect may move the
+                    // tile to another monitor (other size, other scaling) and does its own clamping; a limit
+                    // worked out for the monitor the window is on *now* would squash it.
                     let ((min_w, min_h), (max_w, max_h)) = match lock {
                         Some((w, h)) => ((w, h), (w, h)),
-                        None => geometry::size_limits(&m),
+                        None if USER_SIZING.load(std::sync::atomic::Ordering::SeqCst) => {
+                            geometry::size_limits(&m)
+                        }
+                        None => ((1, 1), (16384, 16384)),
                     };
                     mmi.ptMinTrackSize.x = min_w as i32;
                     mmi.ptMinTrackSize.y = min_h as i32;
@@ -242,8 +261,8 @@ mod imp {
                 let edge = wp.0 as u32;
                 let left = matches!(edge, 1 | 4 | 7);
                 let right = matches!(edge, 2 | 5 | 8);
-                let top = matches!(edge, 3 | 4 | 5);
-                let bottom = matches!(edge, 6 | 7 | 8);
+                let top = matches!(edge, 3..=5);
+                let bottom = matches!(edge, 6..=8);
                 if left {
                     rect.left = rect.right - pw;
                 } else if right {
@@ -285,6 +304,12 @@ mod imp {
         use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
         use windows::Win32::UI::WindowsAndMessaging::WM_SYSCOMMAND;
         unsafe {
+            // A quick click may be over before we get here; Windows would then wait for a release that
+            // already happened and the tile would follow the mouse with no button down.
+            if !matches!(cursor_and_button(), Some((_, Some(true)))) {
+                return;
+            }
+            USER_SIZING.store(true, std::sync::atomic::Ordering::SeqCst);
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
             let lp = ((p.y as i16 as u16 as isize) << 16) | (p.x as i16 as u16 as isize);
@@ -305,17 +330,23 @@ mod imp {
     /// page's own grips, so it is removed; the grips do all the resizing. UI thread only.
     pub fn remove_native_resize_borders(hwnd: HWND) {
         use windows::core::w;
-        use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, FindWindowExW};
+        use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+        use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
         unsafe {
+            let mut after = None;
             while let Ok(child) = FindWindowExW(
                 Some(hwnd),
-                None,
+                after,
                 w!("TAURI_DRAG_RESIZE_BORDERS"),
                 windows::core::PCWSTR::null(),
             ) {
-                if DestroyWindow(child).is_err() {
-                    break;
-                }
+                // Not destroyed: Tauri keeps the handle and keeps positioning it. Hidden, disabled and
+                // see-through to the mouse, it can never be hit.
+                let _ = ShowWindow(child, SW_HIDE);
+                let _ = EnableWindow(child, false);
+                let ex = GetWindowLongPtrW(child, GWL_EXSTYLE);
+                SetWindowLongPtrW(child, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT.0 as isize);
+                after = Some(child);
             }
         }
     }

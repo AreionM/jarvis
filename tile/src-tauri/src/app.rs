@@ -174,8 +174,9 @@ fn emit_layout(app: &AppHandle) {
 fn set_rect(app: &AppHandle, win: &WebviewWindow, r: Rect) {
     let shell = app.state::<Shell>();
     shell.applying.store(true, Ordering::SeqCst);
-    let _ = win.set_size(PhysicalSize::new(r.w, r.h));
+    // Position first: a size worked out for the target monitor then lands on that monitor.
     let _ = win.set_position(PhysicalPosition::new(r.x, r.y));
+    let _ = win.set_size(PhysicalSize::new(r.w, r.h));
     // Moved events for our own change arrive asynchronously.
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -396,7 +397,9 @@ fn finish_resize(app: &AppHandle) {
     }
     let ms = monitors(&win);
     let Some(r) = window_rect(&win) else { return };
-    let Some(i) = monitor_for_rect(&ms, &r) else { return };
+    let Some(i) = monitor_for_rect(&ms, &r) else {
+        return;
+    };
     let m = &ms[i];
     {
         let mut s = lock(&shell.settings);
@@ -703,6 +706,9 @@ struct AppSink {
     /// which is stuck while a native menu or a window drag is open, and the link must keep reading
     /// (and answering pings) meanwhile.
     out: std::sync::mpsc::Sender<(&'static str, Value)>,
+    /// `tile` and `notice` events run one after another, in the order they arrived, on one thread
+    /// (hide, show and layout must not overtake each other).
+    window_events: std::sync::mpsc::Sender<(bool, Value)>,
 }
 
 impl AppSink {
@@ -716,7 +722,24 @@ impl AppSink {
                     let _ = emitter.emit(event, payload);
                 }
             });
-        Self { app, out }
+        let (window_events, wrx) = std::sync::mpsc::channel::<(bool, Value)>();
+        let worker = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("tile-events".into())
+            .spawn(move || {
+                for (is_tile, msg) in wrx {
+                    if is_tile {
+                        on_tile_event(&worker, &msg);
+                    } else {
+                        on_notice(&worker, &msg);
+                    }
+                }
+            });
+        Self {
+            app,
+            out,
+            window_events,
+        }
     }
 }
 
@@ -724,15 +747,12 @@ impl LinkSink for AppSink {
     fn message(&self, msg: &Value) {
         // Things that act on the window go first, so a stuck page can never delay them.
         if msg.get("type").and_then(Value::as_str) == Some("event") {
-            let app = self.app.clone();
             match msg.get("kind").and_then(Value::as_str) {
                 Some("tile") => {
-                    let m = msg.clone();
-                    tauri::async_runtime::spawn_blocking(move || on_tile_event(&app, &m));
+                    let _ = self.window_events.send((true, msg.clone()));
                 }
                 Some("notice") => {
-                    let m = msg.clone();
-                    tauri::async_runtime::spawn_blocking(move || on_notice(&app, &m));
+                    let _ = self.window_events.send((false, msg.clone()));
                 }
                 _ => {}
             }

@@ -376,7 +376,12 @@ pub const MIN_LOGICAL: (f64, f64) = (140.0, 32.0);
 pub const MAX_LOGICAL: (f64, f64) = (900.0, 1600.0);
 
 /// The floating forms, smallest first: a resize steps through them.
-pub const LADDER: [Layout; 4] = [Layout::MiniPill, Layout::Pill, Layout::Compact, Layout::Full];
+pub const LADDER: [Layout; 4] = [
+    Layout::MiniPill,
+    Layout::Pill,
+    Layout::Compact,
+    Layout::Full,
+];
 
 /// Which form a free-sized window (logical px) is, given the form it is now.
 /// A boundary is only crossed once the size is `FORM_HYSTERESIS` past it. A banner counts as compact.
@@ -407,7 +412,11 @@ pub fn form_for(w: f64, h: f64, current: Layout) -> Layout {
             };
             // Coming from a taller form there is no history: use the plain boundary.
             let from_pill_form = matches!(current, Layout::MiniPill | Layout::Pill);
-            let bound = if from_pill_form { bound } else { PILL_WIDTH_BOUND };
+            let bound = if from_pill_form {
+                bound
+            } else {
+                PILL_WIDTH_BOUND
+            };
             if w >= bound {
                 Layout::Pill
             } else {
