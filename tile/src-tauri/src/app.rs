@@ -64,6 +64,11 @@ pub struct Shell {
     /// Set while the shell itself moves/resizes the tile, so those moves
     /// aren't saved as the user's position.
     applying: AtomicBool,
+    /// The tile's window handle (0 until created), kept so a thread that must not wait on the UI
+    /// thread can still dismiss an open right-click menu.
+    main_hwnd: std::sync::atomic::AtomicIsize,
+    /// Counts resize events, so only the last one of a burst saves.
+    resize_gen: std::sync::atomic::AtomicU64,
     notices: Mutex<NoticeState>,
     /// The link starts once the tile page has loaded, so the page gets the
     /// welcome and backlog instead of missing them.
@@ -77,6 +82,8 @@ impl Shell {
     fn new(settings_path: PathBuf) -> Self {
         Self {
             link: Arc::new(Link::new()),
+            main_hwnd: std::sync::atomic::AtomicIsize::new(0),
+            resize_gen: std::sync::atomic::AtomicU64::new(0),
             settings: Mutex::new(TileSettings::load(&settings_path)),
             settings_path,
             paused: AtomicBool::new(false),
@@ -167,8 +174,9 @@ fn emit_layout(app: &AppHandle) {
 fn set_rect(app: &AppHandle, win: &WebviewWindow, r: Rect) {
     let shell = app.state::<Shell>();
     shell.applying.store(true, Ordering::SeqCst);
-    let _ = win.set_size(PhysicalSize::new(r.w, r.h));
+    // Position first: a size worked out for the target monitor then lands on that monitor.
     let _ = win.set_position(PhysicalPosition::new(r.x, r.y));
+    let _ = win.set_size(PhysicalSize::new(r.w, r.h));
     // Moved events for our own change arrive asynchronously.
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -194,6 +202,7 @@ fn remember_position(app: &AppHandle, win: &WebviewWindow) {
 /// current monitors) or wherever it is now. `anchor` keeps a point (the
 /// cursor after undocking) inside the new rect.
 fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Option<(i32, i32)>) {
+    close_open_menu(app);
     let Some(win) = main_window(app) else { return };
     let ms = monitors(&win);
     if ms.is_empty() {
@@ -221,7 +230,13 @@ fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Opti
     let rect = if let Some(edge) = layout.banner_edge() {
         banner_rect(edge, m)
     } else {
-        let (w, h) = layout_size(layout, m);
+        let (w, h) = {
+            let s = lock(&shell.settings);
+            match s.size(layout, &m.name) {
+                Some(sz) => geometry::clamp_size(sz.w, sz.h, m),
+                None => layout_size(layout, m),
+            }
+        };
         let saved = lock(&shell.settings).position(layout).cloned();
         match (anchor, saved) {
             (Some((ax, ay)), _) => {
@@ -238,6 +253,8 @@ fn apply_layout(app: &AppHandle, layout: Layout, on: Option<usize>, anchor: Opti
             },
         }
     };
+    // A right-click menu left open would now be pointing at the old layout.
+    winplat::set_banner_lock(layout.is_banner().then_some((rect.w, rect.h)));
     set_rect(app, &win, rect);
     {
         let mut s = lock(&shell.settings);
@@ -267,7 +284,8 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .decorations(false)
         .transparent(true)
         .shadow(false)
-        .resizable(false)
+        // Resizable from every edge; the limits, the magnetic sizes and the fixed banner are in winplat.
+        .resizable(true)
         .maximizable(false)
         .minimizable(false)
         .skip_taskbar(true)
@@ -288,6 +306,13 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             }
         })
         .build()?;
+    #[cfg(windows)]
+    if let Ok(h) = win.hwnd() {
+        shell.main_hwnd.store(h.0 as isize, Ordering::SeqCst);
+        winplat::make_toolwindow(h);
+        winplat::remove_native_resize_borders(h);
+        winplat::install_sizing(h);
+    }
     let app2 = app.clone();
     win.on_window_event(move |e| match e {
         WindowEvent::CloseRequested { api, .. } => {
@@ -295,6 +320,7 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             api.prevent_close();
             hide_main(&app2);
         }
+        WindowEvent::Resized(size) => on_resized(&app2, *size),
         WindowEvent::Moved(_) => {
             let shell = app2.state::<Shell>();
             if !shell.applying.load(Ordering::SeqCst)
@@ -309,6 +335,91 @@ fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         _ => {}
     });
     Ok(win)
+}
+
+/// The user is resizing the tile (or Windows changed its size): the form follows the size, and the
+/// final size is remembered per form and monitor once it stops changing.
+fn on_resized(app: &AppHandle, size: PhysicalSize<u32>) {
+    let shell = app.state::<Shell>();
+    if shell.applying.load(Ordering::SeqCst) || size.width == 0 || size.height == 0 {
+        return;
+    }
+    let Some(win) = main_window(app) else { return };
+    let current = lock(&shell.settings).layout;
+    if current.is_banner() {
+        return;
+    }
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let form = geometry::form_for(
+        size.width as f64 / scale,
+        size.height as f64 / scale,
+        current,
+    );
+    if form != current {
+        {
+            let mut s = lock(&shell.settings);
+            s.layout = form;
+            s.last_floating = form;
+        }
+        emit_layout(app);
+    }
+    // Save once it has been still for a moment (resizing fires many events).
+    let n = shell.resize_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Wait for a quiet moment AND for Windows' resize loop to end: a pause with the button still
+        // held must not make us move the window, because the loop restores its own rectangle on release.
+        let mut waited = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            if app.state::<Shell>().resize_gen.load(Ordering::SeqCst) != n {
+                return;
+            }
+            if !winplat::in_size_move() || waited > 120 {
+                break;
+            }
+            waited += 1;
+        }
+        let _ = tauri::async_runtime::spawn_blocking(move || finish_resize(&app)).await;
+    });
+}
+
+/// Remember the size the form ended up with, and where the tile is.
+fn finish_resize(app: &AppHandle) {
+    let Some(win) = main_window(app) else { return };
+    let shell = app.state::<Shell>();
+    if shell.applying.load(Ordering::SeqCst) || shell.dragging.load(Ordering::SeqCst) {
+        return;
+    }
+    let layout = lock(&shell.settings).layout;
+    if layout.is_banner() {
+        return;
+    }
+    let ms = monitors(&win);
+    let Some(r) = window_rect(&win) else { return };
+    let Some(i) = monitor_for_rect(&ms, &r) else {
+        return;
+    };
+    let m = &ms[i];
+    {
+        let mut s = lock(&shell.settings);
+        s.save_size(
+            layout,
+            &m.name,
+            geometry::SavedSize {
+                w: (r.w as f64 / m.scale).round(),
+                h: (r.h as f64 / m.scale).round(),
+            },
+        );
+    }
+    // Never leave part of the tile off the screen after a resize (Windows lets a window grow past the edge).
+    let fixed = clamp_into(r, &m.work);
+    if fixed != r {
+        set_rect(app, &win, fixed);
+    }
+    remember_position(app, &win);
+    shell.save();
+    emit_layout(app);
 }
 
 fn show_main(app: &AppHandle) {
@@ -343,7 +454,24 @@ fn show_main(app: &AppHandle) {
     check_pause(app);
 }
 
+/// Dismiss a right-click menu that is open on the tile. The native menu runs its own message loop and
+/// the UI thread does not answer anything else while it is open, so this must come first, before any
+/// call that waits on that thread; it only posts a message. A layout change or hiding the tile must
+/// not leave the menu behind.
+fn close_open_menu(app: &AppHandle) {
+    #[cfg(windows)]
+    {
+        let h = app.state::<Shell>().main_hwnd.load(Ordering::SeqCst);
+        if h != 0 {
+            winplat::cancel_menu(h);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
 fn hide_main(app: &AppHandle) {
+    close_open_menu(app);
     if let Some(win) = main_window(app) {
         if !lock(&app.state::<Shell>().settings).layout.is_banner() {
             remember_position(app, &win);
@@ -567,18 +695,71 @@ fn start_link(app: &AppHandle) -> bool {
     let Some(rx) = lock(&shell.link_rx).take() else {
         return false;
     };
-    let sink: Arc<dyn LinkSink> = Arc::new(AppSink(app.clone()));
+    let sink: Arc<dyn LinkSink> = Arc::new(AppSink::new(app.clone()));
     tauri::async_runtime::spawn(shell.link.clone().run(rx, sink, Backoff::standard()));
     true
 }
 
-struct AppSink(AppHandle);
+struct AppSink {
+    app: AppHandle,
+    /// Events for the page go through a queue and their own thread: `emit` waits for the UI thread,
+    /// which is stuck while a native menu or a window drag is open, and the link must keep reading
+    /// (and answering pings) meanwhile.
+    out: std::sync::mpsc::Sender<(&'static str, Value)>,
+    /// `tile` and `notice` events run one after another, in the order they arrived, on one thread
+    /// (hide, show and layout must not overtake each other).
+    window_events: std::sync::mpsc::Sender<(bool, Value)>,
+}
+
+impl AppSink {
+    fn new(app: AppHandle) -> Self {
+        let (out, rx) = std::sync::mpsc::channel::<(&'static str, Value)>();
+        let emitter = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("tile-emit".into())
+            .spawn(move || {
+                for (event, payload) in rx {
+                    let _ = emitter.emit(event, payload);
+                }
+            });
+        let (window_events, wrx) = std::sync::mpsc::channel::<(bool, Value)>();
+        let worker = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("tile-events".into())
+            .spawn(move || {
+                for (is_tile, msg) in wrx {
+                    if is_tile {
+                        on_tile_event(&worker, &msg);
+                    } else {
+                        on_notice(&worker, &msg);
+                    }
+                }
+            });
+        Self {
+            app,
+            out,
+            window_events,
+        }
+    }
+}
 
 impl LinkSink for AppSink {
     fn message(&self, msg: &Value) {
-        let _ = self.0.emit("bus", msg);
+        // Things that act on the window go first, so a stuck page can never delay them.
+        if msg.get("type").and_then(Value::as_str) == Some("event") {
+            match msg.get("kind").and_then(Value::as_str) {
+                Some("tile") => {
+                    let _ = self.window_events.send((true, msg.clone()));
+                }
+                Some("notice") => {
+                    let _ = self.window_events.send((false, msg.clone()));
+                }
+                _ => {}
+            }
+        }
+        let _ = self.out.send(("bus", msg.clone()));
         {
-            let shell = self.0.state::<Shell>();
+            let shell = self.app.state::<Shell>();
             let mut ring = lock(&shell.backlog);
             match msg.get("type").and_then(Value::as_str) {
                 // Jarvis replays its backlog after welcome: start afresh.
@@ -592,24 +773,10 @@ impl LinkSink for AppSink {
                 _ => {}
             }
         }
-        if msg.get("type").and_then(Value::as_str) == Some("event") {
-            let app = self.0.clone();
-            match msg.get("kind").and_then(Value::as_str) {
-                Some("tile") => {
-                    let m = msg.clone();
-                    tauri::async_runtime::spawn(async move { on_tile_event(&app, &m) });
-                }
-                Some("notice") => {
-                    let m = msg.clone();
-                    tauri::async_runtime::spawn(async move { on_notice(&app, &m) });
-                }
-                _ => {}
-            }
-        }
     }
 
     fn link(&self, up: bool) {
-        let _ = self.0.emit("link", json!({"up": up}));
+        let _ = self.out.send(("link", json!({"up": up})));
     }
 }
 
@@ -663,6 +830,8 @@ async fn drag_session(app: AppHandle) {
     let mut last_cursor: Option<(i32, i32)> = None;
     let mut still_since = Instant::now();
     let mut showing = false;
+    // The outline shown near an edge. Made now (on its own thread) so the first preview is instant.
+    let preview = crate::preview::Preview::start();
     loop {
         tokio::time::sleep(SAMPLE_EVERY).await;
         let (cursor, down) = match winplat::cursor_and_button() {
@@ -675,6 +844,16 @@ async fn drag_session(app: AppHandle) {
         let step = lock(&shell.drag).as_mut().map(|d| d.sample(cursor));
         if let Some(DragStep::Preview(p)) = step {
             showing = p.is_some();
+            if let Some(pv) = &preview {
+                match &p {
+                    Some(d) => {
+                        if let Some(m) = ms.get(d.monitor) {
+                            pv.show(banner_rect(d.edge, m));
+                        }
+                    }
+                    None => pv.hide(),
+                }
+            }
             let screen = p
                 .as_ref()
                 .and_then(|d| ms.get(d.monitor))
@@ -701,6 +880,7 @@ async fn drag_session(app: AppHandle) {
     if showing {
         let _ = app.emit("dock_preview", json!({"edge": null, "screen": null}));
     }
+    drop(preview);
     let tracker = lock(&shell.drag).take();
     let ms = monitors(&win);
     let tile_mon = tile_monitor(&win, &ms);
@@ -750,7 +930,8 @@ fn shell_state(app: AppHandle, shell: tauri::State<'_, Shell>) -> Value {
 #[tauri::command]
 async fn set_layout(app: AppHandle, layout: String) -> Result<(), String> {
     let l = Layout::parse(&layout).ok_or_else(|| format!("Unknown layout: {layout}"))?;
-    apply_layout(&app, l, None, None);
+    // Off the async workers: it waits on the UI thread.
+    let _ = tauri::async_runtime::spawn_blocking(move || apply_layout(&app, l, None, None)).await;
     Ok(())
 }
 
@@ -765,6 +946,36 @@ fn dock_preview(shell: tauri::State<'_, Shell>, edge: Option<String>) -> Result<
     if let Some(d) = lock(&shell.drag).as_mut() {
         d.force(e);
     }
+    Ok(())
+}
+
+/// Press an edge or corner grip: Windows takes over the resize (see `winplat::begin_resize`).
+#[tauri::command]
+fn start_resize(app: AppHandle, edge: String) -> Result<(), String> {
+    // HTLEFT 10, HTRIGHT 11, HTTOP 12, HTTOPLEFT 13, HTTOPRIGHT 14, HTBOTTOM 15, HTBOTTOMLEFT 16, HTBOTTOMRIGHT 17.
+    let ht: u32 = match edge.as_str() {
+        "West" => 10,
+        "East" => 11,
+        "North" => 12,
+        "NorthWest" => 13,
+        "NorthEast" => 14,
+        "South" => 15,
+        "SouthWest" => 16,
+        "SouthEast" => 17,
+        other => return Err(format!("Unknown edge: {other}")),
+    };
+    if lock(&app.state::<Shell>().settings).layout.is_banner() {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        let h = app.state::<Shell>().main_hwnd.load(Ordering::SeqCst);
+        if h != 0 {
+            winplat::begin_resize(h, ht);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = ht;
     Ok(())
 }
 
@@ -941,6 +1152,7 @@ pub fn run() {
             set_layout,
             dock_preview,
             start_drag,
+            start_resize,
             open_console,
             hide_tile,
             quit_tile,
@@ -979,7 +1191,10 @@ pub fn run() {
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
                     tick.tick().await;
-                    check_pause(&h2);
+                    // On the blocking pool: it waits for the UI thread, and a worker stuck there while
+                    // a menu is open would hold up the link's reader (see `AppSink`).
+                    let h3 = h2.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || check_pause(&h3)).await;
                 }
             });
             Ok(())

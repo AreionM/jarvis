@@ -10,7 +10,7 @@ import pytest
 from jarvis.config import load_config
 from jarvis.tile import TileLink
 from jarvis.tilebus import RequestError, TileBus
-from jarvis.tools.base import Result
+from jarvis.tools.base import Result, ToolError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -237,3 +237,63 @@ def test_reply_mode_from_settings_applies_now(link):
     link.loop.toolbox.assistant = type("A", (), {"mode": "smart"})()
     call(link, "set_setting", {"key": "replies.mode", "value": "quiet"})
     assert link.loop.toolbox.assistant.mode == "quiet"
+
+
+def test_tile_tool_sends_window_commands(link, monkeypatch):
+    sent = []
+    monkeypatch.setattr(link.bus, "publish", lambda kind, **d: sent.append((kind, d)))
+    monkeypatch.setattr(TileBus, "connected", property(lambda self: 1))
+    link.control("pill")
+    link.control("smaller")
+    link.control("hide")
+    assert sent == [
+        ("tile", {"action": "layout", "layout": "pill"}),
+        ("tile", {"action": "show"}),
+        ("tile", {"action": "step", "dir": -1}),
+        ("tile", {"action": "hide"}),
+    ]
+
+
+def test_tile_tool_without_a_tile(link, monkeypatch):
+    monkeypatch.setattr(TileBus, "connected", property(lambda self: 0))
+    link.control("hide")  # nothing showing: nothing to do
+    link.cfg.tile.enabled = True
+    link.cfg.tile.exe = str(ROOT / "no-such-tile.exe")
+    with pytest.raises(ToolError):
+        link.control("compact")
+
+
+def test_tile_commands_are_not_replayed_to_a_late_tile():
+    bus = TileBus()
+    bus.publish("tile", action="hide")
+    bus.publish("state", state="listening")
+    assert [e["kind"] for e in bus.recent()] == ["state"]
+    bus.close()
+
+
+def test_link_hands_the_tile_tool_to_the_toolbox(tmp_path):
+    from jarvis.tools import Toolbox
+
+    cfg_path = tmp_path / "config.toml"
+    shutil.copy(ROOT / "config.toml", cfg_path)
+    cfg = load_config(cfg_path)
+    loop = FakeLoop(tmp_path)
+    loop.toolbox = Toolbox(cfg)
+    t = TileLink(cfg, loop, bus=TileBus(), config_path=cfg_path)
+    assert loop.toolbox._made["tile"] == t.control
+    t.close()
+    assert "tile" not in loop.toolbox._made
+
+
+def test_tile_tool_waits_for_a_starting_tile(link, monkeypatch):
+    sent = []
+    up = {"n": 0}
+    monkeypatch.setattr(link.bus, "publish", lambda kind, **d: sent.append((kind, d)))
+    monkeypatch.setattr(TileBus, "connected", property(lambda self: up["n"]))
+    link.proc = SimpleNamespace(poll=lambda: None)  # running, not connected yet
+    link.control("show")
+    assert sent == []
+    up["n"] = 1
+    link._control_when_up("compact", timeout_s=1, settle_s=0)
+    assert sent == [("tile", {"action": "layout", "layout": "compact"})]
+    link.proc = None

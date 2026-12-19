@@ -11,6 +11,7 @@
   --sc: var(--cyan);
 }
 * { box-sizing: border-box; }
+html, body, #root { height: 100%; }
 html, body { margin: 0; background: transparent; overflow: hidden; }
 body { font-family: Rajdhani, system-ui, sans-serif; font-weight: 500; color: var(--red); -webkit-font-smoothing: antialiased; user-select: none; }
 body.mock { background: var(--bg); }
@@ -26,7 +27,13 @@ input, select, textarea { font: inherit; }
 .tile.cut { clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%); }
 .layout-full { --cut: 22px; }
 .layout-compact, .layout-banner_top, .layout-banner_bottom { --cut: 16px; }
-.layout-compact { background: rgba(14, 14, 23, 0.94); }
+.layout-compact { background: rgba(14, 14, 23, 0.94); height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+.layout-compact .viz { flex: 1 1 26px; min-height: 8px; max-height: 120px; }
+.layout-compact .c-song { flex: none; }
+/* Free sizes: nothing may spill out of any form, whatever the window size. */
+.layout-full, .layout-compact, .layout-pill, .layout-mini_pill { min-width: 0; overflow: hidden; }
+@media (max-height: 150px) { .layout-compact .viz { display: none; } }
+@media (max-height: 125px) { .layout-compact .sline { display: none; } }
 .layout-banner_top, .layout-banner_bottom { background: rgba(14, 14, 23, 0.94); height: 96px; display: flex; align-items: stretch; }
 .tile[data-state='listening'] { --sc: #5ef6ff; }
 .tile[data-state='working'] { --sc: #ffe3e0; }
@@ -126,6 +133,9 @@ input[type='range']::-moz-range-thumb { width: 10px; height: 14px; background: v
 /* log */
 .logwrap { padding: 8px 12px 0; position: relative; }
 .logwrap .top { display: flex; font-size: 12px; color: var(--dim); padding: 0 4px 4px; }
+.layout-full { height: 100%; display: flex; flex-direction: column; }
+.layout-full .logwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.layout-full .logbox { flex: 1; height: auto; min-height: 0; }
 .logbox { height: 340px; overflow-y: auto; overflow-x: hidden; position: relative; border-top: 1px solid rgba(247, 80, 73, 0.2); border-bottom: 1px solid rgba(247, 80, 73, 0.2); scrollbar-width: thin; scrollbar-color: var(--red) transparent; contain: strict; }
 .logbox .space { position: relative; width: 100%; }
 .logbox .win { position: absolute; left: 0; right: 0; top: 0; }
@@ -196,8 +206,8 @@ input[type='range']::-moz-range-thumb { width: 10px; height: 14px; background: v
 
 /* pills */
 .layout-pill, .layout-mini_pill { display: flex; align-items: center; background: rgba(14, 14, 23, 0.94); border-left: 3px solid var(--sc); }
-.layout-pill { height: 44px; gap: 10px; padding: 0 6px 0 12px; }
-.layout-mini_pill { height: 36px; gap: 8px; padding: 0 10px; }
+.layout-pill { height: 100%; gap: 10px; padding: 0 6px 0 12px; }
+.layout-mini_pill { height: 100%; gap: 8px; padding: 0 10px; }
 .pword { font-size: 17px; font-weight: 700; text-transform: uppercase; color: var(--sc); white-space: nowrap; }
 .layout-mini_pill .pword { font-size: 15px; }
 .pill-song { font-size: 14px; color: var(--mid); flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -309,3 +319,12 @@ body.notice-page { background: transparent; }
 .devpanel summary { cursor: pointer; font-weight: 700; color: var(--cyan); }
 .devpanel label { display: flex; gap: 6px; align-items: center; margin: 4px 0; } .devpanel select { background: #0e0e17; color: var(--ink); border: 1px solid var(--line); font: inherit; }
 .dp-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; } .dp-row button { border: 1px solid var(--line-soft); padding: 1px 6px; font-size: 12px; }
+
+/* Resize grips (see resize.ts): invisible, on top of everything, 8 px on the edges and 14 px at the corners. */
+.grips { position: fixed; inset: 0; pointer-events: none; z-index: 1000; }
+.grip { position: absolute; pointer-events: auto; }
+.grip.n, .grip.s { left: 14px; right: 14px; height: 8px; }
+.grip.e, .grip.w { top: 14px; bottom: 14px; width: 8px; }
+.grip.n { top: 0; } .grip.s { bottom: 0; } .grip.e { right: 0; } .grip.w { left: 0; }
+.grip.ne, .grip.nw, .grip.se, .grip.sw { width: 14px; height: 14px; }
+.grip.ne { top: 0; right: 0; } .grip.nw { top: 0; left: 0; } .grip.se { bottom: 0; right: 0; } .grip.sw { bottom: 0; left: 0; }

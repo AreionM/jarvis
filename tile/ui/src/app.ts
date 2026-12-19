@@ -1,6 +1,7 @@
 // Wires the bridge (shell or mock) to the store, and owns the timers and the "wants".
 // Nothing runs while the window is hidden or the shell says paused.
 import { getBridge, request, type Bridge } from './bridge';
+import { stepLayout } from './actions';
 import { Store } from './store';
 import { oldestTs, PAGE_SIZE } from './log';
 import type { BusMessage, HistoryPage, Layout, LayoutEvent } from './types';
@@ -38,6 +39,12 @@ export class App {
     b.listen('bus', (msg: BusMessage) => {
       if (msg.type === 'event' && msg.kind === 'level') {
         for (const f of this.levelSubs) f(msg.bands);
+        return;
+      }
+      // "Make the tile bigger": one step along the size ladder from the form shown now. Only live
+      // events, only in the tile window (a backlog replay or the console must not resize it again).
+      if (this.tileMode && msg.type === 'event' && msg.kind === 'tile' && msg.action === 'step') {
+        if (msg.dir === 1 || msg.dir === -1) void stepLayout(this.store.state.layout, msg.dir).catch(() => undefined);
         return;
       }
       this.store.dispatch({ t: 'bus', msg, now: performance.now() });

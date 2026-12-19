@@ -41,8 +41,9 @@ RING_SIZE = 200
 MAX_LINE = 64 * 1024  # bytes; a longer line closes the connection
 MAX_CLIENTS = 4  # the tile, its console, and slack for a reconnect race
 HELLO_TIMEOUT_S = 5.0
-# Events that only matter while they are fresh are not kept for late joiners.
-EPHEMERAL = {"level", "readout", "now_playing"}
+# Events that only matter while they are fresh are not kept for late joiners. `tile` events are
+# commands to the window (hide, layout, step): replayed after a reconnect they would act again.
+EPHEMERAL = {"level", "readout", "now_playing", "tile"}
 # Of those, the latest one of each kind is still sent to a tile that joins.
 LATEST = {"readout", "now_playing"}
 SEND_QUEUE = 500  # messages waiting for a slow tile before it is dropped

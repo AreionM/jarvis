@@ -6,6 +6,7 @@ const COMMANDS: &[&str] = &[
     "set_layout",
     "dock_preview",
     "start_drag",
+    "start_resize",
     "open_console",
     "hide_tile",
     "quit_tile",

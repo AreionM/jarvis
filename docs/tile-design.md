@@ -213,11 +213,30 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   older ones from `logs/commands.jsonl` in pages, on request only. Only the
   visible rows are drawn (a windowed list), so a long history costs nothing
   while idle. Quiet replies get a cyan marker.
-- **Sizes:** full tile (default), compact (no log), pill and mini pill, and
-  a banner docked to the top or bottom edge of a screen. All the same window
-  resized. Picked in Settings > Layout, from the right-click menu, by
-  dragging the tile to a screen edge, by voice ("Jarvis, banner mode") or
-  with Ctrl+Alt+L.
+- **Sizes (v1.3.2): one adaptive tile.** The floating tile is resizable from every edge and corner
+  (8 px invisible grips on the page; the grip press hands the resize to Windows, so it is smooth and
+  uses the real resize cursors). The *form* follows the size:
+
+  | Height (logical px) | Form |
+  | --- | --- |
+  | grows past 450, or shrinks to 430 | full tile / compact (log rows by height) |
+  | grows past 120, or shrinks to 100 | compact / pill forms |
+  | below that | pill (320 wide) or mini pill (narrower than about 220) |
+
+  The 10 px of hysteresis means a boundary never flickers. Inside each form the content is fluid (log
+  rows by height, bars by width, text truncates). Sizes within 12 px of a preset (420 x 800, 320 x 170,
+  320 x 44, 140 x 32) stick to it while resizing; hold Alt to resize freely. The smallest size is the
+  mini pill (140 x 32), the largest 900 x 1600 and never more than the work area minus a 16 px margin.
+  The size is remembered per form and per monitor (`sizes` in `tile-settings.json`, logical px, so a
+  scaling change keeps it) and restored when you switch forms or restart; the tile is always pulled
+  fully back onto the screen when a resize ends. A banner is not resizable (it is docked: drag the tile
+  to the top or bottom edge, where a dashed outline previews it; drag it away to go back).
+  Picked also in the console's Settings, from the right-click menu (direct picks plus **Larger** and
+  **Smaller**), by the smaller / larger buttons (tooltips name the form they go to; double-click the
+  header, or press twice, toggles the full tile and back) and by voice: "banner mode", "tile to compact",
+  "make the tile bigger / smaller" (one form at a time), "show / hide the tile" (also "widget"). These
+  are fast-path rules in `jarvis/router.py` calling the `tile` tool; looser wording goes to Claude, which
+  has the same tool while `[tile] enabled` is on.
 - **Notices:** small pop-ups for what quiet mode didn't say out loud, and
   for errors (in red). They appear when the tile is compact, a banner, a
   pill or a mini pill, never on the full tile (its log already shows them).
