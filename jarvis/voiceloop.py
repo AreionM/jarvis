@@ -34,6 +34,7 @@ from .speech import Speaker, VoiceCache
 from .timing import Stopwatch
 from .tools import Toolbox
 from .wake import Detection, from_config
+from .wakecheck import WakeChecker
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +74,7 @@ class VoiceLoop:
         self.speaker.levels = self._voice_levels
         self._mixworker: MixerWorker | None = None
         self._early_mute = False  # mic muted on a wake candidate that may yet be turned down
+        self.checker: WakeChecker | None = None  # "did you say Jarvis?" after a wake (needs the fast recognizer)
 
     @property
     def mixworker(self) -> MixerWorker:
@@ -89,10 +91,12 @@ class VoiceLoop:
             self.mixworker.mute_mic(on)
 
     def _on_wake_candidate(self, phrase: str) -> None:
-        # The first frame over the threshold: mute now rather than after the peak wait.
+        # The first frame over the threshold: mute now rather than after the peak wait,
+        # unless the word check will confirm it first (a whistle must not mute you).
         if not self.listening_muted:
-            self._early_mute = True
-            self._mute_mic(True)
+            if self.checker is None:
+                self._early_mute = True
+                self._mute_mic(True)
             # While you speak, make sure the line to Claude is open (free, skipped if fresh).
             self.handler.warm_brain(if_idle_s=60.0)
 
@@ -136,10 +140,40 @@ class VoiceLoop:
             self.out("Any voice can wake Jarvis. To make it yours: uv run jarvis wake train")
         self.vad = SpeechDetector(self.cfg.record.vad_threshold)
         self.stt = load_transcriber(self._stt_config(), out=self.out)
+        self.checker = self._build_checker()
         self.handler.warm_brain()  # connect to Claude now, not on the first command
         self.speaker.prewarm()  # common replies made ahead of time, in the background
         if not self.speaker.available():
             self.out("No voice ready yet, so replies are chimes. Run: uv run jarvis voice download")
+
+    def _build_checker(self) -> WakeChecker | None:
+        w = self.cfg.wake
+        if not w.check:
+            return None
+        if getattr(self.stt, "label", "") != "Parakeet":
+            # Whisper takes about 2 s: too slow to run on every wake.
+            self.out("The word check after a wake needs the fast speech model (uv run jarvis stt download).")
+            return None
+        return WakeChecker(self.stt, w.check_window_s, w.check_match)
+
+    def _wake_confirmed(self, detection: Detection) -> bool:
+        """True if Jarvis should act on this wake. With the word check on, the recognizer must
+        hear "Jarvis" in the last moment of audio; otherwise the wake is dropped quietly."""
+        if self.checker is None:
+            return True
+        try:
+            result = self.checker.check()
+        except Exception:  # a broken check must never lock you out
+            log.exception("Wake check failed; letting the wake through")
+            return True
+        if result.passed:
+            self.out(f"  (heard {result.text!r} in {result.seconds:.2f}s)")
+            return True
+        self.out(f"[wake {detection.phrase} {detection.peak:.2f}] ignored: heard {result.text or '(nothing)'!r}")
+        self.commands.write(outcome="wake_rejected", wake_phrase=detection.phrase,
+                            wake_score=round(detection.peak, 3), wake_check=result.text,
+                            wake_check_s=round(result.seconds, 3))
+        return False
 
     def _stt_config(self):
         """The [stt] settings plus installed game names, so Whisper spells them right."""
@@ -224,10 +258,15 @@ class VoiceLoop:
                 self._undo_early_mute()
                 continue
             else:
+                if self.checker is not None:
+                    self.checker.feed(frame)
                 detection = self.wake.detect(frame)
                 if detection is None:
                     if not self.wake.deciding:  # turned down after all
                         self._undo_early_mute()
+                    continue
+                if not self._wake_confirmed(detection):
+                    self.wake.start_cooldown()  # a short quiet spell, so one noise isn't judged twice
                     continue
             try:
                 with self.busy:
@@ -242,6 +281,8 @@ class VoiceLoop:
                 self._mute_mic(False)
                 mic.clear()  # drop audio that queued up while busy (and our own voice)
                 self.wake.start_cooldown()
+                if self.checker is not None:
+                    self.checker.clear()
                 self._idle_state()
             if mic.dropped_frames:
                 log.debug("Dropped %d mic frames so far", mic.dropped_frames)
