@@ -24,6 +24,13 @@ verifier_threshold = 0.5
 # After the wake word first crosses its threshold, Jarvis waits this many 80 ms frames
 # for the score to peak, then decides (and shows the peak, not the first frame).
 peak_frames = 2
+# After a wake, the speech model listens to the last check_window_s seconds and drops the
+# wake (no chime, no mic mute) unless it hears something that sounds like "Jarvis". This
+# stops whistles and noises from waking Jarvis. Costs about 0.15 s. Needs the fast speech
+# model. Turn it off if it misses you too often.
+check = true
+check_window_s = 1.3
+check_match = 0.6
 # Seconds to ignore the wake word after a command, so one "hey jarvis"
 # can't trigger twice.
 cooldown_s = 1.5

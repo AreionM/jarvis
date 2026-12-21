@@ -32,8 +32,17 @@ class WakeConfig:
     verifier_threshold: float = 0.5
     # Frames (80 ms) to wait for the score to peak before deciding.
     peak_frames: int = 2
+    # After a wake, the speech recognizer listens to the last check_window_s seconds and the
+    # wake is dropped (no chime, no mic mute) unless a word sounds like "Jarvis".
+    check: bool = True
+    check_window_s: float = 1.3
+    check_match: float = 0.6
 
     def __post_init__(self) -> None:
+        if not 0.3 <= self.check_window_s <= 3.0:
+            raise ValueError("wake.check_window_s should be 0.3 to 3 seconds")
+        if not 0 < self.check_match <= 1:
+            raise ValueError("wake.check_match must be above 0 and at most 1")
         for name in ("threshold", "bare_threshold"):
             if not 0 < getattr(self, name) < 1:
                 raise ValueError(f"wake.{name} must be between 0 and 1")

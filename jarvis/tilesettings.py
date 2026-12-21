@@ -157,6 +157,10 @@ SCHEMA: tuple[Item, ...] = (
     _i("wake.verifier_threshold", "Wake word", "Voice check strictness",
        "How closely a wake must sound like you. Higher is stricter.", "float", min=0.0, max=0.95,
        advanced=True),
+    _i("wake.check", "Wake word", "Confirm the wake word was spoken",
+       "After a wake, the speech model listens to the last moment and drops the wake unless it "
+       "hears \"Jarvis\". Stops whistles and noises from waking Jarvis or muting your mic, for "
+       "about a tenth of a second more delay.", "bool"),
     _i("wake.peak_frames", "Wake word", "Wake settling time",
        "How many 80 ms steps Jarvis waits for the wake score to peak before it decides.", "int",
        min=0, max=5, advanced=True),

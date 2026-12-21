@@ -19,7 +19,7 @@ GAMES = ["HELLDIVERS™ 2", "Counter-Strike 2", "Hades II"]
 SAMPLES: dict[str, object] = {
     "wake.threshold": 0.4, "wake.bare_jarvis": False, "wake.bare_threshold": 0.7,
     "wake.verifier": True, "wake.verifier_threshold": 0.3, "wake.peak_frames": 3,
-    "wake.cooldown_s": 2.5, "wake.chime": False,
+    "wake.cooldown_s": 2.5, "wake.chime": False, "wake.check": False,
     "audio.input_device": "Some Mic", "record.vad_threshold": 0.6,
     "record.start_timeout_s": 5.0, "record.end_silence_s": 0.8, "record.max_s": 12.0,
     "record.short_end_silence_s": 1.1, "record.short_speech_s": 0.8,

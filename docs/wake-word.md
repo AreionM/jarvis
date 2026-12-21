@@ -59,3 +59,28 @@ windows. `verifier = false` turns it off.
 
 Not covered yet: Discord chatter and game audio as false-wake sources. Record
 those in `clips/other/` later and run `wake bench`.
+
+## The word check after a wake (2026-12-21)
+
+The wake-word model hears a sound shape, so whistles, noises and sound-alike words can
+set it off, and a false wake used to mute your mic at once. Now, after a wake, the
+speech recognizer (Parakeet) listens to the last 1.3 s of audio and the wake is
+dropped, with no chime and no mute, unless a word in it sounds like "Jarvis"
+(`jarvis/wakecheck.py`, `[wake] check`, `check_window_s`, `check_match`). The mic is
+muted only after the check passes; friends may hear about 0.15 s more of the start of
+"hey Jarvis". It is skipped when Whisper is the recognizer (too slow) and for the
+hotkey. Drops are logged as `wake_rejected` with the heard text (`wake_check`).
+
+Measured on the clips in `clips/` (78 wakes fired; window ending at the decision frame):
+
+| | result |
+| --- | --- |
+| time added | about 0.14 s (one Parakeet decode of 1.3 s of audio) |
+| real wakes kept | 65 of 72 (90%) at 1.3 s; 67 of 72 (93%) if it also waits 0.16 s for more audio |
+| the 6 clips that falsely woke | 2 dropped; "Jarvan", "Jarvik" and "hey Travis" still pass (Parakeet hears them as "Jarvis" too) |
+| 142 clips that should not wake, judged at their loudest point | 134 dropped (94%) |
+| 38 synthetic whistles, noise, clicks and hums | all 38 dropped (0 heard as "Jarvis"), though the detector fired on 1 |
+
+Real wakes it loses are mostly bare "Jarvis" that Parakeet hears as "Joe" or "Draws".
+Say it again, or turn it off with `check = false`. Real whistles and game audio are
+not in the clips yet; record some in `clips/other/` and re-check.
