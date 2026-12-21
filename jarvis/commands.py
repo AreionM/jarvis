@@ -117,28 +117,31 @@ class CommandHandler:
         self.log(outcome, **log_fields)
         return outcome
 
-    def process(self, text: str) -> Outcome:
-        """Decide and act, without logging (the voice loop logs after the reply, with its timings)."""
+    def process(self, text: str, claude_only: bool = False) -> Outcome:
+        """Decide and act, without logging (the voice loop logs after the reply, with its timings).
+        claude_only skips the fast path and routines: a follow-up heard without the wake word
+        must not turn chatter into "skip" or "mute"."""
         start = time.perf_counter()
-        outcome = self._handle(text.strip())
+        outcome = self._handle(text.strip(), claude_only)
         outcome.seconds = time.perf_counter() - start
         if outcome.route == "claude" and outcome.reply and outcome.ok:
-            self._recent = [*self._recent, (time.monotonic(), text.strip(), outcome.reply)][-5:]
+            now = time.monotonic()
+            self._recent = [r for r in self._recent if now - r[0] < 300][-4:] + [(now, text.strip(), outcome.reply)]
         return outcome
 
-    def _handle(self, text: str) -> Outcome:
+    def _handle(self, text: str, claude_only: bool = False) -> Outcome:
         if is_empty(text):
             # Chatter ("Yeah.") is almost always a false wake: end with the soft fail chime only.
             reply = "" if only_filler(text) else "Didn't catch that."
             return Outcome(text, "empty", reply=reply, ok=False, news=bool(reply))
 
-        if not self.toolbox.assistant.asleep:
+        if not self.toolbox.assistant.asleep and not claude_only:
             routine = find_routine(text, self.routines)
             if routine is not None:
                 return self._run_routine(Outcome(text, "routine"), routine)
 
-        call = fast_path(text)
-        if call is None and not self.toolbox.assistant.asleep:
+        call = None if claude_only else fast_path(text)
+        if call is None and not self.toolbox.assistant.asleep and not claude_only:
             try:
                 call = exact_intent(text, self.toolbox)
             except Exception as e:  # never let a shortcut break the normal route
@@ -188,7 +191,8 @@ class CommandHandler:
         keep = cfg.memory_s if cfg else 60.0
         recent = [(h, s) for t, h, s in self._recent if time.monotonic() - t < keep][-3:]
         if recent:
-            lines.append("Just now: " + " ".join(f'The user said "{h}" and you replied "{s}".' for h, s in recent))
+            clean = [(h.replace('"', "'"), s.replace('"', "'")) for h, s in recent]
+            lines.append("Just now: " + " ".join(f'The user said "{h}" and you replied "{s}".' for h, s in clean))
         return "\n".join(lines)
 
     @property

@@ -370,3 +370,13 @@ def test_silence_or_chatter_after_an_answer_is_ignored(loop):
     loop.stt = FakeSTT("Yeah.")
     loop._command(FakeMic(), None, followup=True)
     assert loop.speaker.said == [] and not loop._followup_ok
+
+
+def test_follow_up_goes_to_claude_only_and_needs_two_words(loop):
+    loop.handler._brain = Answerer()
+    loop.stt = FakeSTT("skip")
+    loop._command(FakeMic(), None, followup=True)
+    assert loop.speaker.said == [] and loop.chimes == []  # one word: ignored, no skip
+    loop.stt = FakeSTT("skip the song")
+    loop._command(FakeMic(), None, followup=True)
+    assert loop.speaker.said == ["Answer to skip the song"]  # Claude, never the fast path

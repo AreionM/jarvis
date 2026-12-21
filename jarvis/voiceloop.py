@@ -278,7 +278,8 @@ class VoiceLoop:
                     self._followup_ok = False
                     self._command(mic, detection)
                     turns = 0
-                    while self._followup_ok and turns < self.cfg.followup.max_turns and not self.stop.is_set():
+                    while (self._followup_ok and turns < self.cfg.followup.max_turns and not self.stop.is_set()
+                           and not self.listening_muted):
                         turns += 1
                         self._followup_ok = False
                         mic.clear()  # not our own voice
@@ -392,7 +393,10 @@ class VoiceLoop:
         # (which would otherwise race the queued requests). Normally a few ms.
         if not self.mixworker.flush(0.3):
             self.mixworker.flush(2.0)
-        outcome = self.handler.process(text)
+        if followup and len(text.split()) < 2:
+            self.out("  (too short to be a follow-up)\n")
+            return
+        outcome = self.handler.process(text, claude_only=followup)
         for stage, seconds in outcome.timings.items():
             sw.add(stage, seconds)
         # What you actually wait for: end-of-speech silence, transcription, then deciding and acting.
