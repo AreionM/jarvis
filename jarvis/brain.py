@@ -138,7 +138,9 @@ class Brain:
         for block in response.content:
             if block.type == "tool_use":
                 args = block.input if isinstance(block.input, dict) else {}
-                decision.calls.append(Call(block.name, dict(args)))
+                # Only the spoken yes may set `confirmed`, never the model.
+                args = {k: v for k, v in args.items() if k != "confirmed"}
+                decision.calls.append(Call(block.name, args))
             elif block.type == "text" and block.text.strip():
                 texts.append(block.text.strip())
         if not decision.calls:

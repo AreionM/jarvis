@@ -23,6 +23,7 @@ def _setup_logging(verbose: bool) -> None:
         console.setLevel(logging.DEBUG if verbose else logging.WARNING)
         handlers.append(console)
     logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, handlers=handlers)
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per Spotify poll drowned the log
 
 
 
