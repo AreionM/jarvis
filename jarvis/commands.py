@@ -191,8 +191,10 @@ class CommandHandler:
             outcome.news |= result.news
             if result.needs_confirmation:
                 outcome.pending = Call(call.name, {**call.args, "confirmed": True})
-                if not keep_going:
-                    break
+            if not keep_going and not result.ok:
+                break  # a routine stops at the first step that fails
+            if not keep_going and result.needs_confirmation:
+                break
         outcome.timings["tools"] = round(time.perf_counter() - started, 3)
         outcome.reply = " ".join(m if m[-1] in ".?!" else m + "." for m in messages if m)
         return outcome

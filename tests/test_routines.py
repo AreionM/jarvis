@@ -10,8 +10,8 @@ from jarvis.tools.pc import Pc
 
 RAW = {
     "game time": [{"tool": "open_app", "name": "notepad"}, {"tool": "media", "action": "pause"}],
-    "Goodnight": [{"tool": "media", "action": "pause"}, {"tool": "pc", "action": "shutdown"},
-                  {"tool": "media", "action": "play"}],
+    "Goodnight": [{"tool": "media", "action": "pause"}, {"tool": "pc", "action": "shutdown"}],
+    "run tests": [{"tool": "media", "action": "pause"}],
 }
 
 
@@ -26,7 +26,7 @@ def handler(raw=RAW):
 
 
 @pytest.mark.parametrize("text", ["game time", "Game time.", "run game time", "start the game time routine",
-                                  "game time mode", "Switch to my game time please"])
+                                  "game time mode", "Activate my game time please"])
 def test_phrases_find_the_routine(text):
     assert find_routine(text, parse_routines(RAW)).name == "game time"
 
@@ -48,10 +48,18 @@ def test_confirmation_step_stops_the_routine():
     h, _, keys, ran = handler()
     o = h.process("goodnight")
     assert o.pending and o.pending.args == {"action": "shutdown", "confirmed": True}
-    assert len(o.results) == 2 and not ran  # nothing shut down; the last step never ran
+    assert len(o.results) == 2 and not ran  # asked, nothing shut down yet
 
 
 def test_bad_routines_are_plain_errors():
-    for bad in ({"x": []}, {"x": [{"name": "a"}]}, {"x": "open"}):
+    mid = [{"tool": "pc", "action": "shutdown"}, {"tool": "media", "action": "pause"}]
+    for bad in ({"x": []}, {"x": [{"name": "a"}]}, {"x": "open"}, {"x": mid}, {"A b": mid[1:], "a-b": mid[1:]}):
         with pytest.raises(ValueError):
             parse_routines(bad)
+
+
+def test_exact_name_wins_over_prefix_and_failed_step_stops():
+    assert find_routine("run tests", parse_routines(RAW)).name == "run tests"
+    h, opened, keys, _ = handler({"x": [{"tool": "open_app", "name": "nope"}, {"tool": "media", "action": "pause"}]})
+    o = h.process("x")
+    assert not o.ok and len(o.results) == 1 and not keys
