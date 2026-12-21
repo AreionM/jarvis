@@ -271,7 +271,7 @@ body.console-page { background: var(--bg); }
 .tab.on { color: var(--cyan); border-bottom-color: var(--cyan); }
 .tab:hover:not(.on) { color: var(--pale); }
 .cstate { font-size: 12px; font-weight: 700; color: var(--sc, var(--cyan)); }
-.cstate[data-state='listening'] { color: #5ef6ff; } .cstate[data-state='error'] { color: var(--err); } .cstate[data-state='confirm'] { color: var(--gold); } .cstate[data-state='asleep'] { color: var(--violet); } .cstate[data-state='offline'], .cstate[data-state='muted'] { color: #a65a55; }
+.cstate[data-state='listening'], .cstate[data-state='followup'] { color: #5ef6ff; } .cstate[data-state='error'] { color: var(--err); } .cstate[data-state='confirm'] { color: var(--gold); } .cstate[data-state='asleep'] { color: var(--violet); } .cstate[data-state='offline'], .cstate[data-state='muted'] { color: #a65a55; }
 .cbody { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 12px 0; overflow: hidden; }
 .cbody > .logbox { flex: 1; height: auto; border-top: 0; border-bottom: 0; }
 .cbody > .settings { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--red) transparent; padding-bottom: 12px; }

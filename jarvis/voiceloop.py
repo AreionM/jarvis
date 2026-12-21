@@ -290,6 +290,7 @@ class VoiceLoop:
                 log.exception("Command failed")
                 play_chime("fail")
             finally:
+                self._in_followup = False
                 self._early_mute = False
                 self.mixworker.restore()
                 self._mute_mic(False)
@@ -370,7 +371,8 @@ class VoiceLoop:
         with sw.stage("record"):
             rec = self._record(mic, preroll=detection.frames if detection else None,
                                start_timeout_s=self.cfg.followup.window_s if followup else None,
-                               on_speech=(lambda: self._set_state("working")) if followup else None)
+                               on_speech=(lambda: None if self.listening_muted else self._set_state("working"))
+                               if followup else None)
         if rec.status is Status.NO_SPEECH:
             self.out("  (no follow-up)\n" if followup else "  (no command heard)\n")
             if not followup:
