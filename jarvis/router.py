@@ -314,6 +314,15 @@ def _tile_step(m):
 
 
 @rule(
+    rf"(?:dock|put|move|snap|stick|pin|send) {_TILE} (?:to |on |at |over to )?(?:the )?(?P<side>left|right)(?: side| edge)?(?: of the screen)?",
+    rf"{_TILE} (?:to|on|at) (?:the )?(?P<side>left|right)(?: side| edge)?",
+    r"(?:side )?dock (?:to |on )?(?:the )?(?P<side>left|right)(?: side)?",
+)
+def _tile_side(m):
+    return Call("tile", {"action": f"side_{m['side']}"})
+
+
+@rule(
     rf"(?:(?:make|turn|set|switch|change|put|move) )?{_TILE}(?: (?:to|into|in|as))? (?:a |the )?{_FORM}(?: mode| size| form| view)?",
     rf"(?:switch to |go to |use )?(?:the |a )?{_FORM} (?:tile|widget)(?: mode| view)?",
     r"(?:switch to |go to |use )?(?P<form>compact|(?:mini |small |tiny )?pill|(?:top |bottom )?banner) mode",

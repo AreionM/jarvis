@@ -1,6 +1,6 @@
 // A stand-in for the shell and Jarvis, used when the page runs in a plain browser (no window.__TAURI__).
 // Sample content follows the approved mockups. URL parameters (all optional):
-//   ?layout=full|compact|banner_top|banner_bottom|pill|mini_pill  ?state=listening|...|offline|error
+//   ?layout=full|compact|banner_top|banner_bottom|side_left|side_right|pill|mini_pill  ?state=listening|...|offline|error
 //   ?freeze=1   hold the visualizer on one frame (for screenshots)   ?notices=done,spotify,confirm,...
 //   ?paused=1   ?nomusic=1   ?nogame=1   ?quiet=1  (add a quiet reply row)
 import type { Bridge } from './bridge';
@@ -17,7 +17,7 @@ export interface MockCtl {
   command(text: string, quiet?: boolean): void;
   nowPlaying(on: boolean): void;
   game(on: boolean): void;
-  dockPreview: (edge: 'top' | 'bottom' | null) => void;
+  dockPreview: (edge: 'top' | 'bottom' | 'left' | 'right' | null) => void;
   state: () => { view: ViewState; layout: Layout };
 }
 
@@ -146,12 +146,12 @@ export function createMock(): Bridge & { ctl: MockCtl } {
   const doLayout = (l: Layout) => { layout = l; tileVals.layout = l; emit('layout', { layout: l, screen: 'Screen 1', paused }); };
 
   let prevEl: HTMLElement | null = null;
-  const dockPreview = (edge: 'top' | 'bottom' | null) => {
+  const dockPreview = (edge: 'top' | 'bottom' | 'left' | 'right' | null) => {
     prevEl?.remove(); prevEl = null;
     if (!edge) return;
     prevEl = document.createElement('div');
     prevEl.className = `dockprev ${edge}`;
-    prevEl.textContent = 'RELEASE TO DOCK AS BANNER';
+    prevEl.textContent = 'RELEASE TO DOCK';
     document.body.append(prevEl);
   };
 

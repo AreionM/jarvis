@@ -61,16 +61,20 @@ pub enum Layout {
     Compact,
     BannerTop,
     BannerBottom,
+    SideLeft,
+    SideRight,
     Pill,
     MiniPill,
 }
 
 impl Layout {
-    pub const ALL: [Layout; 6] = [
+    pub const ALL: [Layout; 8] = [
         Layout::Full,
         Layout::Compact,
         Layout::BannerTop,
         Layout::BannerBottom,
+        Layout::SideLeft,
+        Layout::SideRight,
         Layout::Pill,
         Layout::MiniPill,
     ];
@@ -81,6 +85,8 @@ impl Layout {
             Layout::Compact => "compact",
             Layout::BannerTop => "banner_top",
             Layout::BannerBottom => "banner_bottom",
+            Layout::SideLeft => "side_left",
+            Layout::SideRight => "side_right",
             Layout::Pill => "pill",
             Layout::MiniPill => "mini_pill",
         }
@@ -96,6 +102,8 @@ impl Layout {
             Layout::Full => (420.0, 800.0),
             Layout::Compact => (320.0, 170.0),
             Layout::BannerTop | Layout::BannerBottom => (1192.0, 96.0),
+            // As tall as the work area allows: layout_size trims it to the screen.
+            Layout::SideLeft | Layout::SideRight => (340.0, 4000.0),
             Layout::Pill => (320.0, 44.0),
             Layout::MiniPill => (140.0, 32.0),
         }
@@ -105,10 +113,13 @@ impl Layout {
         match self {
             Layout::BannerTop => Some(Edge::Top),
             Layout::BannerBottom => Some(Edge::Bottom),
+            Layout::SideLeft => Some(Edge::Left),
+            Layout::SideRight => Some(Edge::Right),
             _ => None,
         }
     }
 
+    /// Docked to a screen edge (a banner along the top or bottom, or a strip down one side).
     pub fn is_banner(&self) -> bool {
         self.banner_edge().is_some()
     }
@@ -119,6 +130,8 @@ impl Layout {
 pub enum Edge {
     Top,
     Bottom,
+    Left,
+    Right,
 }
 
 impl Edge {
@@ -126,6 +139,8 @@ impl Edge {
         match self {
             Edge::Top => Layout::BannerTop,
             Edge::Bottom => Layout::BannerBottom,
+            Edge::Left => Layout::SideLeft,
+            Edge::Right => Layout::SideRight,
         }
     }
 }
@@ -163,10 +178,15 @@ pub fn layout_size(layout: Layout, m: &Monitor) -> (u32, u32) {
 pub fn banner_rect(edge: Edge, m: &Monitor) -> Rect {
     let layout = edge.banner();
     let (w, h) = layout_size(layout, m);
+    match edge {
+        Edge::Left => return Rect::new(m.work.x, m.work.y, w, h),
+        Edge::Right => return Rect::new(m.work.right() - w as i32, m.work.y, w, h),
+        _ => {}
+    }
     let x = m.work.x + (m.work.w.saturating_sub(w) / 2) as i32;
     let y = match edge {
-        Edge::Top => m.work.y,
         Edge::Bottom => m.work.bottom() - h as i32,
+        _ => m.work.y,
     };
     Rect::new(x, y, w, h)
 }
@@ -208,9 +228,15 @@ pub fn find_by_name(monitors: &[Monitor], name: &str) -> Option<usize> {
     monitors.iter().position(|m| m.name == name)
 }
 
-/// While dragging: is the cursor close enough to a top or bottom edge to
-/// dock there? Uses the work area, so the bottom edge is the top of the
+/// While dragging: is the cursor close enough to a screen edge to
+/// dock there (top, bottom, or a side that is not a seam between screens)? Uses the work area, so the bottom edge is the top of the
 /// taskbar (the cursor over the taskbar counts too).
+/// Is there another screen just past this point? A side edge that is a seam between two screens
+/// never docks, so dragging across it cannot dock by accident.
+fn has_neighbour(monitors: &[Monitor], x: i32, y: i32) -> bool {
+    monitors.iter().any(|o| o.bounds.contains(x, y))
+}
+
 pub fn dock_edge(monitors: &[Monitor], cursor: (i32, i32)) -> Option<(usize, Edge)> {
     let i = monitor_at(monitors, cursor.0, cursor.1)?;
     let m = &monitors[i];
@@ -219,6 +245,10 @@ pub fn dock_edge(monitors: &[Monitor], cursor: (i32, i32)) -> Option<(usize, Edg
         Some((i, Edge::Top))
     } else if cursor.1 >= m.work.bottom() - th {
         Some((i, Edge::Bottom))
+    } else if cursor.0 <= m.work.x + th && !has_neighbour(monitors, m.bounds.x - 1, cursor.1) {
+        Some((i, Edge::Left))
+    } else if cursor.0 >= m.work.right() - th && !has_neighbour(monitors, m.bounds.right(), cursor.1) {
+        Some((i, Edge::Right))
     } else {
         None
     }
@@ -560,6 +590,27 @@ pub mod tests {
         assert_eq!(dock_edge(&ms, (3000, 31)), None);
         // Off every monitor.
         assert_eq!(dock_edge(&ms, (-50, 0)), None);
+    }
+
+    #[test]
+    fn side_docking_edges_and_rects() {
+        let ms = two();
+        // Left edge of the first screen, mid-height.
+        assert_eq!(dock_edge(&ms, (3, 700)), Some((0, Edge::Left)));
+        // The seam between the two screens never docks, from either side.
+        let seam = ms[0].bounds.right();
+        assert_eq!(dock_edge(&ms, (seam - 3, 700)), None);
+        assert_eq!(dock_edge(&ms, (seam + 3, 700)), None);
+        assert_eq!(dock_edge(&ms, (25, 700)), None);
+        // Top and bottom still win in a corner.
+        assert_eq!(dock_edge(&ms, (3, 3)), Some((0, Edge::Top)));
+        let left = banner_rect(Edge::Left, &ms[0]);
+        assert_eq!((left.x, left.y, left.h), (ms[0].work.x, ms[0].work.y, ms[0].work.h));
+        let right = banner_rect(Edge::Right, &ms[0]);
+        assert_eq!(right.x + right.w as i32, ms[0].work.right());
+        assert_eq!(right.h, ms[0].work.h);
+        assert!(Layout::SideLeft.is_banner() && Layout::SideRight.is_banner());
+        assert_eq!(Layout::parse("side_right"), Some(Layout::SideRight));
     }
 
     #[test]

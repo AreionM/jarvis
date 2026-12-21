@@ -14,6 +14,8 @@ export function wantsFor(layout: Layout): Wants {
     case 'compact': return { levels: true, now: true, readout: false, ping: false };
     case 'banner_top':
     case 'banner_bottom': return { levels: true, now: true, readout: true, ping: true };
+    case 'side_left':
+    case 'side_right': return { levels: true, now: true, readout: true, ping: true };
     case 'pill': return { levels: false, now: true, readout: false, ping: false };
     case 'mini_pill': return { levels: false, now: false, readout: false, ping: false };
     default: return { levels: true, now: true, readout: true, ping: true }; // an unknown layout: show everything

@@ -21,6 +21,6 @@ export function mountDevPanel(ctl: MockCtl): void {
       btn('command', () => ctl.command(`test ${Date.now() % 1000}`)), btn('quiet reply', () => ctl.command('what is the weather', true)),
       btn('music on', () => ctl.nowPlaying(true)), btn('music off', () => ctl.nowPlaying(false)),
       btn('game on', () => ctl.game(true)), btn('game off', () => ctl.game(false))),
-    h('div', { class: 'dp-row' }, btn('dock top', () => ctl.dockPreview('top')), btn('dock bottom', () => ctl.dockPreview('bottom')), btn('dock off', () => ctl.dockPreview(null))));
+    h('div', { class: 'dp-row' }, btn('dock top', () => ctl.dockPreview('top')), btn('dock bottom', () => ctl.dockPreview('bottom')), btn('dock left', () => ctl.dockPreview('left')), btn('dock right', () => ctl.dockPreview('right')), btn('dock off', () => ctl.dockPreview(null))));
   document.body.append(panel);
 }
