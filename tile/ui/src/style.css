@@ -12,8 +12,8 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
-/* clip, not hidden: a hidden overflow can still be scrolled by focus or scrollIntoView, which would
-   push the top of a fixed-height form (the banner) out of the window. */
+/* The page never scrolls (main.ts also resets any scroll): a scrolled page would push the top of a
+   fixed-height form (the banner) out of the window. */
 html, body { margin: 0; background: transparent; overflow: hidden; overflow: clip; }
 body { font-family: Rajdhani, system-ui, sans-serif; font-weight: 500; color: var(--red); -webkit-font-smoothing: antialiased; user-select: none; }
 body.mock { background: var(--bg); }
