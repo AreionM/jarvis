@@ -66,7 +66,7 @@ const VALUES: Record<string, unknown> = {
   'replies.voice': 'Kokoro', 'hotkeys.mute_listening': '<ctrl>+<alt>+m', 'hotkeys.push_to_talk': '<ctrl>+<alt>+j', 'ducking.depth_db': 10, 'discord.mute_mic_while_listening': true,
   'wake.extra_words': ['jarvis'], apps: { discord: 'Discord.exe', 'notepad++': 'notepad++.exe', spotify: 'Spotify.exe' }, 'games.aliases': { 'hell divers': 'HELLDIVERS 2' },
 };
-const TILE_VALUES: Record<string, unknown> = { layout: 'full', screen: 'Screen 1', alerts_on: 'screen2', pause_when: 'hidden_or_fullscreen', fullscreen_scope: 'same_monitor', always_on_top: true, remember_position: true };
+const TILE_VALUES: Record<string, unknown> = { layout: 'full', screen: 'Screen 1', alerts_on: 'screen2', pause_when: 'never', fullscreen_scope: 'same_monitor', always_on_top: true, remember_position: true };
 
 export function createMock(): Bridge & { ctl: MockCtl } {
   const q = new URLSearchParams(location.search);

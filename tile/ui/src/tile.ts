@@ -108,7 +108,7 @@ function sourceText(s: AppState): string {
 function sourceButton(cls: string, text = '') {
   const label = h('span', { class: 'lbl', text });
   const el = h('button', { class: `${cls} srcbtn`, attrs: { type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'Choose the music source' }, on: { click: () => openSourceMenu(el, storeRef?.store.state.now ?? null) } }, label, h('span', { class: 'chev', text: ' ▾' }));
-  return { el, set: (s: AppState, withTime = '') => { setText(label, sourceText(s) + withTime); } };
+  return { el, set: (s: AppState, withTime = '', short = false) => { setText(label, (short ? (s.now?.source_label || 'MUSIC') : sourceText(s)) + withTime); } };
 }
 
 function stampSource(el: HTMLElement, s: AppState) { el.dataset.source = s.now?.source ?? 'spotify'; }
@@ -307,39 +307,44 @@ const mkBanner: Mk = (app) => {
   };
 };
 
-// A strip down the side of the screen: status, music, game and readout stacked, the visualizer filling the rest.
+// A narrow strip (132 px) against the left or right edge: status, a small visualizer, the song with
+// its controls, the game, and the CPU / GPU readout, stacked.
 const mkSide: Mk = (app) => {
-  const word = h('div', { class: 'word' }); const line = h('div', { class: 'sline' });
-  const status = h('div', { class: 's-cell s-status dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'kicker', text: 'JARVIS // STATUS' }), word, line);
+  const word = h('div', { class: 'word' });
+  const status = h('div', { class: 's-cell s-status dragzone', attrs: { 'data-drag': '' } }, word);
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
-  const viz = new Viz(vizEl, 28);
+  const viz = new Viz(vizEl, 12);
   const a = art('s64', app.bridge.mock);
-  const srcBtn = sourceButton('src'); const src = srcBtn.el; const title = h('div', { class: 'song' }); const artist = h('div', { class: 'sub' });
+  const srcBtn = sourceButton('src'); const title = h('div', { class: 'song' }); const artist = h('div', { class: 'sub' });
   const fill = h('i');
-  const play = h('button', { class: 'btn s40 solid', attrs: { type: 'button' }, on: { click: () => void togglePlay() } }, icon('pause', 12));
-  const song = h('div', { class: 's-cell s-song' }, a.el, h('div', { class: 't' }, src, title, artist, h('div', { class: 'bar' }, fill)), play);
-  const sName = h('div', { class: 'g' }); const sTime = h('div', { class: 't' }); const sKick = h('div', { class: 'kicker' });
-  const steam = h('div', { class: 's-cell s-steam' }, sKick, sName, sTime);
-  const cpu = statCell('cpu', 'CPU'); const gpu = statCell('gpu', 'GPU'); const link = statCell('link', 'LINK');
-  const read = h('div', { class: 's-cell s-read dragzone', attrs: { 'data-drag': '' } }, cpu.el, gpu.el, link.el);
-  const fu = drainBar(); const el = h('div', { class: 'tile layout-side' }, status, h('div', { class: 's-viz', attrs: { 'aria-hidden': 'true' } }, vizEl), fu.el, song, steam, read);
+  const mkCtl = (name: string, label: string, run: () => void) => h('button', { class: 'btn s30', attrs: { type: 'button', 'aria-label': label }, on: { click: run } }, icon(name, 11));
+  const prev = mkCtl('prev', 'Previous', () => void A.media('previous'));
+  const play = h('button', { class: 'btn s30 solid', attrs: { type: 'button' }, on: { click: () => void togglePlay() } }, icon('pause', 11));
+  const next = mkCtl('next', 'Next', () => void A.media('next'));
+  const song = h('div', { class: 's-cell s-song' }, srcBtn.el, h('div', { class: 's-art' }, a.el), title, artist, h('div', { class: 'bar' }, fill), h('div', { class: 's-ctl' }, prev, play, next));
+  const sName = h('div', { class: 'g' }); const sKick = h('div', { class: 'kicker' });
+  const steam = h('div', { class: 's-cell s-steam' }, sKick, sName);
+  const cpu = statCell('cpu', 'CPU'); const gpu = statCell('gpu', 'GPU');
+  const read = h('div', { class: 's-cell s-read dragzone', attrs: { 'data-drag': '' } }, cpu.el, gpu.el);
+  const fu = drainBar();
+  const el = h('div', { class: 'tile layout-side' }, status, h('div', { class: 's-viz', attrs: { 'aria-hidden': 'true' } }, vizEl), fu.el, song, steam, read);
   return {
     el, viz,
     update(s) {
-      const x = statusText(s); setText(word, x.word); setText(line, x.line);
+      const x = statusText(s); setText(word, viewState(s) === 'followup' ? 'Follow-up' : x.word);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
-      fu.update(s); stampSource(el, s); srcBtn.set(s, m.has ? ` ${m.cur}` : '');
+      fu.update(s); stampSource(el, s); srcBtn.set(s, '', true);
       setText(title, m.title); setText(artist, m.artist);
       fill.style.transform = `scaleX(${m.pct.toFixed(3)})`;
-      swapIcon(play, m.playing ? 'pause' : 'play', 12);
+      swapIcon(play, m.playing ? 'pause' : 'play', 11);
       setAttr(play, 'aria-label', m.playing ? 'Pause' : 'Play');
-      play.disabled = !m.has || viewStateOf(s) === 'offline';
+      for (const b of [prev, play, next]) b.disabled = !m.has || viewStateOf(s) === 'offline';
       const sm = steamModel(s);
-      setText(sKick, sm.running ? 'STEAM // RUNNING' : sm.downloading ? 'STEAM // DOWNLOADING' : 'STEAM');
-      setText(sName, sm.running ? sm.game.toUpperCase() : sm.downloading ? sm.dlName.toUpperCase() : 'NO GAME'); setText(sTime, sm.running ? sm.time : sm.downloading ? sm.dlPct : '');
+      setText(sKick, sm.running ? `STEAM ${sm.time}` : sm.downloading ? `DOWNLOAD ${sm.dlPct}` : 'STEAM');
+      setText(sName, sm.running ? sm.game.toUpperCase() : sm.downloading ? sm.dlName.toUpperCase() : 'NO GAME');
       const c = readoutCells(s);
-      cpu.set(c.cpu[0], c.cpu[1]); gpu.set(c.gpu[0], c.gpu[1]); link.set(c.link[0], c.link[1]);
+      cpu.set(c.cpu[0], c.cpu[1]); gpu.set(c.gpu[0], c.gpu[1]);
     },
   };
 };

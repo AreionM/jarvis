@@ -64,3 +64,26 @@ def test_snapshot_never_raises(monkeypatch):
 def test_card_carries_the_thumbnail():
     assert card({**TAB, "art": "data:image/png;base64,AAAA"}, "YouTube")["art_url"] == "data:image/png;base64,AAAA"
     assert card(TAB, "YouTube")["art_url"] is None
+
+
+from jarvis.tools.browsermedia import page_title, reconcile  # noqa: E402
+
+
+def test_page_title_reads_youtube_windows_only():
+    assert page_title("My Viewer Sent Me A Hitman Contract - YouTube - Opera") == "My Viewer Sent Me A Hitman Contract"
+    assert page_title("lofi beats - YouTube Music - Google Chrome") == "lofi beats"
+    assert page_title("Inbox - Gmail - Opera") is None
+    assert page_title("(17) A video - YouTube - Opera") == "A video"
+
+
+def test_reconcile_trusts_the_window_when_the_media_controls_are_stale():
+    stale = {**TAB, "title": "The Quest to land on the Moon (KSP)", "artist": "DougDougDoug", "art": "data:x"}
+    fixed = reconcile(stale, ["Hitman Contract - YouTube - Opera", "Other - Gmail - Opera"])
+    assert fixed["title"] == "Hitman Contract" and fixed["artist"] == "" and fixed["art"] is None
+    # the controls already match a window: leave them
+    assert reconcile(stale, ["The Quest to land on the Moon (KSP) - YouTube - Opera"]) is stale
+    # a paused session is left alone
+    assert reconcile({**stale, "status": 5}, ["Hitman Contract - YouTube - Opera"])["title"] == stale["title"]
+    # no YouTube window, or several different ones: can't tell, leave them
+    assert reconcile(stale, ["Inbox - Gmail - Opera"]) is stale
+    assert reconcile(stale, ["A - YouTube - Opera", "B - YouTube - Opera"]) is stale

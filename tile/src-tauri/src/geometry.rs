@@ -102,8 +102,8 @@ impl Layout {
             Layout::Full => (420.0, 800.0),
             Layout::Compact => (320.0, 170.0),
             Layout::BannerTop | Layout::BannerBottom => (1192.0, 96.0),
-            // As tall as the work area allows: layout_size trims it to the screen.
-            Layout::SideLeft | Layout::SideRight => (340.0, 4000.0),
+            // A narrow strip: 132 wide, 760 tall, trimmed to 60 % of the screen height by layout_size.
+            Layout::SideLeft | Layout::SideRight => (132.0, 760.0),
             Layout::Pill => (320.0, 44.0),
             Layout::MiniPill => (140.0, 32.0),
         }
@@ -145,6 +145,11 @@ impl Edge {
     }
 }
 
+/// A side strip is never taller than this share of the work area.
+pub const SIDE_MAX_HEIGHT: f64 = 0.6;
+/// Where a screen edge is also the seam to the next screen, docking needs the cursor this close
+/// (logical px), so dragging across the seam does not dock by accident.
+pub const SEAM_THRESHOLD: f64 = 6.0;
 /// Margin from screen edges for recovered windows and notices (logical px).
 pub const MARGIN: f64 = 16.0;
 /// How close the cursor must get to a top/bottom edge to offer docking.
@@ -163,7 +168,9 @@ fn px(logical: f64, scale: f64) -> u32 {
 pub fn layout_size(layout: Layout, m: &Monitor) -> (u32, u32) {
     let (w, h) = layout.logical_size();
     let margin = px(MARGIN, m.scale);
-    let (max_w, max_h) = if layout.is_banner() {
+    let (max_w, max_h) = if matches!(layout, Layout::SideLeft | Layout::SideRight) {
+        (m.work.w, (m.work.h as f64 * SIDE_MAX_HEIGHT).round() as u32)
+    } else if layout.is_banner() {
         (m.work.w, m.work.h)
     } else {
         (
@@ -179,8 +186,16 @@ pub fn banner_rect(edge: Edge, m: &Monitor) -> Rect {
     let layout = edge.banner();
     let (w, h) = layout_size(layout, m);
     match edge {
-        Edge::Left => return Rect::new(m.work.x, m.work.y, w, h),
-        Edge::Right => return Rect::new(m.work.right() - w as i32, m.work.y, w, h),
+        // A side strip sits against the edge, centred up and down.
+        Edge::Left | Edge::Right => {
+            let y = m.work.y + (m.work.h.saturating_sub(h) / 2) as i32;
+            let x = if edge == Edge::Left {
+                m.work.x
+            } else {
+                m.work.right() - w as i32
+            };
+            return Rect::new(x, y, w, h);
+        }
         _ => {}
     }
     let x = m.work.x + (m.work.w.saturating_sub(w) / 2) as i32;
@@ -231,10 +246,14 @@ pub fn find_by_name(monitors: &[Monitor], name: &str) -> Option<usize> {
 /// While dragging: is the cursor close enough to a screen edge to
 /// dock there (top, bottom, or a side that is not a seam between screens)? Uses the work area, so the bottom edge is the top of the
 /// taskbar (the cursor over the taskbar counts too).
-/// Is there another screen just past this point? A side edge that is a seam between two screens
-/// never docks, so dragging across it cannot dock by accident.
-fn has_neighbour(monitors: &[Monitor], x: i32, y: i32) -> bool {
-    monitors.iter().any(|o| o.bounds.contains(x, y))
+/// How close to a side edge the cursor must be to dock. A seam to another screen (the edge you drag
+/// across to reach it) needs a much closer cursor, so crossing it does not dock by accident.
+fn side_threshold(monitors: &[Monitor], m: &Monitor, past_x: i32, y: i32, th: i32) -> i32 {
+    if monitors.iter().any(|o| o.bounds.contains(past_x, y)) {
+        (SEAM_THRESHOLD * m.scale).round() as i32
+    } else {
+        th
+    }
 }
 
 pub fn dock_edge(monitors: &[Monitor], cursor: (i32, i32)) -> Option<(usize, Edge)> {
@@ -245,10 +264,10 @@ pub fn dock_edge(monitors: &[Monitor], cursor: (i32, i32)) -> Option<(usize, Edg
         Some((i, Edge::Top))
     } else if cursor.1 >= m.work.bottom() - th {
         Some((i, Edge::Bottom))
-    } else if cursor.0 <= m.work.x + th && !has_neighbour(monitors, m.bounds.x - 1, cursor.1) {
+    } else if cursor.0 <= m.work.x + side_threshold(monitors, m, m.bounds.x - 1, cursor.1, th) {
         Some((i, Edge::Left))
-    } else if cursor.0 >= m.work.right() - th
-        && !has_neighbour(monitors, m.bounds.right(), cursor.1)
+    } else if cursor.0
+        >= m.work.right() - side_threshold(monitors, m, m.bounds.right(), cursor.1, th)
     {
         Some((i, Edge::Right))
     } else {
@@ -385,13 +404,17 @@ pub fn recover_if_offscreen(r: &Rect, corner: Corner, monitors: &[Monitor]) -> O
     Some(corner_rect(corner, r.w, r.h, p))
 }
 
-/// Where notices go: top-right of the work area, just inside a side strip docked on the right
-/// (`right_inset` is that strip's width in pixels, 0 when there is none).
-pub fn notice_rect(m: &Monitor, logical: (f64, f64), right_inset: u32) -> Rect {
-    let w = px(logical.0, m.scale).min(m.work.w.saturating_sub(right_inset).max(1));
+/// Where notices go: top-right of the work area, moved left of `avoid` (a side strip docked on the
+/// right) when they would overlap it.
+pub fn notice_rect(m: &Monitor, logical: (f64, f64), avoid: Option<Rect>) -> Rect {
+    let w = px(logical.0, m.scale).min(m.work.w);
     let h = px(logical.1, m.scale).min(m.work.h);
     let mut r = corner_rect(Corner::TopRight, w, h, m);
-    r.x -= right_inset as i32;
+    if let Some(a) = avoid {
+        if a.intersection(&r).is_some() {
+            r.x = (a.x - r.w as i32).max(m.work.x);
+        }
+    }
     r
 }
 
@@ -602,21 +625,28 @@ pub mod tests {
         let ms = two();
         // Left edge of the first screen, mid-height.
         assert_eq!(dock_edge(&ms, (3, 700)), Some((0, Edge::Left)));
-        // The seam between the two screens never docks, from either side.
-        let seam = ms[0].bounds.right();
-        assert_eq!(dock_edge(&ms, (seam - 3, 700)), None);
-        assert_eq!(dock_edge(&ms, (seam + 3, 700)), None);
         assert_eq!(dock_edge(&ms, (25, 700)), None);
+        // The seam between the two screens docks only at the very edge (6 px), from either side.
+        let seam = ms[0].bounds.right();
+        assert_eq!(dock_edge(&ms, (seam - 3, 700)), Some((0, Edge::Right)));
+        assert_eq!(dock_edge(&ms, (seam - 10, 700)), None);
+        assert_eq!(dock_edge(&ms, (seam + 3, 700)), Some((1, Edge::Left)));
+        assert_eq!(dock_edge(&ms, (seam + 10, 700)), None);
         // Top and bottom still win in a corner.
         assert_eq!(dock_edge(&ms, (3, 3)), Some((0, Edge::Top)));
+        // A narrow strip, centred up and down, against the edge.
         let left = banner_rect(Edge::Left, &ms[0]);
-        assert_eq!(
-            (left.x, left.y, left.h),
-            (ms[0].work.x, ms[0].work.y, ms[0].work.h)
-        );
+        assert_eq!((left.x, left.w), (ms[0].work.x, 132));
+        assert_eq!(left.h, 760);
+        assert_eq!(left.y, ms[0].work.y + ((ms[0].work.h - 760) / 2) as i32);
         let right = banner_rect(Edge::Right, &ms[0]);
         assert_eq!(right.x + right.w as i32, ms[0].work.right());
-        assert_eq!(right.h, ms[0].work.h);
+        // On a short screen it is cut to 60 % of the height.
+        let short = mon("short", 0, 0, 1920, 900, 1.0, true);
+        assert_eq!(
+            banner_rect(Edge::Right, &short).h,
+            (short.work.h as f64 * 0.6).round() as u32
+        );
         assert!(Layout::SideLeft.is_banner() && Layout::SideRight.is_banner());
         assert_eq!(Layout::parse("side_right"), Some(Layout::SideRight));
     }
@@ -737,14 +767,26 @@ pub mod tests {
             clamp_into(Rect::new(-50, -50, 100, 100), &ms[0].work),
             Rect::new(0, 0, 100, 100)
         );
-        let n = notice_rect(&ms[1], (360.0, 400.0), 0);
+        let n = notice_rect(&ms[1], (360.0, 400.0), None);
         assert_eq!((n.w, n.h), (450, 500));
         assert_eq!(n.right(), ms[1].work.right() - 20);
         assert_eq!(n.y, 20);
-        // Beside a right-hand strip (425 px wide here) the notice sits just inside it.
-        let beside = notice_rect(&ms[1], (360.0, 400.0), 425);
-        assert_eq!(beside.right(), ms[1].work.right() - 20 - 425);
+        // Beside a right-hand strip that reaches the notice, it moves left of it.
+        let strip = banner_rect(Edge::Right, &ms[1]);
+        let beside = notice_rect(
+            &ms[1],
+            (360.0, 400.0),
+            Some(Rect::new(strip.x, 0, strip.w, 1000)),
+        );
+        assert_eq!(beside.right(), strip.x);
         assert_eq!(beside.y, 20);
+        // A strip that is clear of the notice leaves it where it was.
+        let clear = notice_rect(
+            &ms[1],
+            (360.0, 400.0),
+            Some(Rect::new(strip.x, 900, strip.w, 100)),
+        );
+        assert_eq!(clear, n);
     }
 
     #[test]

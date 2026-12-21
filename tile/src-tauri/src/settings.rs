@@ -21,9 +21,9 @@ pub enum AlertsOn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PauseWhen {
+    #[default]
     Never,
     Hidden,
-    #[default]
     HiddenOrFullscreen,
 }
 
@@ -269,7 +269,7 @@ mod tests {
         for k in KEYS {
             assert!(v.get(k).is_some(), "{k}");
         }
-        assert_eq!(v["pause_when"], "hidden_or_fullscreen");
+        assert_eq!(v["pause_when"], "never");
         assert_eq!(v["alerts_on"], "screen2");
     }
 

@@ -594,13 +594,10 @@ fn on_notice(app: &AppHandle, msg: &Value) {
     let Some(m) = target.and_then(|i| ms.get(i)) else {
         return;
     };
-    // A strip docked down the right edge of this screen: the notice sits just inside it.
-    let inset = if layout == Layout::SideRight && target.is_some() && target == tile_mon {
-        layout_size(layout, m).0
-    } else {
-        0
-    };
-    let r = geometry::notice_rect(m, NOTICE_SIZE, inset);
+    // A strip docked on the right edge of this screen: the notice moves left of it if they would overlap.
+    let avoid = (layout == Layout::SideRight && target.is_some() && target == tile_mon)
+        .then(|| banner_rect(Edge::Right, m));
+    let r = geometry::notice_rect(m, NOTICE_SIZE, avoid);
     let built = WebviewWindowBuilder::new(app, NOTICE, WebviewUrl::App("notice.html".into()))
         .title("Jarvis notice")
         .decorations(false)
