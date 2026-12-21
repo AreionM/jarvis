@@ -154,6 +154,23 @@ class MusicConfig:
 
 
 @dataclass
+class FollowupConfig:
+    # After Jarvis answers a question out loud, listen for a follow-up without the wake word.
+    enabled: bool = True
+    # How long to wait for you to start talking, and how many follow-ups in a row.
+    window_s: float = 6.0
+    max_turns: int = 3
+    # How long the last few exchanges stay in Claude's context.
+    memory_s: float = 60.0
+
+    def __post_init__(self) -> None:
+        if not 1.0 <= self.window_s <= 15.0:
+            raise ValueError("followup.window_s should be 1 to 15 seconds")
+        if not 1 <= self.max_turns <= 10:
+            raise ValueError("followup.max_turns should be 1 to 10")
+
+
+@dataclass
 class DiscordConfig:
     mute_mic_while_listening: bool = False
 
@@ -193,6 +210,7 @@ class Config:
     pc: PcConfig = field(default_factory=PcConfig)
     routines: dict[str, Any] = field(default_factory=dict)
     music: MusicConfig = field(default_factory=MusicConfig)
+    followup: FollowupConfig = field(default_factory=FollowupConfig)
 
 
 def _build(cls, data: dict[str, Any] | None):
@@ -204,7 +222,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music", "followup"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -241,4 +259,5 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         pc=_build(PcConfig, raw.get("pc")),
         routines=raw.get("routines", {}),
         music=_build(MusicConfig, raw.get("music")),
+        followup=_build(FollowupConfig, raw.get("followup")),
     )
