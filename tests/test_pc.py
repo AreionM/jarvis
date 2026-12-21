@@ -94,3 +94,40 @@ def test_temp_speaks_and_explains_when_monitor_is_off():
 def test_fast_path(text, action):
     c = fast_path(text)
     assert c and c.name == "pc" and c.args == {"action": action}
+
+
+def fake_hwinfo():
+    import struct
+
+    def s(text, n):
+        return text.encode().ljust(n, b"\0")
+
+    hdr_size = 44
+    sensors = [s("", 8) + s("CPU [#0]: AMD Ryzen 7 5700X", 128) + s("", 128),
+               s("", 8) + s("GPU [#1]: AMD Radeon RX 9060 XT", 128) + s("", 128)]
+    sz = len(sensors[0])
+    reads = [(1, 0, 1, "CPU (Tctl/Tdie)", 61.5), (1, 1, 2, "GPU Hot Spot Temperature", 70.0),
+             (1, 1, 3, "GPU Temperature", 57.0), (3, 1, 4, "GPU Clock", 2400.0)]
+    r_off = hdr_size + sz * 2
+    rsz = struct.calcsize("<III128s128s16sdddd")
+    buf = struct.pack("<4sIIqIIIIII", b"HWiS", 2, 1, 0, hdr_size, sz, 2, r_off, rsz, len(reads)) + b"".join(sensors)
+    for kind, sensor, rid, label, val in reads:
+        unit = "°C".encode() if kind == 1 else b"MHz"
+        buf += struct.pack("<III128s128s16sdddd", kind, sensor, rid, s(label, 128), s(label, 128),
+                           unit.ljust(16, b"\0"), val, val, val, val)
+    return buf
+
+
+def test_hwinfo_shared_memory_fallback():
+    import httpx
+
+    class Down:
+        def get(self, url):
+            raise httpx.ConnectError("no")
+
+    p, _ = pc(http=Down(), hwinfo=fake_hwinfo)
+    assert p("gpu_temp").message == "The GPU is at 57 degrees."
+    assert p("cpu_temp").message == "The CPU is at 62 degrees."
+    bad, _ = pc(http=Down(), hwinfo=lambda: (_ for _ in ()).throw(OSError("off")))
+    with pytest.raises(ToolError, match="Shared Memory"):
+        bad("gpu_temp")
