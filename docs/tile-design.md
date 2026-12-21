@@ -313,15 +313,22 @@ The mockup canvas has a page "v1.4 and next" with four boards: side docking, the
 follows Spotify or the browser, v1.4 on the tile, and follow-up listening. Each item there is tagged built, in review or
 planned. Every change that touches the tile updates the canvas and this section.
 
-- **Side docking (built, PR 48).** Layouts `side_left` and `side_right`: a full-height strip, 340 px
-  wide, flush with the work-area edge. It stacks status, the visualizer (fills the free height), the
-  song card, Steam and the CPU / GPU / link readout. Dock by dragging to a side edge (24 px zone; in a
-  corner top and bottom win; the seam between two screens never docks, so moving a window across
-  monitors can't dock it by accident), from the right-click menu, the Layout setting, or by voice
-  ("dock the tile on the left / right"). Under 560 px tall the Steam cell hides, under 420 px the
-  visualizer too. Smaller / Larger from a side dock go to pill / compact. Notices pop up just inside
-  the strip at its top (PR 51). Undocking floats it in its previous form; the right-click menu has
-  Dock left / Dock right.
+- **Side docking (built, PR 48; made slim in PR 62).** Layouts `side_left` and `side_right`. After
+  Aaron's first real test the 340 px full-height block became a slim strip: 132 px wide, at most
+  760 px tall and never more than 60% of the work-area height, centred up and down, flush with the
+  edge, on a solid background. Top to bottom: the state word (19 px; FOLLOW-UP with its drain bar
+  during a follow-up), a small visualizer that fills spare height, the source label ("YOUTUBE ▾", no
+  app name) that opens the same source menu as the full tile, 64 px art, a two-line title, the
+  channel or artist, progress, 30 px previous / play-pause / next, the game row ("STEAM 1 H 12 M"
+  and the name, or "DOWNLOAD 43%"), then CPU % and GPU °C. Under 520 px tall the visualizer hides,
+  under 420 px the game row too. Dock by dragging to a side edge (within 24 px; within 6 px when the
+  edge borders another screen, so crossing to the next screen doesn't dock by accident; in a corner
+  top and bottom win), from the right-click menu (Dock left / Dock right), the Layout setting, or by
+  voice ("dock the tile on the left / right"). Smaller / Larger from a side dock go to pill /
+  compact; undocking floats it in its previous form. Notices pop up as usual and move left of a
+  right-hand strip only when they would overlap it.
+- **Window look (PR 62).** Tile windows are 98% opaque; the banner and the side strip are solid.
+  The banner's status and visualizer cells shrink first so the song title keeps its room (PR 61).
 - **Music card follows what played last (built, PR 50).** The song card shows the source that most
   recently started playing: Spotify, or a browser video (YouTube in Chrome, Edge or Firefox) read
   through Windows' media controls (GSMTC). Show and control only, no YouTube search.
@@ -334,6 +341,9 @@ planned. Every change that touches the tile updates the canvas and this section.
     for a volume slider. Volume is Spotify's own for Spotify, and the browser's session volume in the
     Windows mixer for a browser (Windows media controls have no volume), so for a browser the slider
     only appears while it is making sound. The page's own player is never touched.
+  - For a browser the art is the tab's thumbnail (YouTube's video image, PR 60). When the browser's
+    media controls keep the title of another queue item, the card uses the playing window's title
+    instead and drops the channel and art (seen in Opera, PR 62).
   - Clicks and voice (pause, skip, previous, volume) act on the shown source. Spotify-only commands
     (playlists, "like this song", the sleep timer) always go to Spotify. "Switch to YouTube" / "show
     Spotify" pick a source; "what's playing" names it.
