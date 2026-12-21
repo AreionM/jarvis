@@ -14,6 +14,7 @@ from .brain import Brain, BrainError
 from .commandlog import CommandLog
 from .offline import exact_intent, local_intent
 from .router import Call, clean, fast_path
+from .routines import Routine, find_routine, parse_routines
 from .tools import Result, Toolbox
 
 log = logging.getLogger(__name__)
@@ -127,6 +128,11 @@ class CommandHandler:
             reply = "" if only_filler(text) else "Didn't catch that."
             return Outcome(text, "empty", reply=reply, ok=False, news=bool(reply))
 
+        if not self.toolbox.assistant.asleep:
+            routine = find_routine(text, self.routines)
+            if routine is not None:
+                return self._run_routine(Outcome(text, "routine"), routine)
+
         call = fast_path(text)
         if call is None and not self.toolbox.assistant.asleep:
             try:
@@ -163,7 +169,18 @@ class CommandHandler:
             return outcome
         return self._run(outcome, decision.calls)
 
-    def _run(self, outcome: Outcome, calls: list[Call]) -> Outcome:
+    @property
+    def routines(self) -> dict[str, Routine]:
+        cached = getattr(self, "_routines", None)
+        if cached is None:
+            cached = self._routines = parse_routines(self.toolbox.cfg.routines)
+        return cached
+
+    def _run_routine(self, outcome: Outcome, routine: Routine) -> Outcome:
+        """Run the steps in order; a step that needs a spoken yes stops the routine there."""
+        return self._run(outcome, list(routine.steps), keep_going=False)
+
+    def _run(self, outcome: Outcome, calls: list[Call], keep_going: bool = True) -> Outcome:
         messages = []
         started = time.perf_counter()
         for call in calls:
@@ -174,6 +191,10 @@ class CommandHandler:
             outcome.news |= result.news
             if result.needs_confirmation:
                 outcome.pending = Call(call.name, {**call.args, "confirmed": True})
+            if not keep_going and not result.ok:
+                break  # a routine stops at the first step that fails
+            if not keep_going and result.needs_confirmation:
+                break
         outcome.timings["tools"] = round(time.perf_counter() - started, 3)
         outcome.reply = " ".join(m if m[-1] in ".?!" else m + "." for m in messages if m)
         return outcome

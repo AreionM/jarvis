@@ -183,6 +183,7 @@ class Config:
     steam: dict[str, Any] = field(default_factory=dict)
     tile: TileConfig = field(default_factory=TileConfig)
     pc: PcConfig = field(default_factory=PcConfig)
+    routines: dict[str, Any] = field(default_factory=dict)
 
 
 def _build(cls, data: dict[str, Any] | None):
@@ -194,7 +195,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -210,6 +211,9 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
 
     check_channels(dict(raw.get("voicemeeter", {})))
     parse_apps(raw.get("apps", {}))
+    from .routines import parse_routines
+
+    parse_routines(raw.get("routines", {}))
     return Config(
         audio=_build(AudioConfig, raw.get("audio")),
         wake=_build(WakeConfig, raw.get("wake")),
@@ -226,4 +230,5 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         steam=raw.get("steam", {}),
         tile=_build(TileConfig, raw.get("tile")),
         pc=_build(PcConfig, raw.get("pc")),
+        routines=raw.get("routines", {}),
     )
