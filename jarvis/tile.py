@@ -199,10 +199,11 @@ class TileLink:
 
     # -- events to the tile -----------------------------------------------------
 
-    def on_state(self, state: str) -> None:
+    def on_state(self, state: str, **extra: Any) -> None:
         line = {"listening": 'Say "hey Jarvis"', "muted": "Listening is off", "asleep": 'Say "wake up" to start again',
-                "error": "Microphone not found. Retrying"}.get(state)
-        self.bus.publish("state", state=state, **({"line": line} if line else {}))
+                "error": "Microphone not found. Retrying",
+                "followup": 'Go ahead, no need to say "Jarvis"'}.get(state)
+        self.bus.publish("state", state=state, **({"line": line} if line else {}), **extra)
 
     def on_event(self, kind: str, **data: Any) -> None:
         self.bus.publish(kind, **data)

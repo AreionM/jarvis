@@ -108,12 +108,12 @@ export class LogView {
     n.style.transform = '';
     n.setAttribute('aria-posinset', String(i + 1));
     n.setAttribute('aria-setsize', String(total));
-    n.className = `row${r.quiet ? ' quiet' : ''}${r.ok ? '' : ' failed'}`;
+    n.className = `row${r.quiet ? ' quiet' : ''}${r.ok ? '' : ' failed'}${r.followup ? ' followup' : ''}`;
     setText(n.children[0], hhmm(r.ts));
     const mid = n.children[1];
     setText(mid.children[0], r.did || r.said);
     const note = rowNote(r);
-    setText(mid.children[1], [r.said ? `“${r.said}”` : '', note].filter(Boolean).join(' · '));
+    setText(mid.children[1], [r.followup ? '↳ FOLLOW-UP' : '', r.said ? `“${r.said}”` : '', note].filter(Boolean).join(' · '));
     (n.children[2] as HTMLElement).hidden = !r.quiet;
     (n.children[3] as HTMLElement).hidden = !r.said;
   }

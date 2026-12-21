@@ -64,6 +64,32 @@ function statCell(cls: string, label: string) {
   return { el, set(val: string, unit: string) { setText(v, val); setText(u, unit); setHidden(u, !unit); el.classList.toggle('stale', !unit); } };
 }
 
+/** The follow-up window's drain bar: 3 px, cyan, shrinking over the window. Drawn locally from the state event
+ *  (no pulsing); with reduced motion it steps once a second. Hidden outside a follow-up. */
+function drainBar(cls = '') {
+  const el = h('div', { class: `fu-bar ${cls}`.trim(), attrs: { 'aria-hidden': 'true' } });
+  let at = -1;
+  el.hidden = true;
+  return {
+    el,
+    update(s: AppState) {
+      const f = viewState(s) === 'followup' ? s.followup : null;
+      setHidden(el, !f);
+      if (!f) { at = -1; return; }
+      if (f.at === at) return;
+      at = f.at;
+      el.style.setProperty('--fu-s', `${f.windowS}s`);
+      el.style.setProperty('--fu-n', String(Math.max(1, Math.round(f.windowS))));
+      el.replaceChildren(h('i'));  // a new element restarts the animation
+    },
+  };
+}
+
+function turnText(s: AppState, long = false): string {
+  const f = s.followup;
+  return f && viewState(s) === 'followup' ? (long ? `${f.turn} of ${f.max}` : `${f.turn} OF ${f.max}`) : '';
+}
+
 function steamModel(s: AppState) {
   const g = s.steam?.game;
   const d = s.steam?.download;
@@ -144,8 +170,9 @@ const mkFull: Mk = (app) => {
   const hdr = h('div', { class: 'hdr dragzone', attrs: { 'data-drag': '' } }, link.el, cpu.el, gpu.el, h('div', { class: 'sp' }), pinBtn,
     iconBtn('console', 'Open console', () => void A.openConsole()), ...sizeBtns('full', 'down'));
   const word = h('div', { class: 'word' }); const line = h('div', { class: 'sline' });
+  const turnTag = h('div', { text: 'SYS.01' }); const fu = drainBar();
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
-  const status = h('div', { class: 'status dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'top' }, h('div', { class: 'sp', text: 'JARVIS // STATUS' }), h('div', { text: 'SYS.01' })), word, line, vizEl);
+  const status = h('div', { class: 'status dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'top' }, h('div', { class: 'sp', text: 'JARVIS // STATUS' }), turnTag), word, line, vizEl, fu.el);
   const viz = new Viz(vizEl, 40);
 
   const wait = h('div', { class: 'k' });
@@ -183,6 +210,7 @@ const mkFull: Mk = (app) => {
       const v = viewStateOf(s);
       const t = statusText(s);
       setText(word, t.word); setText(line, t.line);
+      setText(turnTag, turnText(s) || 'SYS.01'); turnTag.classList.toggle('fu-tag', !!turnText(s)); fu.update(s);
       const c = readoutCells(s);
       link.set(c.link[0], c.link[1]); cpu.set(c.cpu[0], c.cpu[1]); gpu.set(c.gpu[0], c.gpu[1]);
       pinBtn.classList.toggle('on', topOn);
@@ -225,14 +253,14 @@ const mkCompact: Mk = (app) => {
   const a = art('s44', app.bridge.mock);
   const srcWord = h('div', { class: 'srcword' }); const t = h('div', { class: 'song' }); const sub = h('div', { class: 'sub' });
   const play = h('button', { class: 'btn s34 solid', attrs: { type: 'button' }, on: { click: () => void togglePlay() } }, icon('pause', 11));
-  const el = h('div', { class: 'tile cut layout-compact' }, top, vizEl, h('div', { class: 'c-song' }, a.el, h('div', { class: 't' }, srcWord, t, sub), play));
+  const fu = drainBar(); const el = h('div', { class: 'tile cut layout-compact' }, top, vizEl, fu.el, h('div', { class: 'c-song' }, a.el, h('div', { class: 't' }, srcWord, t, sub), play));
   return {
     el, viz,
     update(s) {
       const x = statusText(s); setText(word, x.word); setText(line, x.line);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
-      stampSource(el, s); setText(srcWord, s.now ? (s.now.source_label || 'SPOTIFY') : '');
+      fu.update(s); stampSource(el, s); setText(srcWord, s.now ? (s.now.source_label || 'SPOTIFY') : '');
       setText(t, m.title);
       const g = s.steam?.game;
       setText(sub, [m.artist, g ? `${g} running` : ''].filter(Boolean).join(' · '));
@@ -257,14 +285,14 @@ const mkBanner: Mk = (app) => {
   const steam = h('div', { class: 'b-cell b-steam' }, sKick, sName, sTime);
   const cpu = statCell('cpu', 'CPU'); const gpu = statCell('gpu', 'GPU'); const link = statCell('link', 'LINK');
   const read = h('div', { class: 'b-cell b-read dragzone', attrs: { 'data-drag': '' } }, cpu.el, gpu.el, link.el);
-  const el = h('div', { class: 'tile cut' }, status, h('div', { class: 'b-cell b-viz', attrs: { 'aria-hidden': 'true' } }, vizEl), song, steam, read);
+  const fu = drainBar('edge'); const el = h('div', { class: 'tile cut' }, status, h('div', { class: 'b-cell b-viz', attrs: { 'aria-hidden': 'true' } }, vizEl), song, steam, read, fu.el);
   return {
     el, viz,
     update(s) {
       const x = statusText(s); setText(word, x.word); setText(line, x.line);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
-      stampSource(el, s); srcBtn.set(s, m.has ? ` ${m.cur}` : '');
+      fu.update(s); stampSource(el, s); srcBtn.set(s, m.has ? ` ${m.cur}` : '');
       setText(title, m.title); setText(artist, m.artist);
       fill.style.transform = `scaleX(${m.pct.toFixed(3)})`;
       swapIcon(play, m.playing ? 'pause' : 'play', 12);
@@ -294,14 +322,14 @@ const mkSide: Mk = (app) => {
   const steam = h('div', { class: 's-cell s-steam' }, sKick, sName, sTime);
   const cpu = statCell('cpu', 'CPU'); const gpu = statCell('gpu', 'GPU'); const link = statCell('link', 'LINK');
   const read = h('div', { class: 's-cell s-read dragzone', attrs: { 'data-drag': '' } }, cpu.el, gpu.el, link.el);
-  const el = h('div', { class: 'tile layout-side' }, status, h('div', { class: 's-viz', attrs: { 'aria-hidden': 'true' } }, vizEl), song, steam, read);
+  const fu = drainBar(); const el = h('div', { class: 'tile layout-side' }, status, h('div', { class: 's-viz', attrs: { 'aria-hidden': 'true' } }, vizEl), fu.el, song, steam, read);
   return {
     el, viz,
     update(s) {
       const x = statusText(s); setText(word, x.word); setText(line, x.line);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
-      stampSource(el, s); srcBtn.set(s, m.has ? ` ${m.cur}` : '');
+      fu.update(s); stampSource(el, s); srcBtn.set(s, m.has ? ` ${m.cur}` : '');
       setText(title, m.title); setText(artist, m.artist);
       fill.style.transform = `scaleX(${m.pct.toFixed(3)})`;
       swapIcon(play, m.playing ? 'pause' : 'play', 12);
@@ -317,23 +345,23 @@ const mkSide: Mk = (app) => {
 };
 
 const mkPill: Mk = () => {
-  const word = h('div', { class: 'pword' }); const song = h('div', { class: 'pill-song' });
-  const el = h('div', { class: 'tile layout-pill dragzone', attrs: { 'data-drag': '' } }, word, song, ...sizeBtns('pill', 'down', 'up'));
+  const word = h('div', { class: 'pword' }); const song = h('div', { class: 'pill-song' }); const fu = drainBar('edge');
+  const el = h('div', { class: 'tile layout-pill dragzone', attrs: { 'data-drag': '' } }, word, song, ...sizeBtns('pill', 'down', 'up'), fu.el);
   return {
     el,
     update(s) {
       setText(word, wordFor(s));
       const n = s.now;
-      stampSource(el, s);
-      setText(song, n ? `${n.source === 'browser' ? 'YT' : 'SPT'} · ${n.title} · ${n.artist}` : '');
+      stampSource(el, s); fu.update(s);
+      setText(song, turnText(s, true) ? `Go ahead · ${turnText(s, true)}` : n ? `${n.source === 'browser' ? 'YT' : 'SPT'} · ${n.title} · ${n.artist}` : '');
     },
   };
 };
 
 const mkMini: Mk = () => {
-  const word = h('div', { class: 'pword' });
-  const el = h('div', { class: 'tile layout-mini_pill dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'dot' }), word);
-  return { el, update(s) { setText(word, wordFor(s)); } };
+  const word = h('div', { class: 'pword' }); const fu = drainBar('edge');
+  const el = h('div', { class: 'tile layout-mini_pill dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'dot' }), word, fu.el);
+  return { el, update(s) { setText(word, viewState(s) === 'followup' ? 'Ask more' : wordFor(s)); fu.update(s); } };
 };
 
 const MAKERS: Record<Layout, Mk> = { full: mkFull, compact: mkCompact, banner_top: mkBanner, banner_bottom: mkBanner, side_left: mkSide, side_right: mkSide, pill: mkPill, mini_pill: mkMini };

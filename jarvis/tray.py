@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 COLOURS = {
     "starting": (128, 128, 128),
     "listening": (46, 204, 113),
+    "followup": (46, 204, 113),
     "working": (241, 196, 15),
     "muted": (149, 165, 166),
     "asleep": (52, 152, 219),
@@ -25,6 +26,7 @@ COLOURS = {
 LABELS = {
     "starting": "starting up",
     "listening": "listening",
+    "followup": "listening for a follow-up",
     "working": "working",
     "muted": "not listening (muted)",
     "asleep": "asleep",
@@ -54,11 +56,11 @@ def run_tray(cfg: Config) -> int:
 
     tile: TileLink | None = None
 
-    def on_state(state: str) -> None:
+    def on_state(state: str, **extra) -> None:
         icon.icon = icon_image(state)
         icon.title = f"Jarvis: {LABELS.get(state, state)}"
         if tile is not None:
-            tile.on_state(state)
+            tile.on_state(state, **extra)
 
     def on_event(kind: str, **data) -> None:
         if tile is not None:

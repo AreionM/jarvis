@@ -27,6 +27,8 @@ export interface AppState {
   settingsRev: number;
   /** Last confirm prompt time, for the "waiting N s" counter. */
   confirmAt: number | null;
+  /** An open follow-up window: when it opened (page clock), how long it lasts, and which turn of how many. */
+  followup: { at: number; windowS: number; turn: number; max: number } | null;
 }
 
 export const MAX_LINES = 500;
@@ -51,6 +53,7 @@ export function initialState(): AppState {
     settingsValues: {},
     settingsRev: 0,
     confirmAt: null,
+    followup: null,
   };
 }
 
@@ -119,6 +122,7 @@ function reduceBus(s: AppState, m: BusMessage, now: number): AppState {
         lines,
         jarvis: { state: m.state, line: m.line ?? '', prompt: m.prompt ?? '', word: m.word ?? '' },
         confirmAt: m.state === 'confirm' ? (prev === 'confirm' && s.confirmAt != null ? s.confirmAt : now) : null,
+        followup: m.state === 'followup' ? { at: now, windowS: m.window_s ?? 6, turn: m.turn ?? 1, max: m.max_turns ?? 3 } : null,
       };
     }
     case 'command': {
@@ -164,11 +168,12 @@ function reduceBus(s: AppState, m: BusMessage, now: number): AppState {
 export { oldestTs, rowNote, hhmmss };
 
 export const WORDS: Record<ViewState, string> = {
-  listening: 'Listening', working: 'Working', speaking: 'Speaking', confirm: 'Confirm',
+  listening: 'Listening', followup: 'Follow-up', working: 'Working', speaking: 'Speaking', confirm: 'Confirm',
   muted: 'Muted', asleep: 'Asleep', offline: 'Offline', error: 'Problem',
 };
 export const DEFAULT_LINES: Record<ViewState, string> = {
   listening: 'Say “hey Jarvis”',
+  followup: 'Go ahead, no need to say “Jarvis”',
   working: 'Working on it…',
   speaking: 'Speaking…',
   muted: 'Listening off. Ctrl+Alt+M turns it back on',
@@ -178,7 +183,7 @@ export const DEFAULT_LINES: Record<ViewState, string> = {
   error: 'Something needs attention',
 };
 export const STATE_COLORS: Record<ViewState, string> = {
-  listening: '#5ef6ff', working: '#ffe3e0', speaking: '#ff8a80', confirm: '#f1b537',
+  listening: '#5ef6ff', followup: '#5ef6ff', working: '#ffe3e0', speaking: '#ff8a80', confirm: '#f1b537',
   muted: '#a65a55', asleep: '#9d6cf5', offline: '#a65a55', error: '#ff3b30',
 };
 

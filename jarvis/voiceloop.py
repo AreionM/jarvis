@@ -51,11 +51,11 @@ STATES = ("starting", "listening", "working", "muted", "asleep", "stopped", "err
 
 class VoiceLoop:
     def __init__(self, cfg: Config, out: Callable[[str], None] = print,
-                 on_state: Callable[[str], None] | None = None,
+                 on_state: Callable[..., None] | None = None,
                  on_event: Callable[..., None] | None = None):
         self.cfg = cfg
         self.out = out
-        self.on_state = on_state or (lambda s: None)
+        self.on_state = on_state or (lambda s, **kw: None)
         # For the desktop tile: on_event(kind, **data), e.g. ("command", text=..., ok=...).
         self.on_event = on_event or (lambda kind, **data: None)
         self.stop = threading.Event()
@@ -74,6 +74,7 @@ class VoiceLoop:
         self.speaker.levels = self._voice_levels
         self._mixworker: MixerWorker | None = None
         self._early_mute = False  # mic muted on a wake candidate that may yet be turned down
+        self._in_followup = False  # the command being handled is a follow-up (the log and tile mark it)
         self._followup_ok = False  # the last command was a spoken answer: listen again without the wake word
         self.checker: WakeChecker | None = None  # "did you say Jarvis?" after a wake (needs the fast recognizer)
 
@@ -114,10 +115,10 @@ class VoiceLoop:
     def talk_now(self) -> None:
         self.trigger.set()
 
-    def _set_state(self, state: str) -> None:
-        if state != self.state:
+    def _set_state(self, state: str, **extra) -> None:
+        if state != self.state or extra:  # a follow-up turn repeats the state with new details
             self.state = state
-            self.on_state(state)
+            self.on_state(state, **extra)
 
     def _idle_state(self) -> None:
         if self.listening_muted:
@@ -283,7 +284,7 @@ class VoiceLoop:
                         turns += 1
                         self._followup_ok = False
                         mic.clear()  # not our own voice
-                        self._command(mic, None, followup=True)
+                        self._command(mic, None, followup=turns)
             except Exception:
                 # One bad command must never stop Jarvis.
                 log.exception("Command failed")
@@ -312,20 +313,40 @@ class VoiceLoop:
     def _voice_levels(self, rate: int) -> LevelFeed | None:
         return LevelFeed(self._emit_level, rate) if self.levels_on() else None
 
-    def _record(self, mic: MicStream, start_timeout_s: float | None = None, preroll=None, short_wait: bool = True):
+    def _record(self, mic: MicStream, start_timeout_s: float | None = None, preroll=None, short_wait: bool = True,
+                on_speech: Callable[[], None] | None = None):
         r = self.cfg.record
         endpointer = Endpointer(FRAME_S, start_timeout_s or r.start_timeout_s, r.end_silence_s, r.max_s,
                                 r.short_speech_s if short_wait else 0.0, r.short_end_silence_s)
         self._mute_mic(True)
+        fired = False
+        level = self._mic_level if self.levels_on() else None
+
+        def on_frame(frame) -> None:
+            nonlocal fired
+            if on_speech is not None and not fired and endpointer.heard_speech:
+                fired = True
+                on_speech()  # the follow-up window turns into "working" as you start talking
+            if level is not None:
+                level(frame)
+
         try:
             return record_command(mic, self.vad, endpointer, preroll=preroll,
-                                  on_frame=self._mic_level if self.levels_on() else None)
+                                  on_frame=on_frame if (level is not None or on_speech is not None) else None)
         finally:
             self._mute_mic(False)  # friends hear you again while Jarvis works and answers
 
-    def _command(self, mic: MicStream, detection: Detection | None, followup: bool = False) -> None:
-        """detection is None for push-to-talk and for a follow-up (no wake word, after an answer)."""
-        self._set_state("working")
+    def _command(self, mic: MicStream, detection: Detection | None, followup: int = 0) -> None:
+        """detection is None for push-to-talk and for a follow-up (no wake word, after an answer);
+        followup is then the turn number (1, 2, ...)."""
+        self._in_followup = bool(followup)
+        if followup:
+            if self.listening_muted or self.toolbox.assistant.asleep:
+                return  # never open a follow-up window while muted or asleep
+            f = self.cfg.followup
+            self._set_state("followup", window_s=f.window_s, turn=followup, max_turns=f.max_turns)
+        else:
+            self._set_state("working")
         sw = Stopwatch()
         self._mute_mic(True)  # first: Discord shouldn't hear the command
         self.mixworker.duck()
@@ -348,7 +369,8 @@ class VoiceLoop:
 
         with sw.stage("record"):
             rec = self._record(mic, preroll=detection.frames if detection else None,
-                               start_timeout_s=self.cfg.followup.window_s if followup else None)
+                               start_timeout_s=self.cfg.followup.window_s if followup else None,
+                               on_speech=(lambda: self._set_state("working")) if followup else None)
         if rec.status is Status.NO_SPEECH:
             self.out("  (no follow-up)\n" if followup else "  (no command heard)\n")
             if not followup:
@@ -396,7 +418,7 @@ class VoiceLoop:
         if followup and len(text.split()) < 2:
             self.out("  (too short to be a follow-up)\n")
             return
-        outcome = self.handler.process(text, claude_only=followup)
+        outcome = self.handler.process(text, claude_only=bool(followup))
         for stage, seconds in outcome.timings.items():
             sw.add(stage, seconds)
         # What you actually wait for: end-of-speech silence, transcription, then deciding and acting.
@@ -451,7 +473,7 @@ class VoiceLoop:
             call, result = outcome.results[0] if outcome.results else (None, None)
             self.on_event("command", text=outcome.text, route=outcome.route, ok=outcome.ok,
                           tool=call.name if call else None, result=result.message if result else outcome.reply,
-                          seconds=seconds)
+                          seconds=seconds, **({"followup": True} if self._in_followup else {}))
         except Exception:
             log.exception("Couldn't tell the tile about a command")
 

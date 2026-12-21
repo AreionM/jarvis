@@ -37,6 +37,7 @@ input, select, textarea { font: inherit; }
 @media (max-height: 125px) { .layout-compact .sline { display: none; } }
 .layout-banner_top, .layout-banner_bottom { background: rgba(14, 14, 23, 0.94); height: 96px; display: flex; align-items: stretch; }
 .tile[data-state='listening'] { --sc: #5ef6ff; }
+.tile[data-state='followup'] { --sc: #5ef6ff; }
 .tile[data-state='working'] { --sc: #ffe3e0; }
 .tile[data-state='speaking'] { --sc: #ff8a80; }
 .tile[data-state='confirm'] { --sc: #f1b537; }
@@ -372,3 +373,14 @@ body.notice-page { background: transparent; }
 .src-item .dot.on { background: var(--cyan); border-color: var(--cyan); }
 .src-item .l { font-weight: 700; flex-shrink: 0; }
 .src-item .d { color: var(--mid); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* follow-up window: a 3 px cyan bar that drains over the window (no pulsing) */
+.fu-bar { height: 3px; flex: none; overflow: hidden; }
+.fu-bar[hidden] { display: none; }
+.fu-bar i { display: block; height: 3px; background: var(--cyan); transform-origin: 0 50%; animation: fu-drain var(--fu-s, 6s) linear forwards; }
+.fu-bar.edge { position: absolute; left: 0; right: 0; bottom: 0; }
+@keyframes fu-drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .fu-bar i { animation-timing-function: steps(var(--fu-n, 6), end); } }
+.fu-tag { color: var(--cyan); font-weight: 700; letter-spacing: 0.08em; }
+.row.followup { padding-left: 16px; }
+.row.followup .said { color: var(--cyan); }

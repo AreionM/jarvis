@@ -380,3 +380,25 @@ def test_follow_up_goes_to_claude_only_and_needs_two_words(loop):
     loop.stt = FakeSTT("skip the song")
     loop._command(FakeMic(), None, followup=True)
     assert loop.speaker.said == ["Answer to skip the song"]  # Claude, never the fast path
+
+
+def test_follow_up_state_events(loop):
+    states = []
+    loop.on_state = lambda s, **kw: states.append((s, kw))
+    loop.handler._brain = Answerer()
+    loop.stt = FakeSTT("and tomorrow too")
+    loop._command(FakeMic(), None, followup=2)
+    kinds = [s for s, _ in states]
+    assert kinds[0] == "followup" and "working" in kinds
+    assert states[0][1] == {"window_s": 6.0, "turn": 2, "max_turns": 3}
+
+
+def test_no_follow_up_window_while_muted_or_asleep(loop):
+    states = []
+    loop.on_state = lambda s, **kw: states.append(s)
+    loop.listening_muted = True
+    loop._command(FakeMic(), None, followup=1)
+    loop.listening_muted = False
+    loop.toolbox.assistant.asleep = True
+    loop._command(FakeMic(), None, followup=1)
+    assert states == []
