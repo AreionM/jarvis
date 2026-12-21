@@ -224,8 +224,8 @@ class Steam:
                     done = int(_get(state, "BytesDownloaded") or 0)
                 except (OSError, ValueError):
                     continue
-                if name and not _NOT_GAMES.search(name) and (flags & 4 == 0 or 0 < done < total):
-                    busy.append(f"{name} {done * 100 // total}%" if total else f"{name} waiting")
+                if name and not _NOT_GAMES.search(name) and (flags & (1 | 2 | 256 | 1024) and flags & 4 == 0 or 0 < done < total):
+                    busy.append(f"{name} {min(done, total) * 100 // total}%" if total else f"{name} waiting")
         if not busy:
             return Result.done("Nothing is downloading.", news=True)
         return Result.done("Downloading " + ", ".join(busy[:3]) + ".", news=True)
