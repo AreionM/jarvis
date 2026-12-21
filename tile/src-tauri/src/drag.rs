@@ -2,8 +2,8 @@
 //!
 //! The app samples the cursor every ~50 ms while a drag is on (Windows'
 //! own move loop does the moving). When the cursor comes within
-//! `DOCK_THRESHOLD` of a monitor's top or bottom edge, a preview is shown;
-//! releasing there docks the tile as a banner on that monitor.
+//! `DOCK_THRESHOLD` of a monitor's screen edge (not a seam between screens), a preview is shown;
+//! releasing there docks the tile (banner or side strip) on that monitor.
 
 use crate::geometry::{dock_edge, Edge, Monitor};
 use std::time::Duration;

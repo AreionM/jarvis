@@ -228,9 +228,15 @@ pub fn find_by_name(monitors: &[Monitor], name: &str) -> Option<usize> {
     monitors.iter().position(|m| m.name == name)
 }
 
-/// While dragging: is the cursor close enough to a top or bottom edge to
-/// dock there? Uses the work area, so the bottom edge is the top of the
+/// While dragging: is the cursor close enough to a screen edge to
+/// dock there (top, bottom, or a side that is not a seam between screens)? Uses the work area, so the bottom edge is the top of the
 /// taskbar (the cursor over the taskbar counts too).
+/// Is there another screen just past this point? A side edge that is a seam between two screens
+/// never docks, so dragging across it cannot dock by accident.
+fn has_neighbour(monitors: &[Monitor], x: i32, y: i32) -> bool {
+    monitors.iter().any(|o| o.bounds.contains(x, y))
+}
+
 pub fn dock_edge(monitors: &[Monitor], cursor: (i32, i32)) -> Option<(usize, Edge)> {
     let i = monitor_at(monitors, cursor.0, cursor.1)?;
     let m = &monitors[i];
@@ -239,9 +245,9 @@ pub fn dock_edge(monitors: &[Monitor], cursor: (i32, i32)) -> Option<(usize, Edg
         Some((i, Edge::Top))
     } else if cursor.1 >= m.work.bottom() - th {
         Some((i, Edge::Bottom))
-    } else if cursor.0 <= m.work.x + th {
+    } else if cursor.0 <= m.work.x + th && !has_neighbour(monitors, m.bounds.x - 1, cursor.1) {
         Some((i, Edge::Left))
-    } else if cursor.0 >= m.work.right() - th {
+    } else if cursor.0 >= m.work.right() - th && !has_neighbour(monitors, m.bounds.right(), cursor.1) {
         Some((i, Edge::Right))
     } else {
         None
@@ -591,6 +597,10 @@ pub mod tests {
         let ms = two();
         // Left edge of the first screen, mid-height.
         assert_eq!(dock_edge(&ms, (3, 700)), Some((0, Edge::Left)));
+        // The seam between the two screens never docks, from either side.
+        let seam = ms[0].bounds.right();
+        assert_eq!(dock_edge(&ms, (seam - 3, 700)), None);
+        assert_eq!(dock_edge(&ms, (seam + 3, 700)), None);
         assert_eq!(dock_edge(&ms, (25, 700)), None);
         // Top and bottom still win in a corner.
         assert_eq!(dock_edge(&ms, (3, 3)), Some((0, Edge::Top)));
