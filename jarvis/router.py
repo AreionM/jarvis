@@ -215,6 +215,53 @@ def _feature_idea(m):
     return Call("feature_idea", {"idea": m["idea"].strip()})
 
 
+# -- the PC itself ------------------------------------------------------------------
+
+_PC = r"(?:the |my )?(?:pc|computer|machine|screen|workstation)"
+
+
+@rule(rf"lock(?: up)?(?: {_PC})?")
+def _pc_lock(m):
+    return Call("pc", {"action": "lock"})
+
+
+@rule(rf"(?:put|send) {_PC} to sleep", rf"(?:put|send) {_PC} (?:into|in) sleep(?: mode)?", rf"sleep {_PC}")
+def _pc_sleep(m):
+    return Call("pc", {"action": "sleep"})
+
+
+@rule(rf"(?:shut ?down|power off|turn off) {_PC}", r"shut ?down")
+def _pc_shutdown(m):
+    return Call("pc", {"action": "shutdown"})
+
+
+@rule(rf"(?:restart|reboot) {_PC}", r"reboot")
+def _pc_restart(m):
+    return Call("pc", {"action": "restart"})
+
+
+@rule(r"(?:switch|change|flip|go to) (?:the |to the |to )?(?:other |next |last |previous )?windows?")
+def _pc_window(m):
+    return Call("pc", {"action": "switch_window"})
+
+
+@rule(r"(?:quit|exit|close|stop|kill) (?:the |this |my )?(?:game|current game|running game)")
+def _pc_quit_game(m):
+    return Call("pc", {"action": "quit_game"})
+
+
+@rule(r"(?:what(?:'s| is) )?(?:the |my )?(?:gpu|graphics card|video card) temp(?:erature)?",
+      r"how hot is (?:the |my )?(?:gpu|graphics card|video card)")
+def _pc_gpu(m):
+    return Call("pc", {"action": "gpu_temp"})
+
+
+@rule(r"(?:what(?:'s| is) )?(?:the |my )?(?:cpu|processor) temp(?:erature)?",
+      r"how hot is (?:the |my )?(?:cpu|processor)")
+def _pc_cpu(m):
+    return Call("pc", {"action": "cpu_temp"})
+
+
 # -- desktop tile ("widget") ------------------------------------------------------
 
 _TILE = r"(?:the |my |your )?(?:tile|widget)"  # not "overlay": that means Steam or Discord to a gamer

@@ -140,6 +140,12 @@ class TileConfig:
 
 
 @dataclass
+class PcConfig:
+    # LibreHardwareMonitor's web server (Options > Remote Web Server) for GPU/CPU temperature.
+    sensors_url: str = "http://localhost:8085/data.json"
+
+
+@dataclass
 class DiscordConfig:
     mute_mic_while_listening: bool = False
 
@@ -176,6 +182,7 @@ class Config:
     games: dict[str, Any]
     steam: dict[str, Any] = field(default_factory=dict)
     tile: TileConfig = field(default_factory=TileConfig)
+    pc: PcConfig = field(default_factory=PcConfig)
 
 
 def _build(cls, data: dict[str, Any] | None):
@@ -187,7 +194,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -218,4 +225,5 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         games=raw.get("games", {}),
         steam=raw.get("steam", {}),
         tile=_build(TileConfig, raw.get("tile")),
+        pc=_build(PcConfig, raw.get("pc")),
     )

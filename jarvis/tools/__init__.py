@@ -119,6 +119,14 @@ class Toolbox:
         return self._get("voice", lambda: VoiceTool(self.voice_state))
 
     @property
+    def pc(self):
+        from .pc import Pc
+
+        return self._get(
+            "pc", lambda: Pc(running_game=self.steam.running, sensors_url=self.cfg.pc.sensors_url)
+        )
+
+    @property
     def ideas(self):
         from .ideas import Ideas
 
@@ -209,6 +217,9 @@ class Toolbox:
 
     def _do_voice(self, action: str, name: str = "") -> Result:
         return self.voice(action, name)
+
+    def _do_pc(self, action: str, confirmed: bool = False) -> Result:
+        return self.pc(action, confirmed)
 
     def _do_feature_idea(self, idea: str) -> Result:
         return self.ideas.add(idea)
@@ -387,6 +398,17 @@ class Toolbox:
                 "input_schema": _schema(
                     {"action": {"type": "string", "enum": list(VOICE_ACTIONS)}, "name": {"type": "string"}}
                 ),
+            }
+        )
+        from .pc import ACTIONS as PC_ACTIONS
+
+        tools.append(
+            {
+                "name": "pc",
+                "description": "The PC itself: lock, sleep, shutdown, restart (the user is asked to confirm "
+                "those two), switch_window (alt-tab to the previous window), quit_game (close the running "
+                "Steam game, confirmed first), gpu_temp and cpu_temp (say the temperature).",
+                "input_schema": _schema({"action": {"type": "string", "enum": list(PC_ACTIONS)}}),
             }
         )
         tools.append(
