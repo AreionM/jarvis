@@ -67,6 +67,8 @@ def reconcile(s: dict[str, Any], window_titles: list[str]) -> dict[str, Any]:
     """Browsers sometimes keep the title and channel of another video of the queue in their media
     controls while the timeline is the real video's. When no YouTube window is titled like the media
     controls say, but exactly one is, believe the window: its title, no channel, no stale thumbnail."""
+    if s.get("status") != PLAYING:  # a paused or background session is not what the window shows
+        return s
     pages = [p for p in (page_title(w) for w in window_titles) if p]
     if not pages or s.get("title") in pages or len(set(pages)) != 1:
         return s
@@ -86,22 +88,29 @@ def _browser_windows(app_id: str) -> list[str]:
     if exe is None:
         return []
     user32 = ctypes.windll.user32
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     titles: list[str] = []
+    names: dict[int, str] = {}  # pid -> process name, looked up once per process
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def each(hwnd, _):
         if user32.IsWindowVisible(hwnd):
             n = user32.GetWindowTextLengthW(hwnd)
             if n:
-                buf = ctypes.create_unicode_buffer(n + 1)
-                user32.GetWindowTextW(hwnd, buf, n + 1)
                 pid = wintypes.DWORD()
                 user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-                try:
-                    if psutil.Process(pid.value).name().lower() == exe:
-                        titles.append(buf.value)
-                except psutil.Error:
-                    pass
+                if pid.value not in names:
+                    try:
+                        names[pid.value] = psutil.Process(pid.value).name().lower()
+                    except psutil.Error:
+                        names[pid.value] = ""
+                if names[pid.value] == exe:
+                    buf = ctypes.create_unicode_buffer(n + 1)
+                    user32.GetWindowTextW(hwnd, buf, n + 1)
+                    titles.append(buf.value)
         return True
 
     user32.EnumWindows(each, 0)

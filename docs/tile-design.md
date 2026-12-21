@@ -131,7 +131,7 @@ every WebView2 has its own browser, renderer and GPU processes. So:
 
 ### Pause setting
 
-`[tile] pause_when = "hidden_or_fullscreen"` (options: `never`, `hidden`,
+`[tile] pause_when = "never"` (options: `never`, `hidden`,
 `hidden_or_fullscreen`). "Hidden" = minimised, collapsed to the tray, or
 completely covered. "Full-screen" is checked every 2 s by the Rust side:
 

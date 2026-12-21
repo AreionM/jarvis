@@ -82,6 +82,8 @@ def test_reconcile_trusts_the_window_when_the_media_controls_are_stale():
     assert fixed["title"] == "Hitman Contract" and fixed["artist"] == "" and fixed["art"] is None
     # the controls already match a window: leave them
     assert reconcile(stale, ["The Quest to land on the Moon (KSP) - YouTube - Opera"]) is stale
+    # a paused session is left alone
+    assert reconcile({**stale, "status": 5}, ["Hitman Contract - YouTube - Opera"])["title"] == stale["title"]
     # no YouTube window, or several different ones: can't tell, leave them
     assert reconcile(stale, ["Inbox - Gmail - Opera"]) is stale
     assert reconcile(stale, ["A - YouTube - Opera", "B - YouTube - Opera"]) is stale
