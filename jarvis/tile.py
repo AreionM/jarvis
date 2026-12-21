@@ -304,6 +304,8 @@ class TileLink:
 
     def _art(self, url: str) -> str | None:
         """Album art as a data: URL, so the tile never loads anything from the internet."""
+        if url.startswith("data:image/") and len(url) <= ART_MAX_BYTES * 2:  # a browser tab's thumbnail, already inline
+            return url
         if url == self._art_url:
             return self._art_data
         data = None

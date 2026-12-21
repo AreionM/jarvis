@@ -47,11 +47,39 @@ def app_name(app_id: str) -> str:
 def card(s: dict[str, Any], label: str) -> dict[str, Any]:
     """The now-playing message for the tile."""
     return {
-        "title": s["title"], "artist": s.get("artist", ""), "album": "", "art_url": None,
+        "title": s["title"], "artist": s.get("artist", ""), "album": "", "art_url": s.get("art"),
         "progress_ms": int(s.get("position_ms", 0)), "duration_ms": int(s.get("duration_ms", 0)),
         "is_playing": s["status"] == PLAYING, "volume_pct": s.get("volume_pct"),
         "source": "browser", "source_label": label.upper(), "source_app": app_name(s["app"]),
     }
+
+
+ART_MAX_BYTES = 200_000
+
+
+async def _thumbnail(info: Any) -> str | None:
+    """The tab's thumbnail (YouTube gives the video's) as a data: URL, or None."""
+    import base64
+
+    from winrt.windows.storage.streams import Buffer, DataReader
+
+    if info.thumbnail is None:
+        return None
+    stream = await info.thumbnail.open_read_async()
+    size = int(stream.size)
+    if not 0 < size <= ART_MAX_BYTES:
+        return None
+    kind = stream.content_type or "image/jpeg"
+    if kind not in ("image/jpeg", "image/png", "image/webp"):
+        return None
+    buf = Buffer(size)
+    await stream.read_async(buf, size, 0)
+    data = bytearray(size)
+    DataReader.from_buffer(buf).read_bytes(data)
+    return f"data:{kind};base64," + base64.b64encode(bytes(data)).decode()
+
+
+_art_cache: dict[str, str | None] = {}
 
 
 async def _sessions() -> tuple[Any, list[dict[str, Any]]]:
@@ -67,7 +95,16 @@ async def _sessions() -> tuple[Any, list[dict[str, Any]]]:
         if info is None:
             continue
         pb, tl = s.get_playback_info(), s.get_timeline_properties()
-        out.append({
+        key = f"{app}|{info.title}|{info.artist}"
+        if key not in _art_cache:
+            if len(_art_cache) > 20:
+                _art_cache.clear()
+            try:
+                _art_cache[key] = await _thumbnail(info)
+            except Exception as e:
+                log.debug("Browser thumbnail: %s", e)
+                _art_cache[key] = None
+        out.append({"art": _art_cache[key],
             "app": app, "title": info.title, "artist": info.artist or info.album_artist,
             "status": int(pb.playback_status), "session": s,
             "position_ms": tl.position.total_seconds() * 1000,
