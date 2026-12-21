@@ -247,7 +247,9 @@ pub fn dock_edge(monitors: &[Monitor], cursor: (i32, i32)) -> Option<(usize, Edg
         Some((i, Edge::Bottom))
     } else if cursor.0 <= m.work.x + th && !has_neighbour(monitors, m.bounds.x - 1, cursor.1) {
         Some((i, Edge::Left))
-    } else if cursor.0 >= m.work.right() - th && !has_neighbour(monitors, m.bounds.right(), cursor.1) {
+    } else if cursor.0 >= m.work.right() - th
+        && !has_neighbour(monitors, m.bounds.right(), cursor.1)
+    {
         Some((i, Edge::Right))
     } else {
         None
@@ -608,7 +610,10 @@ pub mod tests {
         // Top and bottom still win in a corner.
         assert_eq!(dock_edge(&ms, (3, 3)), Some((0, Edge::Top)));
         let left = banner_rect(Edge::Left, &ms[0]);
-        assert_eq!((left.x, left.y, left.h), (ms[0].work.x, ms[0].work.y, ms[0].work.h));
+        assert_eq!(
+            (left.x, left.y, left.h),
+            (ms[0].work.x, ms[0].work.y, ms[0].work.h)
+        );
         let right = banner_rect(Edge::Right, &ms[0]);
         assert_eq!(right.x + right.w as i32, ms[0].work.right());
         assert_eq!(right.h, ms[0].work.h);
