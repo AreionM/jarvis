@@ -40,14 +40,14 @@ def _alt_tab() -> None:
     u.keybd_event(VK_MENU, 0, KEYUP, 0)
 
 
-def game_processes() -> list[tuple[int, str]]:
-    """(pid, name) of programs running from a Steam library's steamapps/common folder."""
+def game_processes(install_dir: str = "") -> list[tuple[int, str]]:
+    """(pid, name) of programs running from steamapps/common/<install_dir> in a Steam library."""
     import psutil
 
     found = []
     for p in psutil.process_iter(["pid", "name", "exe"]):
         exe = (p.info.get("exe") or "").lower().replace("/", "\\")
-        if "\\steamapps\\common\\" in exe:
+        if install_dir and f"\\steamapps\\common\\{install_dir.lower()}\\" in exe:
             found.append((p.info["pid"], p.info["name"]))
     return found
 
@@ -82,7 +82,7 @@ class Pc:
         self,
         run: Callable[[list[str]], None] = _run,
         alt_tab: Callable[[], None] = _alt_tab,
-        processes: Callable[[], list[tuple[int, str]]] = game_processes,
+        processes: Callable[[str], list[tuple[int, str]]] = game_processes,
         running_game: Callable[[], Any] = lambda: None,
         sensors_url: str = "http://localhost:8085/data.json",
         http: httpx.Client | None = None,
@@ -120,15 +120,17 @@ class Pc:
 
     def _quit_game(self, confirmed: bool) -> Result:
         game = self._running_game()
-        procs = self._processes()
-        if not game and not procs:
+        if not game:
             return Result.done("No game is running.", news=True)
-        name = getattr(game, "name", None) or "the game"
+        procs = self._processes(getattr(game, "install_dir", ""))
+        name = game.name
         if not confirmed:
             return Result(True, f"Quit {name}?", news=True, needs_confirmation=True)
+        if not procs:
+            raise ToolError(f"I couldn't find {name}'s program to close.")
         for pid, _ in procs:  # no /F: the game is asked to close like clicking X
             self._run(["taskkill", "/PID", str(pid)])
-        return Result.done(f"Closing {name}.", news=True)
+        return Result.done(f"Asking {name} to close.", news=True)
 
     def _temp(self, kind: str) -> Result:
         label = kind.upper()

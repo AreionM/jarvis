@@ -217,7 +217,7 @@ def _feature_idea(m):
 
 # -- the PC itself ------------------------------------------------------------------
 
-_PC = r"(?:the |my )?(?:pc|computer|machine|screen|workstation)"
+_PC = r"(?:the |my )?(?:pc|computer|machine|workstation)"
 
 
 @rule(rf"lock(?: up)?(?: {_PC})?")

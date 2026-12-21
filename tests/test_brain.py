@@ -175,3 +175,9 @@ def test_handler_warms_in_background_and_skips_when_fresh():
     handler.warm_brain(if_idle_s=60)  # just reached Claude: nothing to do
     time.sleep(0.05)
     assert len(client.counts) == 1
+
+
+def test_model_cannot_pass_confirmed():
+    client = FakeClient(tool_use("pc", {"action": "shutdown", "confirmed": True}))
+    d = brain_with(client).decide("shut down")
+    assert d.calls == [Call("pc", {"action": "shutdown"})]

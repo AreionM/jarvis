@@ -41,7 +41,7 @@ def test_switch_window():
 
 
 def test_quit_game_asks_then_closes_without_force():
-    p, ran = pc(running_game=lambda: Game(), processes=lambda: [(10, "a.exe"), (11, "b.exe")])
+    p, ran = pc(running_game=lambda: Game(), processes=lambda d: [(10, "a.exe"), (11, "b.exe")])
     r = p("quit_game")
     assert r.needs_confirmation and "Helldivers 2" in r.message and not ran
     p("quit_game", confirmed=True)
@@ -50,9 +50,9 @@ def test_quit_game_asks_then_closes_without_force():
 
 
 def test_quit_game_when_none_running():
-    p, ran = pc(processes=lambda: [])
+    p, ran = pc(running_game=lambda: None, processes=lambda d: [(1, "wallpaper.exe")])
     r = p("quit_game")
-    assert "No game" in r.message and not r.needs_confirmation
+    assert "No game" in r.message and not r.needs_confirmation and not ran
 
 
 TREE = {"Text": "Sensor", "Children": [{"Text": "PC", "Children": [

@@ -86,6 +86,7 @@ class Game:
     app_id: str
     name: str
     last_played: int = 0  # Unix time, from the manifest when Steam records it
+    install_dir: str = ""  # folder name under steamapps/common
 
 
 def find_steam_dir(override: str | None = None) -> Path:
@@ -148,7 +149,7 @@ def installed_games(steam_dir: Path) -> list[Game]:
                     last = int(_get(state, "LastPlayed") or 0)
                 except ValueError:
                     last = 0
-                games[app_id] = Game(app_id, name, last)
+                games[app_id] = Game(app_id, name, last, str(_get(state, "installdir") or ""))
     return sorted(games.values(), key=lambda g: g.name.lower())
 
 
