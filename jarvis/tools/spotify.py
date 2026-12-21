@@ -32,7 +32,8 @@ TOKEN_URL = "https://accounts.spotify.com/api/token"
 API = "https://api.spotify.com/v1"
 SCOPES = (
     "user-modify-playback-state user-read-playback-state playlist-read-private "
-    "user-library-read user-top-read user-read-recently-played"
+    "user-library-read user-top-read user-read-recently-played "
+    "user-library-modify playlist-modify-private playlist-modify-public"
 )
 RELOGIN = "Spotify needs a new sign-in for that. Run: uv run jarvis tool spotify login"
 # Spotify's names for time ranges, by what you'd say.
@@ -249,6 +250,26 @@ class Spotify:
         title = item.get("name", "something")
         msg = f"{title} by {artists}" if artists else title
         return Result.done(msg, news=True, playing=bool(r.json().get("is_playing")), title=title, artists=artists)
+
+    def _current_track(self) -> dict:
+        r = self._call("GET", "/me/player/currently-playing")
+        item = (self._check(r).json().get("item") or {}) if r.status_code != 204 and r.content else {}
+        if item.get("type", "track") != "track" or not item.get("uri"):
+            raise ToolError("No song is playing right now.")
+        return item
+
+    def like_current(self) -> Result:
+        """Save the playing song to Liked Songs."""
+        item = self._current_track()
+        self._check(self._call("PUT", "/me/library", params={"uris": item["uri"]}))
+        return Result.done(f"Liked {item.get('name', 'the song')}.", news=True)
+
+    def add_current_to_playlist(self, name: str) -> Result:
+        """Add the playing song to one of your playlists."""
+        item = self._current_track()
+        label, pid = self.resolve_playlist(name)
+        self._check(self._call("POST", f"/playlists/{pid}/items", json={"uris": [item["uri"]]}))
+        return Result.done(f"Added {item.get('name', 'the song')} to {label}.", news=True)
 
     def player(self) -> dict | None:
         """What the tile shows: song, art, progress and volume. None when nothing is playing."""

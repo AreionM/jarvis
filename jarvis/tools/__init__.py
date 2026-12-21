@@ -127,6 +127,12 @@ class Toolbox:
         )
 
     @property
+    def sleep_timer(self):
+        from .sleeptimer import SleepTimer
+
+        return self._get("sleep_timer", lambda: SleepTimer(lambda: self.media("pause")))
+
+    @property
     def ideas(self):
         from .ideas import Ideas
 
@@ -217,6 +223,14 @@ class Toolbox:
 
     def _do_voice(self, action: str, name: str = "") -> Result:
         return self.voice(action, name)
+
+    def _do_like_song(self, playlist: str = "") -> Result:
+        if playlist.strip():
+            return self.spotify.add_current_to_playlist(playlist)
+        return self.spotify.like_current()
+
+    def _do_sleep_timer(self, action: str, minutes: float = 0) -> Result:
+        return self.sleep_timer(action, minutes)
 
     def _do_steam_info(self, action: str, name: str = "") -> Result:
         if action == "downloads":
@@ -409,6 +423,22 @@ class Toolbox:
         )
         from .pc import ACTIONS as PC_ACTIONS
 
+        tools += [
+            {
+                "name": "like_song",
+                "description": "Save the song that's playing: with an empty playlist it goes to Liked Songs "
+                "('like this song'); with a playlist name it is added to that playlist of the user's.",
+                "input_schema": _schema({"playlist": {"type": "string"}}),
+            },
+            {
+                "name": "sleep_timer",
+                "description": "Stop the music after a while ('stop the music in 30 minutes'): set with minutes, "
+                "cancel, or status to say how long is left.",
+                "input_schema": _schema(
+                    {"action": {"type": "string", "enum": ["set", "cancel", "status"]}, "minutes": {"type": "number"}}
+                ),
+            },
+        ]
         tools.append(
             {
                 "name": "steam_info",

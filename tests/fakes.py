@@ -103,6 +103,8 @@ class FakeSpotifyAPI:
                 return httpx.Response(200, json={"items": [{"track": t} for t in self.recent], "next": None})
             items = self.top_tracks if path.endswith("tracks") else self.top_artists
             return httpx.Response(200, json={"items": items, "next": None})
+        if path == "/me/library" or path.endswith("/items"):
+            return httpx.Response(200 if path == "/me/library" else 201, json={})
         if path == "/me/player/queue":
             if not self.devices:
                 return httpx.Response(404, json={"error": {"status": 404, "reason": "NO_ACTIVE_DEVICE"}})

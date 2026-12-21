@@ -223,6 +223,24 @@ def _steam_downloads(m):
     return Call("steam_info", {"action": "downloads", "name": ""})
 
 
+@rule(r"(?:like|love|save|heart) (?:this|the|that)(?: song| track)?|like it")
+def _like(m):
+    return Call("like_song", {"playlist": ""})
+
+
+@rule(r"cancel (?:the |my )?(?:sleep )?timer", r"(?:turn off|stop) (?:the |my )?sleep timer")
+def _timer_cancel(m):
+    return Call("sleep_timer", {"action": "cancel", "minutes": 0})
+
+
+@rule(r"(?:stop|pause) (?:the )?(?:music|song|spotify|playback) in (?P<n>\d+|an?|half an?) ?(?P<u>minutes?|mins?|hours?|hrs?)",
+      r"(?:set )?(?:a )?sleep timer(?: for| of)? (?P<n>\d+|an?|half an?) ?(?P<u>minutes?|mins?|hours?|hrs?)")
+def _timer_set(m):
+    n = {"a": 1, "an": 1, "half a": 0.5, "half an": 0.5}.get(m["n"], None)
+    n = float(m["n"]) if n is None else n
+    return Call("sleep_timer", {"action": "set", "minutes": n * (60 if m["u"].startswith(("h",)) else 1)})
+
+
 # -- the PC itself ------------------------------------------------------------------
 
 _PC = r"(?:the |my )?(?:pc|computer|machine|workstation)"
