@@ -248,6 +248,38 @@ def _music_source(m):
     return Call("music_source", {"source": m["src"]})
 
 
+@rule(r"(?:play )?(?:my |the )usual(?: music| playlist)?", r"play (?:my )?(?:usual|normal) (?:stuff|music|playlist)")
+def _usual(m):
+    return Call("habit", {"action": "play_usual"})
+
+
+@rule(r"(?:launch|start|open|play|fire up) (?:what|whatever) i (?:played|launched|ran) (?:last|before)",
+      r"(?:launch|start|play) (?:my )?last game", r"(?:launch|start) the (?:last|previous) game")
+def _last_game(m):
+    return Call("habit", {"action": "launch_last"})
+
+
+@rule(r"what do you (?:remember|know about me)|what(?:'s| is) in your memory|list (?:your |my )?memories")
+def _memories(m):
+    return Call("remember", {"action": "list", "text": ""})
+
+
+@rule(r"remember (?:that )?(?P<fact>.{3,})")
+def _remember(m):
+    if m["fact"].strip() in ("it", "that", "this", "me", "you"):
+        return None
+    return Call("remember", {"action": "remember", "text": m["fact"].strip()})
+
+
+@rule(r"forget (?:that |about )?(?P<fact>.{3,})")
+def _forget(m):
+    fact = m["fact"].strip()
+    if fact in ("it", "that", "this", "me", "you", "about it") or fact.startswith(
+            ("this ", "that ", "the song", "the playlist", "the music", "the game", "the track")):
+        return None  # "forget this song": not about memory
+    return Call("remember", {"action": "forget", "text": m["fact"].strip()})
+
+
 # -- the PC itself ------------------------------------------------------------------
 
 _PC = r"(?:the |my )?(?:pc|computer|machine|workstation)"

@@ -34,7 +34,7 @@ GAMES = [Game("553850", "HELLDIVERS™ 2", 300), Game("548430", "Deep Rock Galac
 
 
 class Offline:
-    def decide(self, text):
+    def decide(self, text, context=""):
         raise BrainError("I can't reach Claude right now.")
 
 
