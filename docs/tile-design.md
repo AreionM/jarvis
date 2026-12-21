@@ -74,7 +74,8 @@ Jarvis (Python, `jarvis run`)          Tile (Tauri 2: Rust host + one WebView2)
   WebView never loads anything remote (strict CSP).
 - **Steam:** running game from `HKCU\Software\Valve\Steam\RunningAppID`
   (a registry read every few seconds, nearly free), name from the library
-  scan Jarvis already has. Downloads and playtime wait for v1.4.
+  scan Jarvis already has. Downloads and playtime are voice answers since v1.4; a download row on the
+  tile is planned (see "Changes since v1.3").
 - **Recent commands / quiet replies:** already produced by
   `CommandHandler` and `commands.jsonl`; sent as events, nothing re-read.
 - **Visualizer:** Jarvis already computes 80 ms mic frames. While the tile
@@ -204,8 +205,10 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   answer), muted, asleep, **offline** (Jarvis not running: tile dims, keeps
   the last known song and game) and **mic lost** (bright red banner).
 - **CPU / GPU / link readout** in the tile header (also in the banner).
-  CPU % from Windows performance counters; GPU temperature from AMD's ADLX
-  library (to verify on the RX 9060 XT; no admin rights wanted); link = the
+  CPU % from Windows performance counters; temperatures from the same reader
+  the v1.4 "GPU temp" command uses (LibreHardwareMonitor's web server on
+  port 8085, HWiNFO shared memory as a fallback; not yet wired to the
+  readout, see "Changes since v1.3"); link = the
   tile-to-Jarvis `ping` time. Read every 2 s while visible, never while
   paused.
 - **Scrollable log:** about 10 rows visible, scroll back through history.
@@ -239,7 +242,7 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   has the same tool while `[tile] enabled` is on.
 - **Notices:** small pop-ups for what quiet mode didn't say out loud, and
   for errors (in red). They appear when the tile is compact, a banner, a
-  pill or a mini pill, never on the full tile (its log already shows them).
+  side strip, a pill or a mini pill, never on the full tile (its log already shows them).
   They fade after about 6 s; confirm and error notices stay until answered
   or fixed.
 - **Where notices go** (Aaron, 2026-12-17): `[tile] alerts_on = "screen2"`
@@ -303,6 +306,47 @@ testing.
   every layout and state. Those run in CI. Drag-to-dock on one and two
   monitors, mixed DPI and notices over a full-screen game can't run on a
   CI runner, so they go on the on-PC verify list.
+
+## Changes since v1.3 (kept in step with the mockup canvas)
+
+The mockup canvas has a page "v1.4 and next" with three boards: side docking, the music card that
+follows Spotify or the browser, and v1.4 on the tile. Each item there is tagged built, in review or
+planned. Every change that touches the tile updates the canvas and this section.
+
+- **Side docking (built, PR 48).** Layouts `side_left` and `side_right`: a full-height strip, 340 px
+  wide, flush with the work-area edge. It stacks status, the visualizer (fills the free height), the
+  song card, Steam and the CPU / GPU / link readout. Dock by dragging to a side edge (24 px zone; in a
+  corner top and bottom win; the seam between two screens never docks, so moving a window across
+  monitors can't dock it by accident), from the right-click menu, the Layout setting, or by voice
+  ("dock the tile on the left / right"). Under 560 px tall the Steam cell hides, under 420 px the
+  visualizer too. Smaller / Larger from a side dock go to pill / compact. Notices pop up just inside
+  the strip at its top, as on the banner.
+- **Music card follows what played last (planned, next).** The song card shows the source that most
+  recently started playing: Spotify, or a browser video (YouTube in Chrome, Edge or Firefox) read
+  through Windows' media controls (GSMTC). Show and control only, no YouTube search.
+  - The source label ("SPOTIFY // NOW PLAYING", "YOUTUBE // CHROME") and the card's left edge take
+    the source colour (Spotify green, browser off-white).
+  - The label is a button: a menu lists Auto (follows the most recent) and each live source with what
+    it is playing. A pick holds until any source starts playing again; Auto goes back to following.
+    A paused source stays shown until another one starts. Sources that close drop out.
+  - Prev, play/pause and next buttons sit on the card; hovering swaps the progress bar for a volume
+    slider. Volume is Spotify's own for Spotify, and the browser's session volume in the Windows mixer
+    for a browser (Windows media controls have no volume); the page's own player is never touched.
+  - Clicks and voice (pause, skip, previous, volume) act on the shown source. Spotify-only commands
+    (playlists, "like this song", the sleep timer) always go to Spotify. "Switch to YouTube" / "show
+    Spotify" pick a source; "what's playing" names it.
+  - Compact shows a small source word above the title, the pill a short tag (SPT / YT), the mini pill
+    no music; banner and side strip use the same label and menu as the full tile.
+- **v1.4 commands on the tile (built).** PC controls (lock, sleep, switch window, shutdown, restart,
+  quit game), temperatures, Steam downloads and playtime, like song, add to playlist, sleep timer and
+  routines all show as log rows and, where the form has no log, as pop-up notices. Shutdown, restart
+  and quit game use the confirm state (spoken yes or the YES / NO buttons). The wake speech check
+  (PR 41) has no visual: a wake from chatter that isn't speech is dropped and the tile stays on
+  Listening.
+- **Planned tile follow-ups for v1.4:** real temperatures in the readout (CPU load plus CPU and GPU
+  °C, gold above 80 °C, a dash when no reader answers); a LIKED mark and a sleep-timer countdown on
+  the song card, with a notice when the timer pauses the music; a Steam download row (name and
+  progress) while nothing is running.
 
 ## Build plan after Aaron picks a look
 
