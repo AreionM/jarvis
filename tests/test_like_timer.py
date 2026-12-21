@@ -87,3 +87,19 @@ def test_timer_fast_path(text, args):
 def test_like_fast_path():
     c = fast_path("like this song")
     assert c and c.name == "like_song" and c.args == {"playlist": ""}
+
+
+def test_timer_wording():
+    t, *_ = timer()
+    assert t("set", 60).message == "The music will stop in 1 hour."
+    assert t("set", 1).message == "The music will stop in 1 minute."
+
+
+def test_replaced_timer_firing_late_does_nothing():
+    t, paused, made, _ = timer()
+    t("set", 5)
+    t("set", 10)
+    made[0].fn()  # the old one fires anyway
+    assert paused == []
+    made[1].fn()
+    assert paused == [1]
