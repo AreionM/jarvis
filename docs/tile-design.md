@@ -74,8 +74,8 @@ Jarvis (Python, `jarvis run`)          Tile (Tauri 2: Rust host + one WebView2)
   WebView never loads anything remote (strict CSP).
 - **Steam:** running game from `HKCU\Software\Valve\Steam\RunningAppID`
   (a registry read every few seconds, nearly free), name from the library
-  scan Jarvis already has. Downloads and playtime are voice answers since v1.4; a download row on the
-  tile is planned (see "Changes since v1.3").
+  scan Jarvis already has. Downloads and playtime are voice answers since v1.4; with no game running the
+  Steam row shows a download and its progress (PR 52).
 - **Recent commands / quiet replies:** already produced by
   `CommandHandler` and `commands.jsonl`; sent as events, nothing re-read.
 - **Visualizer:** Jarvis already computes 80 ms mic frames. While the tile
@@ -205,10 +205,10 @@ Chosen look: **H, Redline 2.1** (mockup canvas, page "H refined"). Keep all of:
   answer), muted, asleep, **offline** (Jarvis not running: tile dims, keeps
   the last known song and game) and **mic lost** (bright red banner).
 - **CPU / GPU / link readout** in the tile header (also in the banner).
-  CPU % from Windows performance counters; temperatures from the same reader
+  CPU % from Windows performance counters; GPU °C from the same reader
   the v1.4 "GPU temp" command uses (LibreHardwareMonitor's web server on
-  port 8085, HWiNFO shared memory as a fallback; not yet wired to the
-  readout, see "Changes since v1.3"); link = the
+  port 8085, HWiNFO shared memory as a fallback; a dash when neither
+  answers); link = the
   tile-to-Jarvis `ping` time. Read every 2 s while visible, never while
   paused.
 - **Scrollable log:** about 10 rows visible, scroll back through history.
@@ -320,8 +320,9 @@ planned. Every change that touches the tile updates the canvas and this section.
   monitors can't dock it by accident), from the right-click menu, the Layout setting, or by voice
   ("dock the tile on the left / right"). Under 560 px tall the Steam cell hides, under 420 px the
   visualizer too. Smaller / Larger from a side dock go to pill / compact. Notices pop up just inside
-  the strip at its top, as on the banner.
-- **Music card follows what played last (planned, next).** The song card shows the source that most
+  the strip at its top (PR 51). Undocking floats it in its previous form; the right-click menu has
+  Dock left / Dock right.
+- **Music card follows what played last (built, PR 50).** The song card shows the source that most
   recently started playing: Spotify, or a browser video (YouTube in Chrome, Edge or Firefox) read
   through Windows' media controls (GSMTC). Show and control only, no YouTube search.
   - The source label ("SPOTIFY // NOW PLAYING", "YOUTUBE // CHROME") and the card's left edge take
@@ -329,9 +330,10 @@ planned. Every change that touches the tile updates the canvas and this section.
   - The label is a button: a menu lists Auto (follows the most recent) and each live source with what
     it is playing. A pick holds until any source starts playing again; Auto goes back to following.
     A paused source stays shown until another one starts. Sources that close drop out.
-  - Prev, play/pause and next buttons sit on the card; hovering swaps the progress bar for a volume
-    slider. Volume is Spotify's own for Spotify, and the browser's session volume in the Windows mixer
-    for a browser (Windows media controls have no volume); the page's own player is never touched.
+  - The full tile keeps its PREV / PAUSE / NEXT row (34 px buttons); hovering swaps the progress bar
+    for a volume slider. Volume is Spotify's own for Spotify, and the browser's session volume in the
+    Windows mixer for a browser (Windows media controls have no volume), so for a browser the slider
+    only appears while it is making sound. The page's own player is never touched.
   - Clicks and voice (pause, skip, previous, volume) act on the shown source. Spotify-only commands
     (playlists, "like this song", the sleep timer) always go to Spotify. "Switch to YouTube" / "show
     Spotify" pick a source; "what's playing" names it.
@@ -343,10 +345,12 @@ planned. Every change that touches the tile updates the canvas and this section.
   and quit game use the confirm state (spoken yes or the YES / NO buttons). The wake speech check
   (PR 41) has no visual: a wake from chatter that isn't speech is dropped and the tile stays on
   Listening.
-- **Planned tile follow-ups for v1.4:** real temperatures in the readout (CPU load plus CPU and GPU
-  °C, gold above 80 °C, a dash when no reader answers); a LIKED mark and a sleep-timer countdown on
-  the song card, with a notice when the timer pauses the music; a Steam download row (name and
-  progress) while nothing is running.
+- **Tile additions for v1.4 (built, PR 52):** the readout shows CPU % and the real GPU °C; a green
+  heart before the song title when it is in Liked Songs (it relies on a Spotify endpoint not yet
+  confirmed live; if that fails, no heart shows); a violet "SLEEP 23 MIN" tag in the card header
+  while a sleep timer runs; with no game running, the Steam row shows a download ("STEAM //
+  DOWNLOADING", name, percent) on the full tile, banner and side strip. Mock-UI flags for checking
+  them: `?source=browser`, `liked=1`, `sleep=23`, `download=43`, `nogame=1`.
 
 ## Build plan after Aaron picks a look
 
