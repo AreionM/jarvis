@@ -5,7 +5,8 @@ import { h } from './dom';
 import type { NowPlaying } from './types';
 
 let open: HTMLElement | null = null;
-const close = () => { open?.remove(); open = null; document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', onKey, true); };
+let watch = 0;
+const close = () => { clearInterval(watch); open?.remove(); open = null; document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', onKey, true); };
 const outside = (e: Event) => { if (open && !open.contains(e.target as Node)) close(); };
 const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
 
@@ -28,6 +29,7 @@ export function openSourceMenu(anchor: HTMLElement, n: NowPlaying | null) {
   menu.style.top = `${r.bottom + 2}px`;
   document.body.append(menu);
   open = menu;
+  watch = window.setInterval(() => { if (!anchor.isConnected) close(); }, 400); // the layout changed under it
   document.addEventListener('mousedown', outside, true);
   document.addEventListener('keydown', onKey, true);
 }

@@ -175,13 +175,13 @@ class Toolbox:
     def _do_launch_game(self, name: str) -> Result:
         return self.steam.launch(name)
 
-    def browser_playing(self) -> bool:
-        """Is a browser tab showing media controls? (False when the feature is off.)"""
-        b = self.browser
-        return b is not None and b.snapshot() is not None
+    def browser_shown(self) -> bool:
+        """Is the browser the music source commands act on right now? (Quick: no Spotify call when
+        no browser tab has media controls, and a recent decision is reused.)"""
+        return self.browser is not None and self.music.shown_fast() == "browser"
 
     def _do_media(self, action: str) -> Result:
-        if self.browser_playing() and self.music.shown() == "browser":
+        if self.browser_shown():
             self.browser.control(action)
             return Result.done("OK.")
         return self.media(action)
@@ -190,7 +190,7 @@ class Toolbox:
         return self.spotify.play_playlist(name, shuffle)
 
     def _do_now_playing(self) -> Result:
-        if self.browser_playing():
+        if self.browser_shown():
             card = self.music.update()
             if card and card["source"] == "browser":
                 said = f"{card['title']} by {card['artist']}" if card.get("artist") else card["title"]
@@ -236,9 +236,11 @@ class Toolbox:
 
     def _browser_volume(self, mode: str, amount: float) -> Result | None:
         """Volume for the browser when it is the shown source (its own session in the Windows mixer)."""
-        if not (self.browser_playing() and self.music.shown() == "browser"):
+        if not self.browser_shown():
             return None
-        now = self.browser.volume() or 0
+        now = self.browser.volume()
+        if now is None:  # the tab is silent, so it has no mixer entry yet: leave the volume to Spotify
+            return None
         percent = self.browser.set_volume(now + round(amount) if mode == "change" else round(amount))
         return Result.done(f"Browser volume {percent}%")
 

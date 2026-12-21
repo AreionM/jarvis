@@ -106,6 +106,7 @@ def test_commands_go_to_the_shown_source():
     m, sp, br, t = setup()
     sent = []
     sp.song = song("S", True)
+    m.update()
     m.control("pause", sent.append)
     assert sent == ["pause"] and br.sent == []
     t[0] = 10
@@ -148,3 +149,18 @@ def test_toolbox_media_and_volume_follow_the_shown_source():
     br.song = None  # the tab closes: Spotify (or nothing) again
     box.run("media", {"action": "next"})
     assert keys  # the media key went to Windows as before
+
+
+def test_pick_survives_its_own_source_resuming_and_fast_check_skips_spotify():
+    m, sp, br, t = setup()
+    sp.song = song("S", False)
+    br.song = song("Y", False, label="YOUTUBE")
+    m.update()
+    m.set_pick("browser")
+    br.song = song("Y", True, label="YOUTUBE")  # the picked source itself starts: pick stays
+    t[0] = 2
+    assert m.update()["pick"] == "browser"
+    # no browser media at all: a command never waits on Spotify
+    calls = []
+    m2 = MusicSources(lambda: calls.append(1), Browser(), clock=lambda: 100.0)
+    assert m2.shown_fast() == "spotify" and calls == []

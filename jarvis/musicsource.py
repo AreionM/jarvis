@@ -9,6 +9,7 @@ the sleep timer) never go through here.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -31,6 +32,7 @@ class MusicSources:
         self._was_playing: dict[str, bool] = {}
         self._last_shown: str | None = None
         self._cache: tuple[float, dict | None] | None = None
+        self._lock = threading.RLock()  # the tile poll and a voice command may both update
 
     # -- reading -------------------------------------------------------------
 
@@ -46,13 +48,17 @@ class MusicSources:
 
     def update(self) -> dict[str, Any] | None:
         """Poll both sources and decide what to show. The card (or None) carries `sources` for the menu."""
+        with self._lock:
+            return self._update()
+
+    def _update(self) -> dict[str, Any] | None:
         now = self._clock()
         live = self._read()
         for name, song in live.items():
             playing = bool(song and song.get("is_playing"))
             if playing and not self._was_playing.get(name):
                 self._started[name] = now
-                if self.pick != "auto":  # a pick holds only until a source starts playing again
+                if self.pick not in ("auto", name):  # a pick holds until a different source starts playing
                     self.pick = "auto"
             self._was_playing[name] = playing
         songs = {n: song for n, song in live.items() if song}
@@ -85,6 +91,17 @@ class MusicSources:
         card = self.current()
         return card["source"] if card else "spotify"
 
+    def shown_fast(self, max_age: float = 20.0) -> str:
+        """The shown source for a command, without waiting on Spotify: the last decision if it is recent,
+        else a quick look at the browser (no browser media means Spotify, with no Spotify call)."""
+        with self._lock:
+            if self._cache is not None and self._clock() - self._cache[0] < max_age:
+                return self._cache[1]["source"] if self._cache[1] else "spotify"
+            if self.browser is None or self.browser.snapshot() is None:
+                return "spotify"
+            card = self._update()
+            return card["source"] if card else "spotify"
+
     # -- choosing and acting -------------------------------------------------
 
     def set_pick(self, source: str) -> str:
@@ -96,7 +113,7 @@ class MusicSources:
 
     def control(self, action: str, spotify_media: Callable[[str], Any]) -> Any:
         """Pause, skip and so on on the shown source."""
-        if self.shown() == "browser" and self.browser is not None:
+        if self.shown_fast() == "browser" and self.browser is not None:
             self.browser.control(action)
             return None
         return spotify_media(action)

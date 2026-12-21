@@ -50,7 +50,7 @@ def card(s: dict[str, Any], label: str) -> dict[str, Any]:
         "title": s["title"], "artist": s.get("artist", ""), "album": "", "art_url": None,
         "progress_ms": int(s.get("position_ms", 0)), "duration_ms": int(s.get("duration_ms", 0)),
         "is_playing": s["status"] == PLAYING, "volume_pct": s.get("volume_pct"),
-        "source": "browser", "source_label": label, "source_app": app_name(s["app"]),
+        "source": "browser", "source_label": label.upper(), "source_app": app_name(s["app"]),
     }
 
 
@@ -96,6 +96,7 @@ class BrowserMedia:
     def __init__(self, label: str = "YouTube", sessions: Callable[[], list[dict[str, Any]]] | None = None,
                  volume_sessions: Callable[[], list[Any]] = browser_volume_sessions):
         self.label = label
+        self._live = sessions is None
         self._sessions = sessions or (lambda: _run(_sessions())[1])
         self._volume_sessions = volume_sessions
 
@@ -121,13 +122,14 @@ class BrowserMedia:
         if action not in ("play", "pause", "next", "previous"):
             raise ToolError(f"Unknown media action {action!r}.")
         try:
+            if self._live:  # fetch and use the session in one event loop
+                if not _run(_control(action)):
+                    raise ToolError("Nothing is playing in your browser.")
+                return
             s = pick_session(self._sessions())
             if s is None:
                 raise ToolError("Nothing is playing in your browser.")
-            session = s["session"]
-            call = {"play": session.try_play_async, "pause": session.try_pause_async,
-                    "next": session.try_skip_next_async, "previous": session.try_skip_previous_async}[action]
-            _run(_await(call()))
+            _run(_await(_op(s["session"], action)))
         except ToolError:
             raise
         except Exception as e:
@@ -154,5 +156,19 @@ class BrowserMedia:
         return percent
 
 
+def _op(session, action: str):
+    return {"play": session.try_play_async, "pause": session.try_pause_async,
+            "next": session.try_skip_next_async, "previous": session.try_skip_previous_async}[action]()
+
+
 async def _await(op):
     return await op
+
+
+async def _control(action: str) -> bool:
+    _, sessions = await _sessions()
+    s = pick_session(sessions)
+    if s is None:
+        return False
+    await _op(s["session"], action)
+    return True

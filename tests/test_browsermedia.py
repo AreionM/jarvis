@@ -25,7 +25,7 @@ def test_card_shape():
     c = card(TAB, "YouTube")
     assert c["title"] == "Lofi beats" and c["artist"] == "Chill Channel" and c["is_playing"]
     assert c["progress_ms"] == 5000 and c["duration_ms"] == 200000
-    assert c["source"] == "browser" and c["source_label"] == "YouTube" and c["source_app"] == "CHROME"
+    assert c["source"] == "browser" and c["source_label"] == "YOUTUBE" and c["source_app"] == "CHROME"
 
 
 class Vol:
