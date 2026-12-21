@@ -1,0 +1,174 @@
+"""Music and video playing in a browser (YouTube and the like), through Windows media controls.
+
+Windows lists every app that shows "now playing" controls. Browsers are among them, so the title,
+channel, position and play/pause/skip of a YouTube tab come from there, with no account and no
+browser add-on. Windows doesn't say which site it is, so the card is labelled by `label`.
+Volume is the browser's own volume in the Windows mixer (the audio session of its process).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sys
+from collections.abc import Callable
+from typing import Any
+
+from .base import ToolError
+
+log = logging.getLogger(__name__)
+
+BROWSERS = ("chrome", "msedge", "edge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "thorium")
+PLAYING, PAUSED = 4, 5  # GlobalSystemMediaTransportControlsSessionPlaybackStatus
+
+
+def is_browser(app_id: str) -> bool:
+    return any(b in app_id.lower() for b in BROWSERS)
+
+
+def pick_session(sessions: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The browser session to show: one that is playing, else the first browser session with a title."""
+    mine = [s for s in sessions if is_browser(s["app"]) and s.get("title")]
+    for s in mine:
+        if s["status"] == PLAYING:
+            return s
+    return mine[0] if mine else None
+
+
+APP_NAMES = (("operagx", "OPERA GX"), ("opera", "OPERA"), ("msedge", "EDGE"), ("edge", "EDGE"), ("chrome", "CHROME"),
+             ("firefox", "FIREFOX"), ("brave", "BRAVE"), ("vivaldi", "VIVALDI"), ("arc", "ARC"), ("zen", "ZEN"))
+
+
+def app_name(app_id: str) -> str:
+    low = app_id.lower()
+    return next((name for key, name in APP_NAMES if key in low), "BROWSER")
+
+
+def card(s: dict[str, Any], label: str) -> dict[str, Any]:
+    """The now-playing message for the tile."""
+    return {
+        "title": s["title"], "artist": s.get("artist", ""), "album": "", "art_url": None,
+        "progress_ms": int(s.get("position_ms", 0)), "duration_ms": int(s.get("duration_ms", 0)),
+        "is_playing": s["status"] == PLAYING, "volume_pct": s.get("volume_pct"),
+        "source": "browser", "source_label": label.upper(), "source_app": app_name(s["app"]),
+    }
+
+
+async def _sessions() -> tuple[Any, list[dict[str, Any]]]:
+    from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
+
+    mgr = await Manager.request_async()
+    out = []
+    for s in mgr.get_sessions():
+        app = s.source_app_user_model_id or ""
+        if not is_browser(app):
+            continue
+        info = await s.try_get_media_properties_async()
+        if info is None:
+            continue
+        pb, tl = s.get_playback_info(), s.get_timeline_properties()
+        out.append({
+            "app": app, "title": info.title, "artist": info.artist or info.album_artist,
+            "status": int(pb.playback_status), "session": s,
+            "position_ms": tl.position.total_seconds() * 1000,
+            "duration_ms": max(0.0, (tl.end_time - tl.start_time).total_seconds() * 1000),
+        })
+    return mgr, out
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def browser_volume_sessions():
+    """The Windows mixer entries of running browsers."""
+    from pycaw.pycaw import AudioUtilities
+
+    found = []
+    for s in AudioUtilities.GetAllSessions():
+        p = s.Process
+        if p is not None and is_browser(p.name()):
+            found.append(s)
+    return found
+
+
+class BrowserMedia:
+    def __init__(self, label: str = "YouTube", sessions: Callable[[], list[dict[str, Any]]] | None = None,
+                 volume_sessions: Callable[[], list[Any]] = browser_volume_sessions):
+        self.label = label
+        self._live = sessions is None
+        self._sessions = sessions or (lambda: _run(_sessions())[1])
+        self._volume_sessions = volume_sessions
+
+    def available(self) -> bool:
+        return sys.platform == "win32"
+
+    def snapshot(self) -> dict[str, Any] | None:
+        """What the browser is playing, or None. Never raises: a missing piece is just no card."""
+        if not self.available():
+            return None
+        try:
+            s = pick_session(self._sessions())
+        except Exception as e:
+            log.debug("Browser media: %s", e)
+            return None
+        if s is None:
+            return None
+        out = card(s, self.label)
+        out["volume_pct"] = self.volume()
+        return out
+
+    def control(self, action: str) -> None:
+        if action not in ("play", "pause", "next", "previous"):
+            raise ToolError(f"Unknown media action {action!r}.")
+        try:
+            if self._live:  # fetch and use the session in one event loop
+                if not _run(_control(action)):
+                    raise ToolError("Nothing is playing in your browser.")
+                return
+            s = pick_session(self._sessions())
+            if s is None:
+                raise ToolError("Nothing is playing in your browser.")
+            _run(_await(_op(s["session"], action)))
+        except ToolError:
+            raise
+        except Exception as e:
+            log.warning("Browser media control failed: %s", e)
+            raise ToolError("I couldn't control the browser's media.") from e
+
+    def volume(self) -> int | None:
+        try:
+            vols = [s.SimpleAudioVolume.GetMasterVolume() for s in self._volume_sessions()]
+        except Exception:
+            return None
+        return round(max(vols) * 100) if vols else None
+
+    def set_volume(self, percent: int) -> int:
+        percent = max(0, min(100, int(percent)))
+        try:
+            sessions = self._volume_sessions()
+        except Exception as e:
+            raise ToolError("I can't reach the browser's volume.") from e
+        if not sessions:
+            raise ToolError("The browser isn't making sound, so I can't set its volume yet.")
+        for s in sessions:
+            s.SimpleAudioVolume.SetMasterVolume(percent / 100, None)
+        return percent
+
+
+def _op(session, action: str):
+    return {"play": session.try_play_async, "pause": session.try_pause_async,
+            "next": session.try_skip_next_async, "previous": session.try_skip_previous_async}[action]()
+
+
+async def _await(op):
+    return await op
+
+
+async def _control(action: str) -> bool:
+    _, sessions = await _sessions()
+    s = pick_session(sessions)
+    if s is None:
+        return False
+    await _op(s["session"], action)
+    return True

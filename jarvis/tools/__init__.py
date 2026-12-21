@@ -127,6 +127,22 @@ class Toolbox:
         )
 
     @property
+    def browser(self):
+        from .browsermedia import BrowserMedia
+
+        return self._get("browser", lambda: BrowserMedia(self.cfg.music.browser_label) if self.cfg.music.browser else None)
+
+    @property
+    def music(self):
+        """Which source (Spotify or the browser) the card shows and the media commands act on."""
+        from ..musicsource import MusicSources
+
+        def spotify_player():
+            return self.spotify.player() if self.spotify.is_connected() else None
+
+        return self._get("music", lambda: MusicSources(spotify_player, self.browser))
+
+    @property
     def sleep_timer(self):
         from .sleeptimer import SleepTimer
 
@@ -159,14 +175,34 @@ class Toolbox:
     def _do_launch_game(self, name: str) -> Result:
         return self.steam.launch(name)
 
+    def browser_shown(self) -> bool:
+        """Is the browser the music source commands act on right now? (Quick: no Spotify call when
+        no browser tab has media controls, and a recent decision is reused.)"""
+        return self.browser is not None and self.music.shown_fast() == "browser"
+
     def _do_media(self, action: str) -> Result:
+        if self.browser_shown():
+            self.browser.control(action)
+            return Result.done("OK.")
         return self.media(action)
 
     def _do_play_playlist(self, name: str, shuffle: bool = True) -> Result:
         return self.spotify.play_playlist(name, shuffle)
 
     def _do_now_playing(self) -> Result:
+        if self.browser_shown():
+            card = self.music.update()
+            if card and card["source"] == "browser":
+                said = f"{card['title']} by {card['artist']}" if card.get("artist") else card["title"]
+                return Result.done(f"{said} on {card['source_label']}", news=True)
         return self.spotify.now_playing()
+
+    def _do_music_source(self, source: str) -> Result:
+        pick = {"youtube": "browser", "browser": "browser", "spotify": "spotify", "auto": "auto"}.get(source.lower())
+        if pick is None:
+            raise ToolError("Pick auto, Spotify or YouTube.")
+        self.music.set_pick(pick)
+        return Result.done("Showing the most recent music." if pick == "auto" else f"Showing {source.title()}.")
 
     def _do_play_music(self, query: str, kind: str = "any", shuffle: bool = False, queue: bool = False) -> Result:
         return self.spotify.play_music(query, kind, shuffle, queue)
@@ -184,6 +220,8 @@ class Toolbox:
 
     def _do_set_volume(self, target: str, mode: str, db: float) -> Result:
         if target == "music" and self.music_on_spotify():  # the fast path's "turn the music down"
+            if mode == "change" and (r := self._browser_volume(mode, round(db * 10 / 3) or (5 if db > 0 else -5))):
+                return r
             if mode == "change":
                 # The same words as for decibels: a small step (3 dB) is 10 points, "a lot" 33.
                 return self.spotify.change_volume(round(db * 10 / 3) or (5 if db > 0 else -5))
@@ -196,7 +234,19 @@ class Toolbox:
             return self.voicemeeter.set_volume(target, level_db=db)
         raise ToolError("Volume mode must be change or level.")
 
+    def _browser_volume(self, mode: str, amount: float) -> Result | None:
+        """Volume for the browser when it is the shown source (its own session in the Windows mixer)."""
+        if not self.browser_shown():
+            return None
+        now = self.browser.volume()
+        if now is None:  # the tab is silent, so it has no mixer entry yet: leave the volume to Spotify
+            return None
+        percent = self.browser.set_volume(now + round(amount) if mode == "change" else round(amount))
+        return Result.done(f"Browser volume {percent}%")
+
     def _do_music_volume(self, mode: str, amount: float) -> Result:
+        if mode in ("change", "level") and (r := self._browser_volume(mode, amount)):
+            return r
         if mode == "change":
             return self.spotify.change_volume(round(amount))
         if mode == "level":
@@ -439,6 +489,14 @@ class Toolbox:
                 ),
             },
         ]
+        tools.append(
+            {
+                "name": "music_source",
+                "description": "Choose which player the music card and the play/pause/skip/volume commands act on: "
+                "spotify, youtube (what plays in the browser), or auto (whatever started most recently).",
+                "input_schema": _schema({"source": {"type": "string", "enum": ["auto", "spotify", "youtube"]}}),
+            }
+        )
         tools.append(
             {
                 "name": "steam_info",

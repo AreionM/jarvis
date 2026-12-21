@@ -14,3 +14,16 @@ def _no_real_side_effects(monkeypatch):
     if hasattr(os, "startfile"):
         monkeypatch.setattr(os, "startfile", refuse)
     monkeypatch.setattr(webbrowser, "open", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_browser_media(monkeypatch):
+    """Tests must never read the media sessions or mixer of the PC they run on."""
+    from jarvis.tools import browsermedia
+
+    real_init = browsermedia.BrowserMedia.__init__
+
+    def init(self, label="YouTube", sessions=None, volume_sessions=None):
+        real_init(self, label, sessions or (lambda: []), volume_sessions or (lambda: []))
+
+    monkeypatch.setattr(browsermedia.BrowserMedia, "__init__", init)

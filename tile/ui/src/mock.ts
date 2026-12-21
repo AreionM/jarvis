@@ -100,8 +100,17 @@ export function createMock(): Bridge & { ctl: MockCtl } {
     return { kind: 'state', state: base, line: line[v], prompt: v === 'confirm' ? 'Close Discord?' : undefined, word: v === 'error' ? 'Mic lost' : undefined };
   };
 
+  // ?source=browser shows a YouTube tab as the music source; both are live, so the source menu has two entries.
+  let musicSource: 'spotify' | 'browser' = q.get('source') === 'browser' ? 'browser' : 'spotify';
+  let musicPick: 'auto' | 'spotify' | 'browser' = 'auto';
+  const sourcesList = () => [
+    { id: 'spotify', title: 'Midnight City', playing: musicSource === 'spotify' && playing, label: 'SPOTIFY' },
+    { id: 'browser', title: 'lofi hip hop radio', playing: musicSource === 'browser' && playing, label: 'YOUTUBE' },
+  ];
   const nowEvent = () => (hasMusic
-    ? { kind: 'now_playing', title: 'Midnight City', artist: 'M83', album: 'Hurry Up, We’re Dreaming', progress_ms: progress, duration_ms: 243_000, is_playing: playing, volume_pct: volume }
+    ? (musicSource === 'browser'
+      ? { kind: 'now_playing', title: 'lofi hip hop radio - beats to relax/study to', artist: 'Lofi Girl', album: '', progress_ms: progress, duration_ms: 0, is_playing: playing, volume_pct: volume, source: 'browser', source_label: 'YOUTUBE', source_app: 'CHROME', sources: sourcesList(), pick: musicPick }
+      : { kind: 'now_playing', title: 'Midnight City', artist: 'M83', album: 'Hurry Up, We’re Dreaming', progress_ms: progress, duration_ms: 243_000, is_playing: playing, volume_pct: volume, source: 'spotify', source_label: 'SPOTIFY', source_app: 'SPOTIFY', sources: sourcesList(), pick: musicPick })
     : { kind: 'now_playing', none: true });
   const steamEvent = () => ({ kind: 'steam', game: hasGame ? 'HELLDIVERS 2' : null, app_id: 553850, started_at: new Date(Date.now() - 72 * 60_000).toISOString() });
 
@@ -172,6 +181,7 @@ export function createMock(): Bridge & { ctl: MockCtl } {
       case 'media':
         if (a.action === 'pause') playing = false; else if (a.action === 'play') playing = true; else progress = 0;
         bus(nowEvent()); return {};
+      case 'music_source': { const v = String(a.source); musicPick = v === 'youtube' ? 'browser' : (v as typeof musicPick); if (musicPick !== 'auto') musicSource = musicPick; bus(nowEvent()); return { source: musicPick }; }
       case 'volume': volume = a.percent; console.info('[mock] volume', a.target, a.percent); return { percent: volume };
       case 'mute_listening': setView(a.on ? 'muted' : 'listening'); return {};
       case 'talk_now': setView('listening'); return {};
