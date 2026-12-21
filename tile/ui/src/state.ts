@@ -142,12 +142,12 @@ function reduceBus(s: AppState, m: BusMessage, now: number): AppState {
         progress_ms: n.progress_ms ?? 0, duration_ms: n.duration_ms ?? 0, is_playing: !!n.is_playing,
         volume_pct: n.volume_pct ?? s.now?.volume_pct ?? null,
         source: n.source ?? 'spotify', source_label: n.source_label ?? 'SPOTIFY', source_app: n.source_app ?? '',
-        sources: n.sources ?? [], pick: n.pick ?? 'auto',
+        sources: n.sources ?? [], pick: n.pick ?? 'auto', liked: n.liked ?? null, sleep_min: n.sleep_min ?? null,
       };
       return { ...s, now: next, nowAt: now };
     }
     case 'steam':
-      return { ...s, steam: m.game ? { game: m.game, app_id: m.app_id ?? null, started_at: m.started_at ?? null } : null };
+      return { ...s, steam: m.game || m.download ? { game: m.game ?? null, app_id: m.app_id ?? null, started_at: m.started_at ?? null, download: m.download ?? null } : null };
     case 'readout':
       return s.cpu === m.cpu_pct && s.gpu === m.gpu_c ? s : { ...s, cpu: m.cpu_pct, gpu: m.gpu_c };
     case 'settings':

@@ -213,7 +213,14 @@ class Steam:
 
     def downloads(self) -> Result:
         """Games still downloading or updating, with how far along each is."""
-        busy = []
+        busy = [f"{n} {p}%" if p is not None else f"{n} waiting" for n, p in self.download_progress()]
+        if not busy:
+            return Result.done("Nothing is downloading.", news=True)
+        return Result.done("Downloading " + ", ".join(busy[:3]) + ".", news=True)
+
+    def download_progress(self) -> list[tuple[str, int | None]]:
+        """(game, percent or None when it hasn't started) for every download or update in progress."""
+        busy: list[tuple[str, int | None]] = []
         for lib in library_dirs(self.steam_dir):
             for acf in sorted((lib / "steamapps").glob("appmanifest_*.acf")):
                 try:
@@ -225,10 +232,8 @@ class Steam:
                 except (OSError, ValueError):
                     continue
                 if name and not _NOT_GAMES.search(name) and (flags & (1 | 2 | 256 | 1024) and flags & 4 == 0 or 0 < done < total):
-                    busy.append(f"{name} {min(done, total) * 100 // total}%" if total else f"{name} waiting")
-        if not busy:
-            return Result.done("Nothing is downloading.", news=True)
-        return Result.done("Downloading " + ", ".join(busy[:3]) + ".", news=True)
+                    busy.append((name, min(done, total) * 100 // total if total else None))
+        return busy
 
     def playtime_minutes(self) -> dict[str, int]:
         """Minutes played per app id, from Steam's local settings (most played account wins)."""

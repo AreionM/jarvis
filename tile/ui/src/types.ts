@@ -28,6 +28,9 @@ export interface NowPlaying {
   /** Every player that is live now, for the source menu, and the pick that holds ('auto' = most recent). */
   sources?: SourceEntry[];
   pick?: MusicSource | 'auto';
+  /** In Liked Songs (Spotify songs; null when Spotify won't say), and minutes left on the sleep timer. */
+  liked?: boolean | null;
+  sleep_min?: number | null;
 }
 
 export type MusicSource = 'spotify' | 'browser';
@@ -37,6 +40,8 @@ export interface SteamInfo {
   game: string | null;
   app_id?: number | null;
   started_at?: string | null;
+  /** A Steam download or update in progress (pct is null until it starts). */
+  download?: { name: string; pct: number | null } | null;
 }
 
 export interface Notice {

@@ -30,6 +30,10 @@ class SleepTimer:
         t.start()
         return t
 
+    def remaining_s(self) -> float | None:
+        """Seconds until the music stops, or None when no timer is set."""
+        return None if self._timer is None else max(0.0, self._ends - self._clock())
+
     def _fire(self, mine: list) -> None:
         with self._lock:
             if self._timer is not mine[0]:  # replaced or cancelled while firing

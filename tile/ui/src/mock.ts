@@ -110,9 +110,9 @@ export function createMock(): Bridge & { ctl: MockCtl } {
   const nowEvent = () => (hasMusic
     ? (musicSource === 'browser'
       ? { kind: 'now_playing', title: 'lofi hip hop radio - beats to relax/study to', artist: 'Lofi Girl', album: '', progress_ms: progress, duration_ms: 0, is_playing: playing, volume_pct: volume, source: 'browser', source_label: 'YOUTUBE', source_app: 'CHROME', sources: sourcesList(), pick: musicPick }
-      : { kind: 'now_playing', title: 'Midnight City', artist: 'M83', album: 'Hurry Up, We’re Dreaming', progress_ms: progress, duration_ms: 243_000, is_playing: playing, volume_pct: volume, source: 'spotify', source_label: 'SPOTIFY', source_app: 'SPOTIFY', sources: sourcesList(), pick: musicPick })
+      : { kind: 'now_playing', title: 'Midnight City', artist: 'M83', album: 'Hurry Up, We’re Dreaming', progress_ms: progress, duration_ms: 243_000, is_playing: playing, volume_pct: volume, source: 'spotify', source_label: 'SPOTIFY', source_app: 'SPOTIFY', sources: sourcesList(), pick: musicPick, liked: q.get('liked') === '1', sleep_min: q.get('sleep') ? Number(q.get('sleep')) : null })
     : { kind: 'now_playing', none: true });
-  const steamEvent = () => ({ kind: 'steam', game: hasGame ? 'HELLDIVERS 2' : null, app_id: 553850, started_at: new Date(Date.now() - 72 * 60_000).toISOString() });
+  const steamEvent = () => ({ kind: 'steam', game: hasGame ? 'HELLDIVERS 2' : null, app_id: 553850, started_at: new Date(Date.now() - 72 * 60_000).toISOString(), download: q.get('download') ? { name: 'Deep Rock Galactic', pct: Number(q.get('download')) } : null });
 
   const levelFrame = (): number[] => {
     const amp = view === 'speaking' ? 0.9 : view === 'listening' ? 0.45 : view === 'working' ? 0.14 : view === 'confirm' ? 0.3 : 0;
