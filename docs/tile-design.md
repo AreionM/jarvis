@@ -309,8 +309,8 @@ testing.
 
 ## Changes since v1.3 (kept in step with the mockup canvas)
 
-The mockup canvas has a page "v1.4 and next" with three boards: side docking, the music card that
-follows Spotify or the browser, and v1.4 on the tile. Each item there is tagged built, in review or
+The mockup canvas has a page "v1.4 and next" with four boards: side docking, the music card that
+follows Spotify or the browser, v1.4 on the tile, and follow-up listening. Each item there is tagged built, in review or
 planned. Every change that touches the tile updates the canvas and this section.
 
 - **Side docking (built, PR 48).** Layouts `side_left` and `side_right`: a full-height strip, 340 px
@@ -351,6 +351,22 @@ planned. Every change that touches the tile updates the canvas and this section.
   while a sleep timer runs; with no game running, the Steam row shows a download ("STEAM //
   DOWNLOADING", name, percent) on the full tile, banner and side strip. Mock-UI flags for checking
   them: `?source=browser`, `liked=1`, `sleep=23`, `download=43`, `nogame=1`.
+- **v1.5 on the tile (built, PRs 54-55).** "Remember / forget", quick answers, "play my usual" and
+  "launch what I played last" show as ordinary log rows; the answers are spoken or, in quiet mode,
+  pop up as notices like any other news. No new visuals.
+- **Follow-up listening state (planned).** After a spoken Claude answer Jarvis listens again for a
+  few seconds without the wake word (`[followup]`, 6 s, up to 3 turns). Today the tile just shows
+  Listening. The planned state:
+  - Jarvis sends a state event `state = "followup"` with `window_s`, `turn` and `max_turns` when the
+    window opens; the tile draws the countdown itself. An older tile treats the unknown state as
+    listening.
+  - Full tile: the cyan word FOLLOW-UP, a "1 OF 3" turn tag, the line "Go ahead, no need to say
+    Jarvis" and a thin cyan bar that drains over the window. Pill: "FOLLOW-UP · Go ahead · 2 of 3"
+    with a draining bottom edge. Mini pill: "ASK MORE". Compact, banner and side strip: the word,
+    the line and a drain bar under the visualizer. Log rows from a follow-up are indented with a
+    cyan "↳ FOLLOW-UP" mark.
+  - Talking moves it to Working as usual; silence returns it to Listening with no chime. Never shown
+    while muted or asleep, no notices, no pulsing; with reduced motion the bar steps once a second.
 
 ## Build plan after Aaron picks a look
 
