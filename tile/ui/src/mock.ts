@@ -95,9 +95,9 @@ export function createMock(): Bridge & { ctl: MockCtl } {
     const base = v === 'offline' ? 'stopped' : (v as JarvisState);
     const line: Record<string, string> = {
       listening: 'Say “hey Jarvis”', working: 'Launching HELLDIVERS 2…', speaking: '“Playing Midnight City by M83.”', muted: 'Listening off. Ctrl+Alt+M turns it back on',
-      asleep: 'Say “wake up” to start again', confirm: '', error: 'Microphone not found. Retrying every 30 s', offline: DEFAULT_LINES.offline,
+      followup: 'Go ahead, no need to say “Jarvis”', asleep: 'Say “wake up” to start again', confirm: '', error: 'Microphone not found. Retrying every 30 s', offline: DEFAULT_LINES.offline,
     };
-    return { kind: 'state', state: base, line: line[v], prompt: v === 'confirm' ? 'Close Discord?' : undefined, word: v === 'error' ? 'Mic lost' : undefined };
+    return { kind: 'state', state: base, line: line[v], prompt: v === 'confirm' ? 'Close Discord?' : undefined, word: v === 'error' ? 'Mic lost' : undefined, ...(v === 'followup' ? { window_s: 6, turn: 1, max_turns: 3 } : {}) };
   };
 
   // ?source=browser shows a YouTube tab as the music source; both are live, so the source menu has two entries.

@@ -1,9 +1,9 @@
 // Shapes of the messages in tile/PROTOCOL.md. Keep this file and that one in step.
 
-export type JarvisState = 'listening' | 'working' | 'speaking' | 'confirm' | 'muted' | 'asleep' | 'error' | 'stopped';
+export type JarvisState = 'listening' | 'working' | 'speaking' | 'confirm' | 'muted' | 'asleep' | 'error' | 'stopped' | 'followup';
 /** What the tile shows: a Jarvis state, or "offline" when the link is down or Jarvis stopped. */
-export type ViewState = 'listening' | 'working' | 'speaking' | 'confirm' | 'muted' | 'asleep' | 'offline' | 'error';
-export const VIEW_STATES: ViewState[] = ['listening', 'working', 'speaking', 'confirm', 'muted', 'asleep', 'offline', 'error'];
+export type ViewState = 'listening' | 'followup' | 'working' | 'speaking' | 'confirm' | 'muted' | 'asleep' | 'offline' | 'error';
+export const VIEW_STATES: ViewState[] = ['listening', 'followup', 'working', 'speaking', 'confirm', 'muted', 'asleep', 'offline', 'error'];
 
 export type Layout = 'full' | 'compact' | 'banner_top' | 'banner_bottom' | 'side_left' | 'side_right' | 'pill' | 'mini_pill';
 export const LAYOUTS: Layout[] = ['full', 'compact', 'banner_top', 'banner_bottom', 'side_left', 'side_right', 'pill', 'mini_pill'];
@@ -57,8 +57,8 @@ export interface Notice {
 // ---- events (Jarvis -> UI) ----
 interface Base { type: 'event'; seq?: number; ts?: string }
 export type BusEvent =
-  | (Base & { kind: 'state'; state: JarvisState; line?: string; prompt?: string; word?: string })
-  | (Base & { kind: 'command'; text: string; route?: string; tool?: string; ok?: boolean; result?: string; seconds?: number })
+  | (Base & { kind: 'state'; state: JarvisState; line?: string; prompt?: string; word?: string; window_s?: number; turn?: number; max_turns?: number })
+  | (Base & { kind: 'command'; text: string; route?: string; tool?: string; ok?: boolean; result?: string; seconds?: number; followup?: boolean })
   | (Base & { kind: 'reply'; text: string; spoken: boolean })
   | (Base & { kind: 'notice' } & Notice)
   | (Base & { kind: 'now_playing' } & (Partial<NowPlaying> & { none?: boolean }))
@@ -85,6 +85,7 @@ export interface HistoryItem {
   outcome?: string;
   spoken?: boolean;
   seconds?: number;
+  followup?: boolean;
 }
 export interface HistoryPage { items: HistoryItem[]; more: boolean }
 

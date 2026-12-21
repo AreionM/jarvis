@@ -320,7 +320,7 @@ def history_page(path: Any, before: str | None = None, limit: int = 50) -> dict[
     return {"items": items, "more": more}
 
 
-HISTORY_FIELDS = ("ts", "text", "route", "tool", "ok", "result", "reply", "outcome", "spoken")
+HISTORY_FIELDS = ("ts", "text", "route", "tool", "ok", "result", "reply", "outcome", "spoken", "followup")
 
 
 def _history_row(entry: dict[str, Any]) -> dict[str, Any]:

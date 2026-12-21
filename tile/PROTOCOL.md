@@ -20,7 +20,7 @@ Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
 - Shell sends `{"type":"hello","token":"..."}` first. Then it receives
   `welcome`, the backlog of events, and live events.
 - Events (`type: "event"`, with `seq`, `ts`, `kind`):
-  - `state`: `state` = listening | working | speaking | confirm | muted | asleep | error | stopped; optional `line` (plain-words subtitle), `prompt` (confirm question).
+  - `state`: `state` = listening | followup | working | speaking | confirm | muted | asleep | error | stopped; optional `line` (plain-words subtitle), `prompt` (confirm question). `followup` (v1.5) means a follow-up window is open (no wake word needed) and carries `window_s`, `turn` (1-based) and `max_turns`; speech starting sends `working`, the window ending with nothing heard sends `listening` (no chime). It is never sent while muted or asleep, and makes no notice. A tile that doesn't know `followup` should treat it as `listening`. `command` events from a follow-up carry `followup: true` (history rows too).
   - `command`: `text` (what was heard), `route`, `tool`, `ok`, `result`, `seconds`.
   - `reply`: `text`, `spoken` (bool; false = quiet reply, shown with a cyan marker).
   - `notice`: `level` = done | spotify | quiet | confirm | steam | error, `title`, `text`, `sticky` (bool: stays until answered/fixed), `id`.

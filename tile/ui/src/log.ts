@@ -17,6 +17,8 @@ export interface Row {
   quiet: boolean;
   /** Reply seen (so a later reply does not attach to this row). */
   replied: boolean;
+  /** Heard in a follow-up window, without the wake word. */
+  followup?: boolean;
 }
 
 export const ROW_H = 34;
@@ -53,6 +55,7 @@ export function fromCommand(ev: Extract<BusEvent, { kind: 'command' }>, fallback
     seconds: ev.seconds ?? null,
     quiet: false,
     replied: false,
+    followup: ev.followup === true,
   };
 }
 
@@ -70,6 +73,7 @@ export function fromHistory(it: HistoryItem): Row {
     seconds: it.seconds ?? null,
     quiet: it.spoken === false && !!it.reply,
     replied: !!it.reply,
+    followup: it.followup === true,
   };
 }
 
