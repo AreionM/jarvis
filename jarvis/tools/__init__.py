@@ -118,6 +118,12 @@ class Toolbox:
 
         return self._get("voice", lambda: VoiceTool(self.voice_state))
 
+    @property
+    def ideas(self):
+        from .ideas import Ideas
+
+        return self._get("ideas", lambda: Ideas())
+
     # -- dispatch -----------------------------------------------------------
 
     def run(self, name: str, args: dict[str, Any] | None = None) -> Result:
@@ -203,6 +209,9 @@ class Toolbox:
 
     def _do_voice(self, action: str, name: str = "") -> Result:
         return self.voice(action, name)
+
+    def _do_feature_idea(self, idea: str) -> Result:
+        return self.ideas.add(idea)
 
     def _do_tile(self, action: str) -> Result:
         if action not in TILE_ACTIONS:
@@ -378,6 +387,15 @@ class Toolbox:
                 "input_schema": _schema(
                     {"action": {"type": "string", "enum": list(VOICE_ACTIONS)}, "name": {"type": "string"}}
                 ),
+            }
+        )
+        tools.append(
+            {
+                "name": "feature_idea",
+                "description": "Save an idea for a new Jarvis feature to the user's to-do list ('feature idea: "
+                "show the weather on the tile', 'add a feature: ...'). Pass the idea in the user's own words, "
+                "without the 'feature idea' lead-in.",
+                "input_schema": _schema({"idea": {"type": "string"}}),
             }
         )
         if self.cfg.tile.enabled:

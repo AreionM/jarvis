@@ -207,6 +207,14 @@ def _voice_which(m):
     return Call("voice", {"action": "which", "name": ""})
 
 
+@rule(
+    r"(?:add (?:a )?(?:new )?feature(?: idea| request)?|(?:new )?feature (?:idea|request)|idea for jarvis)"
+    r"(?: for jarvis| to jarvis)? (?!(?:idea|request)$)(?P<idea>.{3,})"
+)
+def _feature_idea(m):
+    return Call("feature_idea", {"idea": m["idea"].strip()})
+
+
 # -- desktop tile ("widget") ------------------------------------------------------
 
 _TILE = r"(?:the |my |your )?(?:tile|widget)"  # not "overlay": that means Steam or Discord to a gamer
