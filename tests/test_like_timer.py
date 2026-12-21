@@ -121,3 +121,12 @@ def test_is_liked_is_remembered_and_like_updates_it():
     sp.like_current()
     assert sp.is_liked("spotify:track:abc") is True
     assert sp.player()["uri"] == "spotify:track:abc"
+
+
+def test_liked_lookup_backs_off_after_a_failure():
+    api = FakeSpotifyAPI()
+    sp, _ = make(api)
+    assert sp.is_liked("spotify:track:a") is None
+    n = len(api.calls)
+    assert sp.is_liked("spotify:track:b") is None
+    assert len(api.calls) == n  # no second request while backing off

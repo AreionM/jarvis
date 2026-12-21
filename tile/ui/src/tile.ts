@@ -271,8 +271,8 @@ const mkBanner: Mk = (app) => {
       setAttr(play, 'aria-label', m.playing ? 'Pause' : 'Play');
       play.disabled = !m.has || viewStateOf(s) === 'offline';
       const sm = steamModel(s);
-      setText(sKick, sm.running ? 'STEAM // RUNNING' : 'STEAM');
-      setText(sName, sm.running ? sm.game.toUpperCase() : 'NO GAME'); setText(sTime, sm.time);
+      setText(sKick, sm.running ? 'STEAM // RUNNING' : sm.downloading ? 'STEAM // DOWNLOADING' : 'STEAM');
+      setText(sName, sm.running ? sm.game.toUpperCase() : sm.downloading ? sm.dlName.toUpperCase() : 'NO GAME'); setText(sTime, sm.running ? sm.time : sm.downloading ? sm.dlPct : '');
       const c = readoutCells(s);
       cpu.set(c.cpu[0], c.cpu[1]); gpu.set(c.gpu[0], c.gpu[1]); link.set(c.link[0], c.link[1]);
     },
@@ -308,8 +308,8 @@ const mkSide: Mk = (app) => {
       setAttr(play, 'aria-label', m.playing ? 'Pause' : 'Play');
       play.disabled = !m.has || viewStateOf(s) === 'offline';
       const sm = steamModel(s);
-      setText(sKick, sm.running ? 'STEAM // RUNNING' : 'STEAM');
-      setText(sName, sm.running ? sm.game.toUpperCase() : 'NO GAME'); setText(sTime, sm.time);
+      setText(sKick, sm.running ? 'STEAM // RUNNING' : sm.downloading ? 'STEAM // DOWNLOADING' : 'STEAM');
+      setText(sName, sm.running ? sm.game.toUpperCase() : sm.downloading ? sm.dlName.toUpperCase() : 'NO GAME'); setText(sTime, sm.running ? sm.time : sm.downloading ? sm.dlPct : '');
       const c = readoutCells(s);
       cpu.set(c.cpu[0], c.cpu[1]); gpu.set(c.gpu[0], c.gpu[1]); link.set(c.link[0], c.link[1]);
     },
