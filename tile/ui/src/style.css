@@ -185,10 +185,10 @@ input[type='range']::-moz-range-thumb { width: 10px; height: 14px; background: v
 
 /* banner */
 .b-cell { flex-shrink: 0; border-right: 1px solid var(--line-soft); }
-.b-status { width: 250px; padding: 12px 16px; }
+.b-status { width: 250px; flex-shrink: 1; min-width: 170px; padding: 12px 16px; overflow: hidden; }
 .b-status .word { font-size: 34px; }
 .b-status .sline { font-size: 13px; }
-.b-viz { width: 200px; padding: 16px 14px; overflow: hidden; display: flex; align-items: flex-end; }
+.b-viz { width: 200px; flex-shrink: 1; min-width: 40px; padding: 16px 14px; overflow: hidden; display: flex; align-items: flex-end; }
 .b-viz .viz { height: 100%; width: 100%; margin: 0; border: 0; }
 .b-song { flex-grow: 1; flex-shrink: 1; min-width: 0; display: flex; gap: 12px; align-items: center; padding: 0 14px; }
 .b-song .src { font-size: 12px; color: var(--src); white-space: nowrap; }
