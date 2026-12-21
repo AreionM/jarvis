@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -42,6 +43,69 @@ APP_NAMES = (("operagx", "OPERA GX"), ("opera", "OPERA"), ("msedge", "EDGE"), ("
 def app_name(app_id: str) -> str:
     low = app_id.lower()
     return next((name for key, name in APP_NAMES if key in low), "BROWSER")
+
+
+_PAGE_SUFFIXES = (" - YouTube Music", " - YouTube")
+_BROWSER_SUFFIXES = (" - Opera", " - Google Chrome", " - Microsoft Edge", " - Mozilla Firefox", " - Brave",
+                     " - Vivaldi", " - Opera GX", " - Chromium")
+
+
+def page_title(window_title: str) -> str | None:
+    """The video title in a browser window title ("Video - YouTube - Opera"), or None for other pages."""
+    t = re.sub(r"^\(\d+\)\s*", "", window_title.strip())  # "(17) " unread-notification count
+    for suffix in _BROWSER_SUFFIXES:
+        if t.endswith(suffix):
+            t = t[: -len(suffix)].strip()
+            break
+    for suffix in _PAGE_SUFFIXES:
+        if t.endswith(suffix):
+            return t[: -len(suffix)].strip() or None
+    return None
+
+
+def reconcile(s: dict[str, Any], window_titles: list[str]) -> dict[str, Any]:
+    """Browsers sometimes keep the title and channel of another video of the queue in their media
+    controls while the timeline is the real video's. When no YouTube window is titled like the media
+    controls say, but exactly one is, believe the window: its title, no channel, no stale thumbnail."""
+    pages = [p for p in (page_title(w) for w in window_titles) if p]
+    if not pages or s.get("title") in pages or len(set(pages)) != 1:
+        return s
+    return {**s, "title": pages[0], "artist": "", "art": None}
+
+
+def _browser_windows(app_id: str) -> list[str]:
+    """Titles of the visible top-level windows of the browser a media session belongs to."""
+    import ctypes
+    from ctypes import wintypes
+
+    import psutil
+
+    want = {"opera": "opera.exe", "chrome": "chrome.exe", "msedge": "msedge.exe", "edge": "msedge.exe",
+            "firefox": "firefox.exe", "brave": "brave.exe", "vivaldi": "vivaldi.exe"}
+    exe = next((v for k, v in want.items() if k in app_id.lower()), None)
+    if exe is None:
+        return []
+    user32 = ctypes.windll.user32
+    titles: list[str] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                try:
+                    if psutil.Process(pid.value).name().lower() == exe:
+                        titles.append(buf.value)
+                except psutil.Error:
+                    pass
+        return True
+
+    user32.EnumWindows(each, 0)
+    return titles
 
 
 def card(s: dict[str, Any], label: str) -> dict[str, Any]:
@@ -104,12 +168,17 @@ async def _sessions() -> tuple[Any, list[dict[str, Any]]]:
             except Exception as e:
                 log.debug("Browser thumbnail: %s", e)
                 _art_cache[key] = None
-        out.append({"art": _art_cache[key],
+        row = {"art": _art_cache[key],
             "app": app, "title": info.title, "artist": info.artist or info.album_artist,
             "status": int(pb.playback_status), "session": s,
             "position_ms": tl.position.total_seconds() * 1000,
             "duration_ms": max(0.0, (tl.end_time - tl.start_time).total_seconds() * 1000),
-        })
+        }
+        try:
+            row = reconcile(row, _browser_windows(app))
+        except Exception as e:
+            log.debug("Browser window titles: %s", e)
+        out.append(row)
     return mgr, out
 
 

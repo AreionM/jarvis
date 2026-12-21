@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
 const dist = path.join(__dirname, '..', 'dist');
 const out = path.join(__dirname, '..', 'screenshots');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.txt': 'text/plain' };
-const LAYOUTS = { full: [420, 1000], compact: [320, 300], banner_top: [1192, 140], banner_bottom: [1192, 140], side_left: [340, 900], side_right: [340, 900], pill: [320, 80], mini_pill: [160, 80] };
+const LAYOUTS = { full: [420, 1000], compact: [320, 300], banner_top: [1192, 140], banner_bottom: [1192, 140], side_left: [132, 760], side_right: [132, 760], pill: [320, 80], mini_pill: [160, 80] };
 const STATES = ['listening', 'working', 'speaking', 'confirm', 'muted', 'asleep', 'offline', 'error'];
 
 const server = http.createServer((req, res) => {
