@@ -273,8 +273,10 @@ def _remember(m):
 
 @rule(r"forget (?:that |about )?(?P<fact>.{3,})")
 def _forget(m):
-    if m["fact"].strip() in ("it", "that", "this", "me", "you", "about it"):
-        return None
+    fact = m["fact"].strip()
+    if fact in ("it", "that", "this", "me", "you", "about it") or fact.startswith(
+            ("this ", "that ", "the song", "the playlist", "the music", "the game", "the track")):
+        return None  # "forget this song": not about memory
     return Call("remember", {"action": "forget", "text": m["fact"].strip()})
 
 

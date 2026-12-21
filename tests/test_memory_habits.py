@@ -20,7 +20,10 @@ def test_remember_list_forget_and_persist(tmp_path):
     m.remember("Aaron's sister is called Sam")
     assert "wifi is Hive" in m.describe().message
     assert mem(tmp_path).facts() == ["my wifi is Hive", "Aaron's sister is called Sam"]  # saved to disk
-    assert "Forgot: my wifi is Hive" in m.forget("the wifi").message
+    m.remember("the garage code is 1234")
+    assert "Forgot: my wifi is Hive" in m.forget("forget my wifi".replace("forget ", "")).message
+    m.remember("the router is in the loft")
+    assert "Forgot: the router" in m.forget("my router").message
     with pytest.raises(ToolError):
         m.forget("quantum physics")
 
@@ -34,6 +37,7 @@ def test_limits_and_relevance(tmp_path):
     with pytest.raises(ToolError, match="full"):
         m.remember("one more")
     assert m.relevant("tell me about topic7") == ["fact number 7 about topic7"]
+    assert m.relevant("skip") == []  # nothing private goes along with an unrelated command
     assert m.relevant("zzz nothing") == []
 
 
@@ -84,3 +88,4 @@ def test_fast_paths(text, name, args):
 
 def test_forget_it_is_not_a_command():
     assert fast_path("forget it") is None and fast_path("forget about it") is None
+    assert fast_path("forget this song") is None and fast_path("forget the playlist") is None

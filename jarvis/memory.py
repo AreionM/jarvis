@@ -11,7 +11,6 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import PROJECT_ROOT
-from .fuzzy import best_match
 from .tools.base import Result, ToolError
 
 MAX_FACTS = 50
@@ -68,13 +67,14 @@ class Memory:
     def forget(self, what: str) -> Result:
         with self._lock:
             facts = self._load()
-            by_text = {f["fact"]: f for f in facts}
-            match = best_match(what, by_text)
-            if match is None:
+            want = _words(what)
+            scored = sorted(((len(want & _words(f["fact"])), -len(_words(f["fact"])), i) for i, f in enumerate(facts)),
+                            reverse=True)
+            if not want or not scored or scored[0][0] == 0:
                 raise ToolError("I don't remember anything like that.")
-            facts.remove(by_text[match[0]])
+            gone = facts.pop(scored[0][2])
             self._save()
-        return Result.done(f"Forgot: {match[0]}.", news=True)
+        return Result.done(f"Forgot: {gone['fact']}.", news=True)
 
     def describe(self) -> Result:
         facts = self.facts()
@@ -85,10 +85,9 @@ class Memory:
         return Result.done("I remember: " + "; ".join(shown) + more + ".", news=True)
 
     def relevant(self, text: str, limit: int = 8) -> list[str]:
-        """The facts that share a word with the command; everything when there are only a few."""
+        """Only the facts that share a word with the command, so nothing private goes along with
+        "skip" or "volume up"."""
         facts = self.facts()
-        if len(facts) <= limit:
-            return facts
         want = _words(text)
         scored = sorted(((len(want & _words(f)), i, f) for i, f in enumerate(facts)), reverse=True)
         return [f for score, _, f in scored[:limit] if score > 0]
