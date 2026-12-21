@@ -27,6 +27,8 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **Tile QA pass (2026-12-18):** right-click menu and layout switching fixed, real dock preview, free resizing (one tile that changes form as you drag its edges; smaller/larger buttons step one form), voice control of the tile (`tile` tool: "make the tile smaller", "tile to compact", "hide the widget"), and an end-to-end harness that drives the real tile on Windows (`tile/e2e/`, checklist in `tile/e2e/QA.md`).
 
+**v1.4 extras are merged (2026-12-21, not yet checked on the PC):** `pc` tool (lock, sleep, shutdown/restart and quit game with a spoken yes, switch window, GPU/CPU temperature via LibreHardwareMonitor's web server, `[pc] sensors_url`), `steam_info` (downloads, playtime), `like_song` (Liked Songs or a playlist; needs one `spotify login` for new scopes), `sleep_timer`, and user routines (`[routines]`, `docs/routines.md`). Not done from v1.4: the models still have no "play something like X". Later: tile side docking, YouTube in the music card (discuss first), settings revamp near v2.0.
+
 **Next step:** Aaron runs `uv sync` and `jarvis stt download`, then tests the speed pass with the tile (`docs/speed.md`, "Checking it on the PC").
 
 Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to start if another is running (lock on `state/jarvis.lock`, `jarvis/instance.py`); quit the tray app before `jarvis listen`.
