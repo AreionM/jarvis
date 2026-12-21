@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from jarvis.config import load_config
+from jarvis.musicsource import MusicSources  # noqa: E402
 from jarvis.tile import TileLink
 from jarvis.tilebus import RequestError, TileBus
 from jarvis.tools.base import Result, ToolError
@@ -44,7 +45,7 @@ class FakeLoop:
             self.ran.append((name, args))
             return Result.done("done")
 
-        self.toolbox = SimpleNamespace(spotify=spotify, steam=steam, run=run)
+        self.toolbox = SimpleNamespace(spotify=spotify, steam=steam, run=run, music=MusicSources(spotify.player, None))
 
     def toggle_mute(self):
         self.listening_muted = not self.listening_muted

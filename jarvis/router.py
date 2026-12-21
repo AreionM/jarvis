@@ -241,6 +241,13 @@ def _timer_set(m):
     return Call("sleep_timer", {"action": "set", "minutes": n * (60 if m["u"].startswith(("h",)) else 1)})
 
 
+@rule(r"(?:switch|go|change) to (?:the )?(?P<src>youtube|spotify|browser)(?: music| audio| player)?",
+      r"(?:show|use|control) (?:the )?(?P<src>youtube|spotify|browser)(?: music| audio| player)?",
+      r"(?:show|use|control) (?:the )?(?P<src>auto)(?:matic)?(?: music| player| source)?")
+def _music_source(m):
+    return Call("music_source", {"source": m["src"]})
+
+
 # -- the PC itself ------------------------------------------------------------------
 
 _PC = r"(?:the |my )?(?:pc|computer|machine|workstation)"

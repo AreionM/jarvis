@@ -7,6 +7,7 @@ import * as A from './actions';
 import { openMenu } from './menu';
 import { mountResizeGrips } from './resize';
 import { edgeFor } from './drag';
+import { openSourceMenu } from './sourcemenu';
 import { lineFor, progressNow, viewState, wordFor, type AppState } from './state';
 import type { Layout } from './types';
 
@@ -68,6 +69,23 @@ function steamModel(s: AppState) {
   return { game: g ?? '', running: !!g, time: g ? fmtElapsed(s.steam?.started_at, Date.now()) : '' };
 }
 
+/** "SPOTIFY // NOW PLAYING" or "YOUTUBE // CHROME" (the app the browser source plays in). */
+function sourceText(s: AppState): string {
+  const n = s.now;
+  if (!n) return 'MUSIC';
+  const label = n.source_label || 'SPOTIFY';
+  return `${label} // ${n.source === 'browser' ? (n.source_app || 'BROWSER') : 'NOW PLAYING'}`;
+}
+
+/** The label is a button: it opens the source menu. Its colour (and the card's left edge) follow the source. */
+function sourceButton(cls: string, text = '') {
+  const label = h('span', { class: 'lbl', text });
+  const el = h('button', { class: `${cls} srcbtn`, attrs: { type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'Choose the music source' }, on: { click: () => openSourceMenu(el, storeRef?.store.state.now ?? null) } }, label, h('span', { class: 'chev', text: ' ▾' }));
+  return { el, set: (s: AppState, withTime = '') => { setText(label, sourceText(s) + withTime); } };
+}
+
+function stampSource(el: HTMLElement, s: AppState) { el.dataset.source = s.now?.source ?? 'spotify'; }
+
 function songModel(s: AppState, t: number) {
   const n = s.now;
   if (!n) return { has: false, title: 'Nothing playing', artist: '', album: '', pct: 0, cur: '', dur: '', playing: false, url: null as string | null | undefined, vol: null as number | null | undefined };
@@ -103,7 +121,7 @@ function togglePlay() {
 }
 
 function volumeRow() {
-  const range = h('input', { attrs: { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Spotify volume' } });
+  const range = h('input', { attrs: { type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Volume' } });
   const pct = h('div', { class: 'pct', text: '50%' });
   const el = h('div', { class: 'vol' }, icon('volume', 14), range, pct);
   let dragging = false;
@@ -139,7 +157,7 @@ const mkFull: Mk = (app) => {
   const offline = h('div', { class: 'strip offline' }, h('b', { text: 'NO LINK // ' }), 'Showing the last known state. Start Jarvis from the tray or Start menu');
 
   const a = art('', mock);
-  const src = h('div', { class: 'src', text: 'SPOTIFY // NOW PLAYING' }); const tm = h('div', { class: 'tm' });
+  const srcBtn = sourceButton('src'); const src = srcBtn.el; const tm = h('div', { class: 'tm' });
   const title = h('div', { class: 'song' }); const sub = h('div', { class: 'sub' });
   const barFill = h('i'); const pct = h('div', { class: 'pct' });
   const vol = volumeRow();
@@ -178,8 +196,9 @@ const mkFull: Mk = (app) => {
       media.classList.toggle('dim', off);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
-      setText(title, m.title); setText(sub, m.has ? [m.artist, m.album].filter(Boolean).join(' · ') : '');
-      setText(tm, m.has ? `${m.cur} / ${m.dur}` : '');
+      stampSource(el, s); srcBtn.set(s);
+      setText(title, m.title); setText(sub, m.has ? [m.artist, m.album].filter(Boolean).join(' · ') : 'Play something in Spotify or a browser');
+      setText(tm, m.has ? (m.dur === '0:00' ? m.cur : `${m.cur} / ${m.dur}`) : '');
       barFill.style.transform = `scaleX(${m.pct.toFixed(3)})`;
       setText(pct, m.has ? `${Math.round(m.pct * 100)}%` : '');
       vol.set(m.vol);
@@ -201,15 +220,16 @@ const mkCompact: Mk = (app) => {
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
   const viz = new Viz(vizEl, 28);
   const a = art('s44', app.bridge.mock);
-  const t = h('div', { class: 'song' }); const sub = h('div', { class: 'sub' });
+  const srcWord = h('div', { class: 'srcword' }); const t = h('div', { class: 'song' }); const sub = h('div', { class: 'sub' });
   const play = h('button', { class: 'btn s34 solid', attrs: { type: 'button' }, on: { click: () => void togglePlay() } }, icon('pause', 11));
-  const el = h('div', { class: 'tile cut layout-compact' }, top, vizEl, h('div', { class: 'c-song' }, a.el, h('div', { class: 't' }, t, sub), play));
+  const el = h('div', { class: 'tile cut layout-compact' }, top, vizEl, h('div', { class: 'c-song' }, a.el, h('div', { class: 't' }, srcWord, t, sub), play));
   return {
     el, viz,
     update(s) {
       const x = statusText(s); setText(word, x.word); setText(line, x.line);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
+      stampSource(el, s); setText(srcWord, s.now ? (s.now.source_label || 'SPOTIFY') : '');
       setText(t, m.title);
       const g = s.steam?.game;
       setText(sub, [m.artist, g ? `${g} running` : ''].filter(Boolean).join(' · '));
@@ -226,7 +246,7 @@ const mkBanner: Mk = (app) => {
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
   const viz = new Viz(vizEl, 28);
   const a = art('s64', app.bridge.mock);
-  const src = h('div', { class: 'src' }); const title = h('div', { class: 'song' }); const artist = h('div', { class: 'sub' });
+  const srcBtn = sourceButton('src'); const src = srcBtn.el; const title = h('div', { class: 'song' }); const artist = h('div', { class: 'sub' });
   const fill = h('i');
   const play = h('button', { class: 'btn s40 solid', attrs: { type: 'button' }, on: { click: () => void togglePlay() } }, icon('pause', 12));
   const song = h('div', { class: 'b-cell b-song' }, a.el, h('div', { class: 't' }, src, title, artist, h('div', { class: 'bar' }, fill)), play);
@@ -241,7 +261,7 @@ const mkBanner: Mk = (app) => {
       const x = statusText(s); setText(word, x.word); setText(line, x.line);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
-      setText(src, m.has ? `SPOTIFY // ${m.cur}` : 'SPOTIFY');
+      stampSource(el, s); srcBtn.set(s, m.has ? ` ${m.cur}` : '');
       setText(title, m.title); setText(artist, m.artist);
       fill.style.transform = `scaleX(${m.pct.toFixed(3)})`;
       swapIcon(play, m.playing ? 'pause' : 'play', 12);
@@ -263,7 +283,7 @@ const mkSide: Mk = (app) => {
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
   const viz = new Viz(vizEl, 28);
   const a = art('s64', app.bridge.mock);
-  const src = h('div', { class: 'src' }); const title = h('div', { class: 'song' }); const artist = h('div', { class: 'sub' });
+  const srcBtn = sourceButton('src'); const src = srcBtn.el; const title = h('div', { class: 'song' }); const artist = h('div', { class: 'sub' });
   const fill = h('i');
   const play = h('button', { class: 'btn s40 solid', attrs: { type: 'button' }, on: { click: () => void togglePlay() } }, icon('pause', 12));
   const song = h('div', { class: 's-cell s-song' }, a.el, h('div', { class: 't' }, src, title, artist, h('div', { class: 'bar' }, fill)), play);
@@ -278,7 +298,7 @@ const mkSide: Mk = (app) => {
       const x = statusText(s); setText(word, x.word); setText(line, x.line);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
-      setText(src, m.has ? `SPOTIFY // ${m.cur}` : 'SPOTIFY');
+      stampSource(el, s); srcBtn.set(s, m.has ? ` ${m.cur}` : '');
       setText(title, m.title); setText(artist, m.artist);
       fill.style.transform = `scaleX(${m.pct.toFixed(3)})`;
       swapIcon(play, m.playing ? 'pause' : 'play', 12);
@@ -301,7 +321,8 @@ const mkPill: Mk = () => {
     update(s) {
       setText(word, wordFor(s));
       const n = s.now;
-      setText(song, n ? `${n.title} · ${n.artist}` : '');
+      stampSource(el, s);
+      setText(song, n ? `${n.source === 'browser' ? 'YT' : 'SPT'} · ${n.title} · ${n.artist}` : '');
     },
   };
 };

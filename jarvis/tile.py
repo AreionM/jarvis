@@ -48,6 +48,8 @@ class TileLink:
         self.proc: subprocess.Popen | None = None
         self._last_song: dict | None = None
         self._last_game: str | None = None
+        self._gpu_c: float | None = None
+        self._gpu_next = 0.0
         self._art_url: str | None = None
         self._art_data: str | None = None
         self._log_lock = threading.Lock()
@@ -68,6 +70,7 @@ class TileLink:
         b.handle("confirm_answer", self._confirm)
         b.handle("history", self._history)
         b.handle("want_levels", lambda a: self._want("levels", a))
+        b.handle("music_source", self._music_source)
         b.handle("want_now_playing", lambda a: self._want("now_playing", a))
         b.handle("want_readout", lambda a: self._want("readout", a))
         b.handle("get_settings", lambda a: tilesettings.get_settings(self.config_path))
@@ -97,16 +100,26 @@ class TileLink:
 
     def _volume(self, args: dict) -> dict:
         if args.get("target", "spotify") != "spotify":
-            raise RequestError("Only Spotify's volume can be set from the tile")
+            raise RequestError("Only the music volume can be set from the tile")
         try:
             percent = int(args["percent"])
         except (KeyError, TypeError, ValueError):
             raise RequestError("Volume must be a number from 0 to 100") from None
-        try:
-            result = self.loop.toolbox.spotify.set_volume(percent)
+        box = self.loop.toolbox
+        try:  # the shown source: Spotify's volume, or the browser's in the Windows mixer
+            got = box.music.set_volume(percent, lambda p: box.spotify.set_volume(p).data.get("percent", p))
         except ToolError as e:
             raise RequestError(str(e)) from None
-        return {"percent": result.data.get("percent", percent)}
+        return {"percent": got if isinstance(got, int) else percent}
+
+    def _music_source(self, args: dict) -> dict:
+        pick = {"youtube": "browser"}.get(str(args.get("source")), str(args.get("source")))
+        try:
+            self.loop.toolbox.music.set_pick(pick)
+        except ToolError as e:
+            raise RequestError(str(e)) from None
+        self._last_song = None  # publish the new card at the next poll
+        return {"source": pick}
 
     def _typed(self, args: dict) -> dict:
         text = str(args.get("text", "")).strip()
@@ -256,7 +269,7 @@ class TileLink:
 
     def _now_playing(self) -> bool:
         try:
-            song = self.loop.toolbox.spotify.player()
+            song = self.loop.toolbox.music.update()
         except Exception as e:
             log.debug("Now playing for the tile: %s", e)
             song = None
@@ -292,8 +305,21 @@ class TileLink:
             cpu = psutil.cpu_percent(interval=None)
         except Exception:
             cpu = None
-        # GPU temperature needs AMD's ADLX library; not wired yet (docs/tile-design.md).
-        self.bus.publish("readout", cpu_pct=cpu, gpu_c=None)
+        self.bus.publish("readout", cpu_pct=cpu, gpu_c=self._gpu_temp())
+
+    def _gpu_temp(self) -> float | None:
+        """GPU temperature from LibreHardwareMonitor or HWiNFO, looked up every 10 s (None when neither runs)."""
+        import time
+
+        now = time.monotonic()
+        if now < self._gpu_next:
+            return self._gpu_c
+        self._gpu_next = now + 10.0
+        try:
+            self._gpu_c = self.loop.toolbox.pc("gpu_temp").data.get("temp_c")
+        except Exception:
+            self._gpu_c = None
+        return self._gpu_c
 
     def _steam(self) -> None:
         try:
@@ -360,7 +386,8 @@ def _song_key(song: dict | None) -> tuple | None:
     if not song:
         return None
     return (song.get("title"), song.get("artist"), song.get("is_playing"), song.get("volume_pct"),
-            song.get("art_url"))
+            song.get("art_url"), song.get("source"), song.get("source_app"), song.get("pick"),
+            tuple((s["id"], s["title"], s["playing"]) for s in song.get("sources", ())))
 
 
 # Settings that choose what Jarvis runs: from the tile, only real programs on this PC.

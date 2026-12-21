@@ -141,6 +141,8 @@ function reduceBus(s: AppState, m: BusMessage, now: number): AppState {
         title: n.title ?? '', artist: n.artist ?? '', album: n.album ?? '', art_url: n.art_url ?? null,
         progress_ms: n.progress_ms ?? 0, duration_ms: n.duration_ms ?? 0, is_playing: !!n.is_playing,
         volume_pct: n.volume_pct ?? s.now?.volume_pct ?? null,
+        source: n.source ?? 'spotify', source_label: n.source_label ?? 'SPOTIFY', source_app: n.source_app ?? '',
+        sources: n.sources ?? [], pick: n.pick ?? 'auto',
       };
       return { ...s, now: next, nowAt: now };
     }

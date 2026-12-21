@@ -146,6 +146,14 @@ class PcConfig:
 
 
 @dataclass
+class MusicConfig:
+    # Also show and control what plays in a browser (YouTube), through Windows media controls.
+    browser: bool = True
+    # What the card calls the browser source (Windows doesn't say which site it is).
+    browser_label: str = "YouTube"
+
+
+@dataclass
 class DiscordConfig:
     mute_mic_while_listening: bool = False
 
@@ -184,6 +192,7 @@ class Config:
     tile: TileConfig = field(default_factory=TileConfig)
     pc: PcConfig = field(default_factory=PcConfig)
     routines: dict[str, Any] = field(default_factory=dict)
+    music: MusicConfig = field(default_factory=MusicConfig)
 
 
 def _build(cls, data: dict[str, Any] | None):
@@ -195,7 +204,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -231,4 +240,5 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         tile=_build(TileConfig, raw.get("tile")),
         pc=_build(PcConfig, raw.get("pc")),
         routines=raw.get("routines", {}),
+        music=_build(MusicConfig, raw.get("music")),
     )

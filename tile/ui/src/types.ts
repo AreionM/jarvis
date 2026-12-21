@@ -20,7 +20,18 @@ export interface NowPlaying {
   is_playing: boolean;
   /** Proposed addition (see report): Spotify volume 0..100, so the slider can start in the right place. */
   volume_pct?: number | null;
+  /** Which player this is: Spotify, or what plays in a browser. Absent from an older Jarvis (then Spotify). */
+  source?: MusicSource;
+  /** "SPOTIFY" or the browser source's name ("YOUTUBE"), and the app it plays in ("CHROME"). */
+  source_label?: string;
+  source_app?: string;
+  /** Every player that is live now, for the source menu, and the pick that holds ('auto' = most recent). */
+  sources?: SourceEntry[];
+  pick?: MusicSource | 'auto';
 }
+
+export type MusicSource = 'spotify' | 'browser';
+export interface SourceEntry { id: MusicSource; title: string; playing: boolean; label: string }
 
 export interface SteamInfo {
   game: string | null;
