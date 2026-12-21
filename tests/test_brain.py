@@ -125,7 +125,7 @@ def test_close_app_waits_for_confirmation():
 
 def test_brain_failure_becomes_reply():
     class Broken:
-        def decide(self, t):
+        def decide(self, t, context=""):
             raise BrainError("My Claude key isn't set. Run jarvis keys.")
 
     o = CommandHandler(make_box(), brain=Broken()).handle("launch helldivers")

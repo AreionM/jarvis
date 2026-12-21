@@ -44,7 +44,7 @@ def test_tick_only_when_claude_is_called(box):  # noqa: F811
     from jarvis.brain import Decision
 
     ticks = []
-    brain = type("B", (), {"decide": lambda self, t: Decision(calls=[], reply="Hi.")})()
+    brain = type("B", (), {"decide": lambda self, t, context="": Decision(calls=[], reply="Hi.")})()
     h = CommandHandler(box, brain=brain, on_thinking=lambda: ticks.append(1))
     h.process("launch hades")  # exact: no Claude
     h.process("skip")  # fast path
@@ -59,5 +59,5 @@ def test_tick_failure_does_not_break_command(box):  # noqa: F811
     def boom():
         raise RuntimeError("no audio")
 
-    brain = type("B", (), {"decide": lambda self, t: Decision(calls=[], reply="Hi.")})()
+    brain = type("B", (), {"decide": lambda self, t, context="": Decision(calls=[], reply="Hi.")})()
     assert CommandHandler(box, brain=brain, on_thinking=boom).process("tell me a joke").reply == "Hi."

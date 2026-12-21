@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from .brain import Brain, BrainError
@@ -152,7 +153,7 @@ class CommandHandler:
                 log.debug("on_thinking failed: %s", e)
         started = time.perf_counter()
         try:
-            decision = self.brain.decide(text)
+            decision = self.brain.decide(text, self._context(text))
         except BrainError as e:
             # No Claude (offline, key problem): try the simple local version.
             waited = {"brain": round(time.perf_counter() - started, 3)}  # time lost finding that out
@@ -168,6 +169,19 @@ class CommandHandler:
             outcome.ok = decision.reply != "Didn't catch that."
             return outcome
         return self._run(outcome, decision.calls)
+
+    def _context(self, text: str) -> str:
+        """What Claude is told with each command: the date and time, and any remembered facts that fit."""
+        now = datetime.now()
+        lines = [f"It is {now:%A %d %B %Y}, {now:%I:%M %p}.".replace(" 0", " ")]
+        try:
+            facts = self.toolbox.memory.relevant(text)
+        except Exception as e:
+            log.debug("Memory unavailable: %s", e)
+            facts = []
+        if facts:
+            lines.append("Things you remember: " + "; ".join(facts) + ".")
+        return "\n".join(lines)
 
     @property
     def routines(self) -> dict[str, Routine]:

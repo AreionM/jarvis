@@ -143,6 +143,18 @@ class Toolbox:
         return self._get("music", lambda: MusicSources(spotify_player, self.browser))
 
     @property
+    def memory(self):
+        from ..memory import Memory
+
+        return self._get("memory", lambda: Memory())
+
+    @property
+    def habits(self):
+        from ..habits import Habits
+
+        return self._get("habits", lambda: Habits())
+
+    @property
     def sleep_timer(self):
         from .sleeptimer import SleepTimer
 
@@ -196,6 +208,22 @@ class Toolbox:
                 said = f"{card['title']} by {card['artist']}" if card.get("artist") else card["title"]
                 return Result.done(f"{said} on {card['source_label']}", news=True)
         return self.spotify.now_playing()
+
+    def _do_remember(self, action: str, text: str = "") -> Result:
+        if action == "remember":
+            return self.memory.remember(text)
+        if action == "forget":
+            return self.memory.forget(text)
+        if action == "list":
+            return self.memory.describe()
+        raise ToolError(f"Unknown memory action {action!r}.")
+
+    def _do_habit(self, action: str) -> Result:
+        if action == "play_usual":
+            return self.spotify.play_playlist(self.habits.usual_playlist(), True)
+        if action == "launch_last":
+            return self.steam.launch(self.habits.last_game())
+        raise ToolError(f"Unknown habit {action!r}.")
 
     def _do_music_source(self, source: str) -> Result:
         pick = {"youtube": "browser", "browser": "browser", "spotify": "spotify", "auto": "auto"}.get(source.lower())
@@ -487,6 +515,24 @@ class Toolbox:
                 "input_schema": _schema(
                     {"action": {"type": "string", "enum": ["set", "cancel", "status"]}, "minutes": {"type": "number"}}
                 ),
+            },
+        ]
+        tools += [
+            {
+                "name": "remember",
+                "description": "Jarvis's memory. remember: keep a short fact the user asked to be remembered "
+                "('remember that my wifi is Hive', text = 'the wifi is Hive'); forget: drop one ('forget my wifi'); "
+                "list: say what is remembered. Only when the user says remember, forget or asks what you remember.",
+                "input_schema": _schema(
+                    {"action": {"type": "string", "enum": ["remember", "forget", "list"]}, "text": {"type": "string"}}
+                ),
+            },
+            {
+                "name": "habit",
+                "description": "From the user's own history: play_usual starts the playlist they usually play at this "
+                "time of day ('play my usual'); launch_last starts the game they launched last "
+                "('launch what I played last').",
+                "input_schema": _schema({"action": {"type": "string", "enum": ["play_usual", "launch_last"]}}),
             },
         ]
         tools.append(

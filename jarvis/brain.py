@@ -28,8 +28,12 @@ Do what the command asks by calling the tools. Rules:
 and "everything" mean pc_audio; "music" or "Spotify" mean music. "Mute me" means the mic.
 - Music: one of the user's own playlists by name -> play_playlist; any other song, artist or album -> play_music; \
 their liked songs, favourites or recent plays -> play_my_music; questions about their listening -> my_listening.
+- A question you can simply answer (the time or date, a quick fact, a sum, something Aaron told you to remember) \
+needs no tool: answer it in one short spoken sentence. The current date and time come with each command; \
+"Things you remember" lists facts Aaron asked you to keep. Remembering or forgetting a fact uses the remember tool.
+- "Play my usual" and "launch what I played last" use the habit tool.
 - If the command is cut off or makes no sense, reply "Didn't catch that." without calling a tool.
-- Never ask follow-up questions. Never explain. Replies are spoken aloud, so keep any text under 15 words, \
+- Never ask follow-up questions. Never explain. Replies are spoken aloud, so keep any text under 25 words, \
 plain words, no lists or markdown."""
 
 
@@ -102,7 +106,7 @@ class Brain:
         self.last_contact = time.monotonic()
         return True
 
-    def decide(self, text: str) -> Decision:
+    def decide(self, text: str, context: str = "") -> Decision:
         import anthropic
 
         try:
@@ -113,7 +117,7 @@ class Brain:
                 tools=self.tools,
                 tool_choice={"type": "auto"},
                 output_config={"effort": "low"},
-                messages=[{"role": "user", "content": text}],
+                messages=[{"role": "user", "content": f"{context}\n\nCommand: {text}" if context else text}],
             )
         except anthropic.AuthenticationError as e:
             raise BrainError("My Claude key isn't working.") from e

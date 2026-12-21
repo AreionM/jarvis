@@ -186,7 +186,7 @@ def test_no_discord_mute_when_off(loop):
 
 def test_close_app_asks_and_closes_on_yes(loop):
     class Brainless:
-        def decide(self, text):
+        def decide(self, text, context=""):
             from jarvis.brain import Decision
 
             return Decision(calls=[Call("close_app", {"name": "notepad"})])
@@ -200,7 +200,7 @@ def test_close_app_asks_and_closes_on_yes(loop):
 
 def test_close_app_declined(loop):
     class Brainless:
-        def decide(self, text):
+        def decide(self, text, context=""):
             from jarvis.brain import Decision
 
             return Decision(calls=[Call("close_app", {"name": "notepad"})])
