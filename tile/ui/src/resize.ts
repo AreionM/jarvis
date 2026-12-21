@@ -28,7 +28,7 @@ export function mountResizeGrips(app: App): void {
     root.append(el);
   }
   document.body.append(root);
-  const sync = (layout: string) => { root.hidden = layout.startsWith('banner'); };
+  const sync = (layout: string) => { root.hidden = layout.startsWith('banner') || layout.startsWith('side'); };
   sync(app.store.state.layout);
   app.store.subscribe((s, prev) => { if (s.layout !== prev.layout) sync(s.layout); });
 }

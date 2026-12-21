@@ -817,6 +817,8 @@ fn edge_str(e: Option<Edge>) -> Value {
     match e {
         Some(Edge::Top) => json!("top"),
         Some(Edge::Bottom) => json!("bottom"),
+        Some(Edge::Left) => json!("left"),
+        Some(Edge::Right) => json!("right"),
         None => Value::Null,
     }
 }
@@ -941,6 +943,8 @@ fn dock_preview(shell: tauri::State<'_, Shell>, edge: Option<String>) -> Result<
         None => None,
         Some("top") => Some(Edge::Top),
         Some("bottom") => Some(Edge::Bottom),
+        Some("left") => Some(Edge::Left),
+        Some("right") => Some(Edge::Right),
         Some(other) => return Err(format!("Unknown edge: {other}")),
     };
     if let Some(d) = lock(&shell.drag).as_mut() {

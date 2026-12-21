@@ -114,8 +114,8 @@ export function bySection(schema: SettingItem[]): Array<{ section: string; items
 
 /** The settings the shell owns: shown with the same form code as Jarvis's own. */
 export const TILE_SCHEMA: SettingItem[] = [
-  { key: 'layout', section: 'Tile', label: 'Layout', help: 'How big the tile is. Banner docks along the top or bottom of the screen.', type: 'choice',
-    choices: [{ value: 'full', label: 'Full' }, { value: 'compact', label: 'Compact' }, { value: 'banner_top', label: 'Banner top' }, { value: 'banner_bottom', label: 'Banner bottom' }, { value: 'pill', label: 'Pill' }, { value: 'mini_pill', label: 'Mini pill' }] },
+  { key: 'layout', section: 'Tile', label: 'Layout', help: 'How big the tile is. A banner docks along the top or bottom of the screen, a side dock down the left or right.', type: 'choice',
+    choices: [{ value: 'full', label: 'Full' }, { value: 'compact', label: 'Compact' }, { value: 'banner_top', label: 'Banner top' }, { value: 'banner_bottom', label: 'Banner bottom' }, { value: 'side_left', label: 'Dock left' }, { value: 'side_right', label: 'Dock right' }, { value: 'pill', label: 'Pill' }, { value: 'mini_pill', label: 'Mini pill' }] },
   { key: 'screen', section: 'Tile', label: 'Screen', help: 'Which monitor the tile lives on.', type: 'choice', choices: [] },
   { key: 'alerts_on', section: 'Tile', label: 'Alerts show on', help: 'Screen 2 keeps pop-ups out of a full-screen game on screen 1. “With the tile” puts them next to it.', type: 'choice',
     choices: [{ value: 'screen2', label: 'Screen 2' }, { value: 'tile', label: 'With the tile' }] },

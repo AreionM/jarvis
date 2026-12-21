@@ -6,7 +6,7 @@ import { h } from './dom';
 import { LAYOUTS, type Layout } from './types';
 
 export const LAYOUT_NAMES: Record<Layout, string> = {
-  full: 'Full tile', compact: 'Compact', banner_top: 'Banner at top', banner_bottom: 'Banner at bottom', pill: 'Pill', mini_pill: 'Mini pill',
+  full: 'Full tile', compact: 'Compact', banner_top: 'Banner at top', banner_bottom: 'Banner at bottom', side_left: 'Dock on the left', side_right: 'Dock on the right', pill: 'Pill', mini_pill: 'Mini pill',
 };
 
 interface Entry { label: string; run?: () => void; checked?: boolean; radio?: boolean; sub?: Entry[]; sep?: boolean }

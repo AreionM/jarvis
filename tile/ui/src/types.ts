@@ -5,8 +5,8 @@ export type JarvisState = 'listening' | 'working' | 'speaking' | 'confirm' | 'mu
 export type ViewState = 'listening' | 'working' | 'speaking' | 'confirm' | 'muted' | 'asleep' | 'offline' | 'error';
 export const VIEW_STATES: ViewState[] = ['listening', 'working', 'speaking', 'confirm', 'muted', 'asleep', 'offline', 'error'];
 
-export type Layout = 'full' | 'compact' | 'banner_top' | 'banner_bottom' | 'pill' | 'mini_pill';
-export const LAYOUTS: Layout[] = ['full', 'compact', 'banner_top', 'banner_bottom', 'pill', 'mini_pill'];
+export type Layout = 'full' | 'compact' | 'banner_top' | 'banner_bottom' | 'side_left' | 'side_right' | 'pill' | 'mini_pill';
+export const LAYOUTS: Layout[] = ['full', 'compact', 'banner_top', 'banner_bottom', 'side_left', 'side_right', 'pill', 'mini_pill'];
 
 export type NoticeLevel = 'done' | 'spotify' | 'quiet' | 'confirm' | 'steam' | 'error';
 

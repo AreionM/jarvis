@@ -39,10 +39,10 @@ Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
 
 - Shell -> UI: Tauri event `bus` with the raw link message (event, welcome,
   response) as payload; Tauri event `link` with `{"up": bool}`; Tauri event
-  `layout` with `{"layout": "full"|"compact"|"banner_top"|"banner_bottom"|"pill"|"mini_pill", "screen": "...", "paused": bool}`.
+  `layout` with `{"layout": "full"|"compact"|"banner_top"|"banner_bottom"|"side_left"|"side_right"|"pill"|"mini_pill", "screen": "...", "paused": bool}`.
 - UI -> shell (Tauri commands):
   - `bus_request(name: string, args: object) -> result` (rejects with the error text).
-  - `set_layout(layout: string)`; `dock_preview(edge: "top"|"bottom"|null)` while dragging.
+  - `set_layout(layout: string)`; `dock_preview(edge: "top"|"bottom"|"left"|"right"|null)` while dragging.
   - `start_drag()`; `open_console()`; `hide_tile()`; `quit_tile()`.
   - `tile_settings() -> object`, `set_tile_setting(key, value)`: settings the shell owns (layout, screen, alerts_on, pause_when, fullscreen_scope, always_on_top, remember_position).
   - `show_notice(notice)`: only used by the shell itself for the notice window; the UI page `notice.html` renders notices it receives as `notice` Tauri events.

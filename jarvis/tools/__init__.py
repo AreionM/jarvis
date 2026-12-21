@@ -21,7 +21,7 @@ __all__ = ["Result", "ToolError", "Toolbox"]
 
 
 # Desktop tile: show/hide, one size step, or a named form (the layouts in tile/PROTOCOL.md).
-TILE_ACTIONS = ("show", "hide", "larger", "smaller", "full", "compact", "banner_top", "banner_bottom", "pill", "mini_pill")
+TILE_ACTIONS = ("show", "hide", "larger", "smaller", "full", "compact", "banner_top", "banner_bottom", "side_left", "side_right", "pill", "mini_pill")
 
 
 def _schema(props: dict[str, Any]) -> dict[str, Any]:
@@ -474,7 +474,7 @@ class Toolbox:
                 {
                     "name": "tile",
                     "description": "Jarvis's desktop tile (also called the widget): show or hide it, make it one "
-                    "size larger or smaller, or switch it to a form: full, compact, banner_top, banner_bottom, "
+                    "size larger or smaller, or switch it to a form: full, compact, banner_top, banner_bottom, side_left, side_right (docked down the edge of the screen), "
                     "pill, mini_pill.",
                     "input_schema": _schema({"action": {"type": "string", "enum": list(TILE_ACTIONS)}}),
                 }

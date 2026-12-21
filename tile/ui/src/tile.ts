@@ -256,6 +256,43 @@ const mkBanner: Mk = (app) => {
   };
 };
 
+// A strip down the side of the screen: status, music, game and readout stacked, the visualizer filling the rest.
+const mkSide: Mk = (app) => {
+  const word = h('div', { class: 'word' }); const line = h('div', { class: 'sline' });
+  const status = h('div', { class: 's-cell s-status dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'kicker', text: 'JARVIS // STATUS' }), word, line);
+  const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
+  const viz = new Viz(vizEl, 28);
+  const a = art('s64', app.bridge.mock);
+  const src = h('div', { class: 'src' }); const title = h('div', { class: 'song' }); const artist = h('div', { class: 'sub' });
+  const fill = h('i');
+  const play = h('button', { class: 'btn s40 solid', attrs: { type: 'button' }, on: { click: () => void togglePlay() } }, icon('pause', 12));
+  const song = h('div', { class: 's-cell s-song' }, a.el, h('div', { class: 't' }, src, title, artist, h('div', { class: 'bar' }, fill)), play);
+  const sName = h('div', { class: 'g' }); const sTime = h('div', { class: 't' }); const sKick = h('div', { class: 'kicker' });
+  const steam = h('div', { class: 's-cell s-steam' }, sKick, sName, sTime);
+  const cpu = statCell('cpu', 'CPU'); const gpu = statCell('gpu', 'GPU'); const link = statCell('link', 'LINK');
+  const read = h('div', { class: 's-cell s-read dragzone', attrs: { 'data-drag': '' } }, cpu.el, gpu.el, link.el);
+  const el = h('div', { class: 'tile layout-side' }, status, h('div', { class: 's-viz', attrs: { 'aria-hidden': 'true' } }, vizEl), song, steam, read);
+  return {
+    el, viz,
+    update(s) {
+      const x = statusText(s); setText(word, x.word); setText(line, x.line);
+      const m = songModel(s, nowMs());
+      a.update(m.url, m.has);
+      setText(src, m.has ? `SPOTIFY // ${m.cur}` : 'SPOTIFY');
+      setText(title, m.title); setText(artist, m.artist);
+      fill.style.transform = `scaleX(${m.pct.toFixed(3)})`;
+      swapIcon(play, m.playing ? 'pause' : 'play', 12);
+      setAttr(play, 'aria-label', m.playing ? 'Pause' : 'Play');
+      play.disabled = !m.has || viewStateOf(s) === 'offline';
+      const sm = steamModel(s);
+      setText(sKick, sm.running ? 'STEAM // RUNNING' : 'STEAM');
+      setText(sName, sm.running ? sm.game.toUpperCase() : 'NO GAME'); setText(sTime, sm.time);
+      const c = readoutCells(s);
+      cpu.set(c.cpu[0], c.cpu[1]); gpu.set(c.gpu[0], c.gpu[1]); link.set(c.link[0], c.link[1]);
+    },
+  };
+};
+
 const mkPill: Mk = () => {
   const word = h('div', { class: 'pword' }); const song = h('div', { class: 'pill-song' });
   const el = h('div', { class: 'tile layout-pill dragzone', attrs: { 'data-drag': '' } }, word, song, ...sizeBtns('pill', 'down', 'up'));
@@ -275,7 +312,7 @@ const mkMini: Mk = () => {
   return { el, update(s) { setText(word, wordFor(s)); } };
 };
 
-const MAKERS: Record<Layout, Mk> = { full: mkFull, compact: mkCompact, banner_top: mkBanner, banner_bottom: mkBanner, pill: mkPill, mini_pill: mkMini };
+const MAKERS: Record<Layout, Mk> = { full: mkFull, compact: mkCompact, banner_top: mkBanner, banner_bottom: mkBanner, side_left: mkSide, side_right: mkSide, pill: mkPill, mini_pill: mkMini };
 
 // ---------- always on top (kept locally; the shell owns the truth) ----------
 let topOn = false;
@@ -336,7 +373,7 @@ export async function startTile(root: HTMLElement): Promise<App> {
 
 /** Drag from any zone marked data-drag; right-click anywhere opens the menu. */
 function wireWindow(el: HTMLElement) {
-  let edge: 'top' | 'bottom' | null = null;
+  let edge: 'top' | 'bottom' | 'left' | 'right' | null = null;
   const stopPrev = () => { if (edge) { edge = null; void A.dockPreview(null); } };
   let lastDown = 0; let lastX = 0; let lastY = 0;
   el.addEventListener('mousedown', (e) => {
@@ -361,7 +398,8 @@ function wireWindow(el: HTMLElement) {
         started = true;
         void A.startDrag();
       }
-      const e2 = edgeFor(window.screenY + m.clientY, (screen as unknown as { availTop?: number }).availTop ?? 0, screen.availHeight);
+      const e2 = edgeFor(window.screenY + m.clientY, (screen as unknown as { availTop?: number }).availTop ?? 0, screen.availHeight, undefined,
+        { x: window.screenX + m.clientX, left: (screen as unknown as { availLeft?: number }).availLeft ?? 0, width: screen.availWidth });
       if (e2 !== edge) { edge = e2; void A.dockPreview(e2); }
     };
     const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); stopPrev(); };
