@@ -383,11 +383,14 @@ pub fn recover_if_offscreen(r: &Rect, corner: Corner, monitors: &[Monitor]) -> O
     Some(corner_rect(corner, r.w, r.h, p))
 }
 
-/// Where notices go: top-right of the work area.
-pub fn notice_rect(m: &Monitor, logical: (f64, f64)) -> Rect {
-    let w = px(logical.0, m.scale).min(m.work.w);
+/// Where notices go: top-right of the work area, just inside a side strip docked on the right
+/// (`right_inset` is that strip's width in pixels, 0 when there is none).
+pub fn notice_rect(m: &Monitor, logical: (f64, f64), right_inset: u32) -> Rect {
+    let w = px(logical.0, m.scale).min(m.work.w.saturating_sub(right_inset).max(1));
     let h = px(logical.1, m.scale).min(m.work.h);
-    corner_rect(Corner::TopRight, w, h, m)
+    let mut r = corner_rect(Corner::TopRight, w, h, m);
+    r.x -= right_inset as i32;
+    r
 }
 
 // -- free resize: forms, snapping, limits -----------------------------------------
@@ -729,10 +732,14 @@ pub mod tests {
             clamp_into(Rect::new(-50, -50, 100, 100), &ms[0].work),
             Rect::new(0, 0, 100, 100)
         );
-        let n = notice_rect(&ms[1], (360.0, 400.0));
+        let n = notice_rect(&ms[1], (360.0, 400.0), 0);
         assert_eq!((n.w, n.h), (450, 500));
         assert_eq!(n.right(), ms[1].work.right() - 20);
         assert_eq!(n.y, 20);
+        // Beside a right-hand strip (425 px wide here) the notice sits just inside it.
+        let beside = notice_rect(&ms[1], (360.0, 400.0), 425);
+        assert_eq!(beside.right(), ms[1].work.right() - 20 - 425);
+        assert_eq!(beside.y, 20);
     }
 
     #[test]
