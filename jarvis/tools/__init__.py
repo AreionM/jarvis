@@ -218,6 +218,13 @@ class Toolbox:
     def _do_voice(self, action: str, name: str = "") -> Result:
         return self.voice(action, name)
 
+    def _do_steam_info(self, action: str, name: str = "") -> Result:
+        if action == "downloads":
+            return self.steam.downloads()
+        if action == "playtime":
+            return self.steam.playtime(name)
+        raise ToolError(f"Unknown Steam question {action!r}.")
+
     def _do_pc(self, action: str, confirmed: bool = False) -> Result:
         return self.pc(action, confirmed)
 
@@ -401,6 +408,18 @@ class Toolbox:
             }
         )
         from .pc import ACTIONS as PC_ACTIONS
+
+        tools.append(
+            {
+                "name": "steam_info",
+                "description": "Steam questions: downloads = what is downloading or updating and how far along; "
+                "playtime = hours played in a game ('how long have I played Helldivers'), or the most played "
+                "games when name is empty.",
+                "input_schema": _schema(
+                    {"action": {"type": "string", "enum": ["downloads", "playtime"]}, "name": {"type": "string"}}
+                ),
+            }
+        )
 
         tools.append(
             {

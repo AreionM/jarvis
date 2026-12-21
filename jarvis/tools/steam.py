@@ -211,6 +211,65 @@ class Steam:
                 return g
         return None
 
+    def downloads(self) -> Result:
+        """Games still downloading or updating, with how far along each is."""
+        busy = []
+        for lib in library_dirs(self.steam_dir):
+            for acf in sorted((lib / "steamapps").glob("appmanifest_*.acf")):
+                try:
+                    state = _get(parse_vdf(acf.read_text(encoding="utf-8", errors="replace")), "AppState") or {}
+                    name = _get(state, "name")
+                    flags = int(_get(state, "StateFlags") or 0)
+                    total = int(_get(state, "BytesToDownload") or 0)
+                    done = int(_get(state, "BytesDownloaded") or 0)
+                except (OSError, ValueError):
+                    continue
+                if name and not _NOT_GAMES.search(name) and (flags & (1 | 2 | 256 | 1024) and flags & 4 == 0 or 0 < done < total):
+                    busy.append(f"{name} {min(done, total) * 100 // total}%" if total else f"{name} waiting")
+        if not busy:
+            return Result.done("Nothing is downloading.", news=True)
+        return Result.done("Downloading " + ", ".join(busy[:3]) + ".", news=True)
+
+    def playtime_minutes(self) -> dict[str, int]:
+        """Minutes played per app id, from Steam's local settings (most played account wins)."""
+        best: dict[str, int] = {}
+        for cfg in sorted((self.steam_dir / "userdata").glob("*/config/localconfig.vdf")):
+            try:
+                root = parse_vdf(cfg.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                continue
+            apps = root
+            for key in ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps"):
+                apps = _get(apps, key) or {}
+            for app_id, info in apps.items():
+                try:
+                    minutes = int(_get(info, "Playtime") or 0) if isinstance(info, dict) else 0
+                except ValueError:
+                    continue
+                best[app_id] = max(best.get(app_id, 0), minutes)
+        return best
+
+    def playtime(self, name: str = "") -> Result:
+        """How long a game has been played; with no name, the most played games."""
+        times = self.playtime_minutes()
+        if not times:
+            raise ToolError("I can't find your Steam play times.")
+
+        def hours(m: int) -> str:
+            return f"{m / 60:.0f} hours" if m >= 120 else f"{m} minutes"
+
+        if name.strip():
+            game = self.find(name)
+            m = times.get(str(game.app_id), 0)
+            if not m:
+                return Result.done(f"You haven't played {game.name} yet.", news=True)
+            return Result.done(f"You've played {game.name} for {hours(m)}.", news=True)
+        by_id = {str(g.app_id): g.name for g in self.games()}
+        top = sorted(((m, by_id[a]) for a, m in times.items() if a in by_id and m), reverse=True)[:3]
+        if not top:
+            raise ToolError("I can't find your Steam play times.")
+        return Result.done("Most played: " + ", ".join(f"{n}, {hours(m)}" for m, n in top) + ".", news=True)
+
     def launch(self, name: str) -> Result:
         game = self.find(name)
         self._open(f"steam://rungameid/{game.app_id}")

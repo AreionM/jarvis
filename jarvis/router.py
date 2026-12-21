@@ -215,6 +215,14 @@ def _feature_idea(m):
     return Call("feature_idea", {"idea": m["idea"].strip()})
 
 
+@rule(r"(?:what(?:'s| is) )?(?:is )?(?:anything |my )?(?:steam )?downloading(?: (?:on )?steam)?",
+      r"what(?:'s| are) (?:my )?(?:steam )?downloads",
+      r"how(?:'s| is) (?:my |the )?(?:steam )?download(?:s)?(?: going)?",
+      r"is (?:anything|steam) downloading")
+def _steam_downloads(m):
+    return Call("steam_info", {"action": "downloads", "name": ""})
+
+
 # -- the PC itself ------------------------------------------------------------------
 
 _PC = r"(?:the |my )?(?:pc|computer|machine|workstation)"
