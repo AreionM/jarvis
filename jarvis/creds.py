@@ -22,6 +22,7 @@ KEYS = {
 OPTIONAL = {
     "elevenlabs_api_key": "ElevenLabs API key (optional, for the ElevenLabs voice)",
     "cartesia_api_key": "Cartesia API key (optional, for the Cartesia voice)",
+    "todoist_api_token": "Todoist API token (optional, for 'feature idea' by voice)",
 }
 
 # Written by Jarvis itself (not asked for by `jarvis keys`).

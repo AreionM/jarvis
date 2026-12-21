@@ -57,6 +57,9 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p = vm.add_parser("output", help="speakers, headphones or both")
     p.add_argument("where", choices=["speakers", "headphones", "both"])
 
+    p = groups.add_parser("idea", help="save a feature idea to the Todoist project 'Jarvis ideas'")
+    p.add_argument("text")
+
     ap = groups.add_parser("app", help="whitelisted apps").add_subparsers(dest="action", required=True)
     ap.add_parser("list", help="list the apps in config.toml")
     p = ap.add_parser("open")
@@ -133,6 +136,9 @@ def run(cfg: Config, args: argparse.Namespace, box: Toolbox | None = None) -> in
             if args.action == "mute":
                 return _show(box.run("mute", {"target": args.target, "on": args.state == "on"}))
             return _show(box.run("output", {"where": args.where}))
+
+        if args.group == "idea":
+            return _show(box.run("feature_idea", {"idea": args.text}))
 
         if args.group == "app":
             if args.action == "list":
