@@ -326,3 +326,47 @@ def test_chatter_after_a_wake_ends_quietly(loop):
     loop.stt = FakeSTT("Yeah.", "Mm-hmm.")
     loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     assert loop.speaker.said == []
+
+
+class Answerer:
+    """Claude answers a question out loud, no tool."""
+
+    def __init__(self):
+        self.contexts = []
+
+    def decide(self, text, context=""):
+        from jarvis.brain import Decision
+
+        self.contexts.append(context)
+        return Decision(calls=[], reply=f"Answer to {text}")
+
+
+def test_follow_up_after_a_spoken_answer_needs_no_wake_word(loop):
+    loop.handler._brain = Answerer()
+    loop.stt = FakeSTT("what day is it")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert loop._followup_ok and loop.speaker.said == ["Answer to what day is it"]
+    loop.stt = FakeSTT("and tomorrow")
+    loop.chimes.clear()
+    loop._command(FakeMic(), None, followup=True)
+    assert loop.speaker.said[-1] == "Answer to and tomorrow" and "wake" not in loop.chimes
+    # the second request carried the first exchange
+    assert 'The user said "what day is it"' in loop.handler._brain.contexts[1]
+
+
+def test_no_follow_up_after_an_action_or_when_off(loop):
+    loop.stt = FakeSTT("turn it down")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert not loop._followup_ok  # a fast-path action
+    loop.handler._brain = Answerer()
+    loop.cfg.followup.enabled = False
+    loop.stt = FakeSTT("what day is it")
+    loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
+    assert not loop._followup_ok
+
+
+def test_silence_or_chatter_after_an_answer_is_ignored(loop):
+    loop.handler._brain = Answerer()
+    loop.stt = FakeSTT("Yeah.")
+    loop._command(FakeMic(), None, followup=True)
+    assert loop.speaker.said == [] and not loop._followup_ok

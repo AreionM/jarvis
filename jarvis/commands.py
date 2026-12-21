@@ -77,6 +77,7 @@ class CommandHandler:
         self._brain_lock = threading.Lock()
         self._warming = False
         self._warm_failed_at = -1e9
+        self._recent: list[tuple[float, str, str]] = []  # (when, heard, said) for follow-ups
 
     @property
     def brain(self) -> Brain:
@@ -121,6 +122,8 @@ class CommandHandler:
         start = time.perf_counter()
         outcome = self._handle(text.strip())
         outcome.seconds = time.perf_counter() - start
+        if outcome.route == "claude" and outcome.reply and outcome.ok:
+            self._recent = [*self._recent, (time.monotonic(), text.strip(), outcome.reply)][-5:]
         return outcome
 
     def _handle(self, text: str) -> Outcome:
@@ -181,6 +184,11 @@ class CommandHandler:
             facts = []
         if facts:
             lines.append("Things you remember: " + "; ".join(facts) + ".")
+        cfg = getattr(self.toolbox.cfg, "followup", None)
+        keep = cfg.memory_s if cfg else 60.0
+        recent = [(h, s) for t, h, s in self._recent if time.monotonic() - t < keep][-3:]
+        if recent:
+            lines.append("Just now: " + " ".join(f'The user said "{h}" and you replied "{s}".' for h, s in recent))
         return "\n".join(lines)
 
     @property

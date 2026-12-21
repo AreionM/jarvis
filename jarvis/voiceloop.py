@@ -74,6 +74,7 @@ class VoiceLoop:
         self.speaker.levels = self._voice_levels
         self._mixworker: MixerWorker | None = None
         self._early_mute = False  # mic muted on a wake candidate that may yet be turned down
+        self._followup_ok = False  # the last command was a spoken answer: listen again without the wake word
         self.checker: WakeChecker | None = None  # "did you say Jarvis?" after a wake (needs the fast recognizer)
 
     @property
@@ -274,7 +275,14 @@ class VoiceLoop:
                     continue
             try:
                 with self.busy:
+                    self._followup_ok = False
                     self._command(mic, detection)
+                    turns = 0
+                    while self._followup_ok and turns < self.cfg.followup.max_turns and not self.stop.is_set():
+                        turns += 1
+                        self._followup_ok = False
+                        mic.clear()  # not our own voice
+                        self._command(mic, None, followup=True)
             except Exception:
                 # One bad command must never stop Jarvis.
                 log.exception("Command failed")
@@ -314,17 +322,20 @@ class VoiceLoop:
         finally:
             self._mute_mic(False)  # friends hear you again while Jarvis works and answers
 
-    def _command(self, mic: MicStream, detection: Detection | None) -> None:
-        """detection is None for push-to-talk."""
+    def _command(self, mic: MicStream, detection: Detection | None, followup: bool = False) -> None:
+        """detection is None for push-to-talk and for a follow-up (no wake word, after an answer)."""
         self._set_state("working")
         sw = Stopwatch()
         self._mute_mic(True)  # first: Discord shouldn't hear the command
         self.mixworker.duck()
-        if self.cfg.wake.chime:
+        if self.cfg.wake.chime and not followup:
             play_chime("wake")
-        if detection is None:
+        if followup:
+            self.out("[follow-up] listening...")
+            wake: dict = {"wake_score": None, "followup": True}
+        elif detection is None:
             self.out("[hotkey] listening...")
-            wake: dict = {"wake_score": None}
+            wake = {"wake_score": None}
         else:
             v = "" if detection.verifier is None else f", voice {detection.verifier:.2f}"
             self.out(f"[wake {detection.phrase} {detection.peak:.2f}{v}] listening...")
@@ -335,10 +346,12 @@ class VoiceLoop:
                 wake["wake_verifier"] = round(detection.verifier, 3)
 
         with sw.stage("record"):
-            rec = self._record(mic, preroll=detection.frames if detection else None)
+            rec = self._record(mic, preroll=detection.frames if detection else None,
+                               start_timeout_s=self.cfg.followup.window_s if followup else None)
         if rec.status is Status.NO_SPEECH:
-            self.out("  (no command heard)\n")
-            self.commands.write(**wake, outcome="no_speech", timings=sw.as_dict())
+            self.out("  (no follow-up)\n" if followup else "  (no command heard)\n")
+            if not followup:
+                self.commands.write(**wake, outcome="no_speech", timings=sw.as_dict())
             return
 
         # Recording is over: bring the sound back now, so a volume command works from the
@@ -351,6 +364,9 @@ class VoiceLoop:
         self.out(f"  heard: {text or '(nothing)'}  (transcribe {stt_s:.2f}s, waited ~{wait_s:.2f}s)")
         raw = text
         text = strip_wake(text)
+        if followup and is_empty(text):
+            self.out("  (nothing to follow up on)\n")  # room noise after an answer: say nothing
+            return
         if detection is not None and is_empty(text):
             # Only the wake word made it in ("Jarvis" ... pause): keep listening for the
             # command itself instead of answering "Didn't catch that".
@@ -394,7 +410,16 @@ class VoiceLoop:
             )
         if outcome.pending:
             self._confirm(mic, outcome)
+        else:
+            self._followup_ok = self._wants_followup(outcome)
         log.info("Command done in %.1fs", sw.elapsed())
+
+    def _wants_followup(self, outcome: Outcome) -> bool:
+        """Keep listening only after Claude answered a question out loud (no tool ran): chatter after an
+        action like "skip" must not turn into commands."""
+        if not self.cfg.followup.enabled or outcome.route != "claude" or outcome.results or not outcome.ok:
+            return False
+        return bool(plan(self.toolbox.assistant.mode, outcome).speak)
 
     def run_typed(self, text: str) -> Outcome:
         """A command typed in the tile's console: same handler, same replies, one at a time."""
