@@ -104,6 +104,8 @@ class VoiceLoop:
 
     def toggle_mute(self) -> None:
         self.listening_muted = not self.listening_muted
+        if self.checker is not None:
+            self.checker.clear()  # audio from before the mute isn't judged after it
         self.out("Listening muted." if self.listening_muted else "Listening again.")
         self._idle_state()
         play_chime("fail" if self.listening_muted else "ok")
@@ -267,6 +269,8 @@ class VoiceLoop:
                     continue
                 if not self._wake_confirmed(detection):
                     self.wake.start_cooldown()  # a short quiet spell, so one noise isn't judged twice
+                    if self.checker is not None:
+                        self.checker.clear()  # the next check shouldn't hear the rejected noise
                     continue
             try:
                 with self.busy:
