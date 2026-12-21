@@ -354,17 +354,18 @@ planned. Every change that touches the tile updates the canvas and this section.
 - **v1.5 on the tile (built, PRs 54-55).** "Remember / forget", quick answers, "play my usual" and
   "launch what I played last" show as ordinary log rows; the answers are spoken or, in quiet mode,
   pop up as notices like any other news. No new visuals.
-- **Follow-up listening state (planned).** After a spoken Claude answer Jarvis listens again for a
-  few seconds without the wake word (`[followup]`, 6 s, up to 3 turns). Today the tile just shows
-  Listening. The planned state:
+- **Follow-up listening state (built, PR 57).** After a spoken Claude answer Jarvis listens again
+  for a few seconds without the wake word (`[followup]`, 6 s, up to 3 turns), and the tile shows its
+  own state for it:
   - Jarvis sends a state event `state = "followup"` with `window_s`, `turn` and `max_turns` when the
     window opens; the tile draws the countdown itself. An older tile treats the unknown state as
     listening.
-  - Full tile: the cyan word FOLLOW-UP, a "1 OF 3" turn tag, the line "Go ahead, no need to say
-    Jarvis" and a thin cyan bar that drains over the window. Pill: "FOLLOW-UP · Go ahead · 2 of 3"
-    with a draining bottom edge. Mini pill: "ASK MORE". Compact, banner and side strip: the word,
-    the line and a drain bar under the visualizer. Log rows from a follow-up are indented with a
-    cyan "↳ FOLLOW-UP" mark.
+  - Full tile: the cyan word FOLLOW-UP, a "1 OF 3" turn tag in the status header, the line "Go ahead, no need to say
+    Jarvis" and a thin cyan bar that drains over the window. Pill: "Go ahead · 2 of 3" with a draining
+    bottom edge. Mini pill: "Ask more". Compact and side strip: the word, the line and a drain bar
+    under the visualizer; on the banner the bar runs along its bottom edge. Command events and
+    history rows carry `followup: true`, and those log rows are indented with a cyan "↳ FOLLOW-UP"
+    mark. Mock UI: `?state=followup`.
   - Talking moves it to Working as usual; silence returns it to Listening with no chime. Never shown
     while muted or asleep, no notices, no pulsing; with reduced motion the bar steps once a second.
 
