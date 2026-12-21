@@ -59,3 +59,8 @@ def test_snapshot_never_raises(monkeypatch):
         raise RuntimeError("winrt down")
 
     assert BrowserMedia(sessions=boom).snapshot() is None
+
+
+def test_card_carries_the_thumbnail():
+    assert card({**TAB, "art": "data:image/png;base64,AAAA"}, "YouTube")["art_url"] == "data:image/png;base64,AAAA"
+    assert card(TAB, "YouTube")["art_url"] is None
