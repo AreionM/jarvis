@@ -47,7 +47,7 @@ class TileLink:
         self.stop = threading.Event()
         self.proc: subprocess.Popen | None = None
         self._last_song: dict | None = None
-        self._last_game: str | None = None
+        self._last_game: Any = None
         self._gpu_c: float | None = None
         self._gpu_next = 0.0
         self._art_url: str | None = None
@@ -273,6 +273,7 @@ class TileLink:
         except Exception as e:
             log.debug("Now playing for the tile: %s", e)
             song = None
+        song = self._with_extras(song)
         if _song_key(song) != _song_key(self._last_song):
             self._last_song = song
             out = dict(song) if song else {"none": True}
@@ -280,6 +281,25 @@ class TileLink:
                 out["art_url"] = self._art(song["art_url"])
             self.bus.publish("now_playing", **out)
         return bool(song and song.get("is_playing"))
+
+    def _with_extras(self, song: dict | None) -> dict | None:
+        """The card plus a liked mark (Spotify songs) and minutes left on the sleep timer."""
+        if not song:
+            return song
+        song = dict(song)
+        box = self.loop.toolbox
+        uri = song.pop("uri", None)
+        if uri and song.get("source", "spotify") == "spotify":
+            try:
+                song["liked"] = box.spotify.is_liked(uri)
+            except Exception:
+                song["liked"] = None
+        try:
+            left = box.sleep_timer.remaining_s()
+        except Exception:
+            left = None
+        song["sleep_min"] = None if left is None else max(1, round(left / 60))
+        return song
 
     def _art(self, url: str) -> str | None:
         """Album art as a data: URL, so the tile never loads anything from the internet."""
@@ -327,9 +347,14 @@ class TileLink:
         except Exception:
             game = None
         name = game.name if game else None
-        if name != self._last_game:
-            self._last_game = name
-            self.bus.publish("steam", game=name, app_id=game.app_id if game else None)
+        try:
+            busy = self.loop.toolbox.steam.download_progress()
+        except Exception:
+            busy = []
+        download = {"name": busy[0][0], "pct": busy[0][1]} if busy else None
+        if (name, download) != self._last_game:
+            self._last_game = (name, download)
+            self.bus.publish("steam", game=name, app_id=game.app_id if game else None, download=download)
 
     # -- lifecycle --------------------------------------------------------------
 
@@ -386,7 +411,7 @@ def _song_key(song: dict | None) -> tuple | None:
     if not song:
         return None
     return (song.get("title"), song.get("artist"), song.get("is_playing"), song.get("volume_pct"),
-            song.get("art_url"), song.get("source"), song.get("source_app"), song.get("pick"),
+            song.get("art_url"), song.get("liked"), song.get("sleep_min"), song.get("source"), song.get("source_app"), song.get("pick"),
             tuple((s["id"], s["title"], s["playing"]) for s in song.get("sources", ())))
 
 

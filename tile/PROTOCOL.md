@@ -24,8 +24,8 @@ Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
   - `command`: `text` (what was heard), `route`, `tool`, `ok`, `result`, `seconds`.
   - `reply`: `text`, `spoken` (bool; false = quiet reply, shown with a cyan marker).
   - `notice`: `level` = done | spotify | quiet | confirm | steam | error, `title`, `text`, `sticky` (bool: stays until answered/fixed), `id`.
-  - `now_playing`: `title`, `artist`, `album`, `art_url`, `progress_ms`, `duration_ms`, `is_playing`; or `{"none": true}`.
-  - `steam`: `game` (name or null), `app_id`, `started_at` (ISO) .
+  - `now_playing`: `title`, `artist`, `album`, `art_url`, `progress_ms`, `duration_ms`, `is_playing`, plus `volume_pct`, `source` (`spotify`|`browser`), `source_label`, `source_app`, `sources` (live players for the menu: `{id,title,playing,label}`), `pick` (`auto` or the held source), `liked` (bool or null), `sleep_min` (minutes left on the sleep timer or null); or `{"none": true}`. Request `music_source {source: auto|spotify|youtube}` picks the player; `media` and `volume` act on the shown one.
+  - `steam`: `game` (name or null), `app_id`, `started_at` (ISO), `download` (`{name, pct}` for a Steam download in progress, pct null until it starts; or null).
   - `readout`: `cpu_pct`, `gpu_c` (null if unknown) — sent by Jarvis every 2 s while the tile wants it.
   - `level`: `bands` (12 floats 0..1), 12.5 per second, only while wanted. Not kept in the backlog.
   - `settings`: `values` (full settings object, see section 3) after any change.
@@ -80,4 +80,4 @@ Additions agreed after the first build, binding from now on:
 - Tile settings add `notice_screen` (monitor device name; null = first non-primary screen).
 - Album art: Jarvis downloads it (Spotify's image host only, 200 KB max) and sends it as a `data:` URL in `art_url`, so the tile loads nothing from the internet.
 - Levels (v1.3.1, `jarvis/levels.py`): while the tile wants them, Jarvis sends `level` bands from the microphone while you give a command (one per 80 ms mic frame) and from its own voice while it answers (`LevelFeed` follows the playback clock, so bars move with the words; it sends all zeros when the reply ends). 12 log-spaced bands, 80 Hz to 8 kHz, -60 to -12 dB mapped to 0..1.
-- Not yet built: GPU temperature (AMD ADLX).
+- GPU temperature in `readout.gpu_c` comes from LibreHardwareMonitor or HWiNFO (see `jarvis/tools/pc.py`); null when neither runs.

@@ -110,6 +110,7 @@ class Spotify:
         self.http = http or httpx.Client(timeout=6.0)
         self._open = opener
         self._sleep = sleep
+        self._liked: dict[str, bool] = {}
         self.device_wait_s = device_wait_s
         self._access_token: str | None = None
         self._expires_at = 0.0
@@ -258,10 +259,24 @@ class Spotify:
             raise ToolError("No song is playing right now.")
         return item
 
+    def is_liked(self, uri: str) -> bool | None:
+        """Is this song in Liked Songs? Remembered per song; None when Spotify won't say."""
+        if uri in self._liked:
+            return self._liked[uri]
+        try:
+            r = self._call("GET", "/me/library/contains", params={"uris": uri})
+            if r.status_code >= 300:
+                return None
+            self._liked[uri] = bool(r.json()[0])
+        except (ToolError, ValueError, IndexError, KeyError, TypeError):
+            return None
+        return self._liked[uri]
+
     def like_current(self) -> Result:
         """Save the playing song to Liked Songs."""
         item = self._current_track()
         self._check(self._call("PUT", "/me/library", params={"uris": item["uri"]}))
+        self._liked[item["uri"]] = True
         return Result.done(f"Liked {item.get('name', 'the song')}.", news=True)
 
     def add_current_to_playlist(self, name: str) -> Result:
@@ -292,6 +307,7 @@ class Spotify:
             "duration_ms": item.get("duration_ms") or 0,
             "is_playing": bool(data.get("is_playing")),
             "volume_pct": (data.get("device") or {}).get("volume_percent"),
+            "uri": item.get("uri") if item.get("type", "track") == "track" else None,
         }
 
     def set_volume(self, percent: int) -> Result:

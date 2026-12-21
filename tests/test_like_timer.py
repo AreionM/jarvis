@@ -103,3 +103,21 @@ def test_replaced_timer_firing_late_does_nothing():
     assert paused == []
     made[1].fn()
     assert paused == [1]
+
+
+def test_timer_remaining_and_liked_lookup():
+    t, _, made, now = timer()
+    assert t.remaining_s() is None
+    t("set", 10)
+    now[0] = 120
+    assert t.remaining_s() == 480
+
+
+def test_is_liked_is_remembered_and_like_updates_it():
+    api = FakeSpotifyAPI()
+    api.current = PLAYING
+    sp, _ = make(api)
+    assert sp.is_liked("spotify:track:abc") is None  # the fake API doesn't know the endpoint
+    sp.like_current()
+    assert sp.is_liked("spotify:track:abc") is True
+    assert sp.player()["uri"] == "spotify:track:abc"

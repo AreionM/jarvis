@@ -355,6 +355,11 @@ body.notice-page { background: transparent; }
 .grip.ne, .grip.nw, .grip.se, .grip.sw { width: 14px; height: 14px; }
 .grip.ne { top: 0; right: 0; } .grip.nw { top: 0; left: 0; } .grip.se { bottom: 0; right: 0; } .grip.sw { bottom: 0; left: 0; }
 
+.titlerow { display: flex; align-items: baseline; min-width: 0; }
+.titlerow .song { min-width: 0; }
+.heart { color: var(--src); flex-shrink: 0; font-size: 14px; }
+.sleep-tag { margin-right: 10px; color: var(--gold); letter-spacing: 0.06em; white-space: nowrap; }
+
 /* music source: the label is a button that opens the source menu */
 .srcbtn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; white-space: nowrap; }
 .srcbtn:hover .chev, .srcbtn:focus-visible .chev { color: var(--cyan); }

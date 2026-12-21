@@ -66,7 +66,8 @@ function statCell(cls: string, label: string) {
 
 function steamModel(s: AppState) {
   const g = s.steam?.game;
-  return { game: g ?? '', running: !!g, time: g ? fmtElapsed(s.steam?.started_at, Date.now()) : '' };
+  const d = s.steam?.download;
+  return { game: g ?? '', running: !!g, time: g ? fmtElapsed(s.steam?.started_at, Date.now()) : '', downloading: !g && !!d, dlName: d?.name ?? '', dlPct: d?.pct == null ? 'WAITING' : `${d.pct}%` };
 }
 
 /** "SPOTIFY // NOW PLAYING" or "YOUTUBE // CHROME" (the app the browser source plays in). */
@@ -158,10 +159,11 @@ const mkFull: Mk = (app) => {
 
   const a = art('', mock);
   const srcBtn = sourceButton('src'); const src = srcBtn.el; const tm = h('div', { class: 'tm' });
+  const sleepTag = h('div', { class: 'sleep-tag', attrs: { title: 'Sleep timer: the music stops then' } }); const heart = h('span', { class: 'heart', text: '♥ ', attrs: { 'aria-label': 'In your Liked Songs' } });
   const title = h('div', { class: 'song' }); const sub = h('div', { class: 'sub' });
   const barFill = h('i'); const pct = h('div', { class: 'pct' });
   const vol = volumeRow();
-  const info = h('div', { class: 'info' }, h('div', { class: 'head' }, src, tm), title, sub,
+  const info = h('div', { class: 'info' }, h('div', { class: 'head' }, src, sleepTag, tm), h('div', { class: 'titlerow' }, heart, title), sub,
     h('div', { class: 'pgrid' }, h('div', { class: 'prog' }, h('div', { class: 'bar' }, barFill), pct), vol.el));
   const card = h('div', { class: 'card' }, a.el, info);
   const ctl = controls(app.store.state);
@@ -198,16 +200,17 @@ const mkFull: Mk = (app) => {
       a.update(m.url, m.has);
       stampSource(el, s); srcBtn.set(s);
       setText(title, m.title); setText(sub, m.has ? [m.artist, m.album].filter(Boolean).join(' · ') : 'Play something in Spotify or a browser');
+      const n = s.now; setHidden(heart, !(n?.liked)); setHidden(sleepTag, !n?.sleep_min); setText(sleepTag, n?.sleep_min ? `SLEEP ${n.sleep_min} MIN` : '');
       setText(tm, m.has ? (m.dur === '0:00' ? m.cur : `${m.cur} / ${m.dur}`) : '');
       barFill.style.transform = `scaleX(${m.pct.toFixed(3)})`;
       setText(pct, m.has ? `${Math.round(m.pct * 100)}%` : '');
       vol.set(m.vol);
       ctl.update(s, off);
       const sm = steamModel(s);
-      steam.classList.toggle('idle', !sm.running);
-      setText(sName, sm.running ? sm.game.toUpperCase() : 'NO GAME RUNNING');
-      setText(sKick, sm.running ? 'STEAM // RUNNING' : 'STEAM');
-      setText(sTime, sm.time);
+      steam.classList.toggle('idle', !sm.running && !sm.downloading);
+      setText(sName, sm.running ? sm.game.toUpperCase() : sm.downloading ? sm.dlName.toUpperCase() : 'NO GAME RUNNING');
+      setText(sKick, sm.running ? 'STEAM // RUNNING' : sm.downloading ? 'STEAM // DOWNLOADING' : 'STEAM');
+      setText(sTime, sm.running ? sm.time : sm.downloading ? sm.dlPct : '');
       muteKey.classList.toggle('on', s.jarvis.state === 'muted');
       if (!tick) log.update(s);
     },
