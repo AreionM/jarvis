@@ -98,3 +98,23 @@ def test_newly_installed_game_found_after_rescan(steam_dir):
     (steam_dir / "steamapps" / "appmanifest_1145360.acf").write_text(encoding="utf-8", data=manifest("1145360", "Hades"))
     steam.launch("hades")
     assert opened == ["steam://rungameid/1145360"]
+
+
+def test_downloads_and_playtime(tmp_path):
+    steamapps = tmp_path / "steamapps"
+    steamapps.mkdir()
+    (tmp_path / "steamapps" / "libraryfolders.vdf").write_text('"libraryfolders"\n{\n}\n')
+    (steamapps / "appmanifest_1.acf").write_text(
+        '"AppState"\n{\n"appid" "1"\n"name" "Big Game"\n"StateFlags" "1026"\n'
+        '"BytesToDownload" "200"\n"BytesDownloaded" "50"\n}\n')
+    (steamapps / "appmanifest_2.acf").write_text('"AppState"\n{\n"appid" "2"\n"name" "Done Game"\n"StateFlags" "4"\n}\n')
+    cfg = tmp_path / "userdata" / "42" / "config"
+    cfg.mkdir(parents=True)
+    (cfg / "localconfig.vdf").write_text(
+        '"UserLocalConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n"apps"\n{\n'
+        '"1"\n{\n"Playtime" "30"\n}\n"2"\n{\n"Playtime" "600"\n}\n}\n}\n}\n}\n}\n')
+    s = Steam(tmp_path)
+    assert s.downloads().message == "Downloading Big Game 25%."
+    assert s.playtime("done game").message == "You've played Done Game for 10 hours."
+    assert s.playtime("big game").message == "You've played Big Game for 30 minutes."
+    assert s.playtime().message.startswith("Most played: Done Game, 10 hours")

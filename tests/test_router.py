@@ -134,3 +134,9 @@ def test_tile_commands(text, action):
 def test_tile_words_are_needed(text):
     call = fast_path(text)
     assert call is None or call.name != "tile"
+
+
+def test_steam_downloads_fast_path():
+    for t in ("what's downloading", "is anything downloading", "how's my download going"):
+        c = fast_path(t)
+        assert c and c.name == "steam_info" and c.args["action"] == "downloads", t
