@@ -12,7 +12,9 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
-html, body { margin: 0; background: transparent; overflow: hidden; }
+/* The page never scrolls (main.ts also resets any scroll): a scrolled page would push the top of a
+   fixed-height form (the banner) out of the window. */
+html, body { margin: 0; background: transparent; overflow: hidden; overflow: clip; }
 body { font-family: Rajdhani, system-ui, sans-serif; font-weight: 500; color: var(--red); -webkit-font-smoothing: antialiased; user-select: none; }
 body.mock { background: var(--bg); }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
@@ -35,7 +37,7 @@ input, select, textarea { font: inherit; }
 .layout-full, .layout-compact, .layout-pill, .layout-mini_pill { min-width: 0; overflow: hidden; }
 @media (max-height: 150px) { .layout-compact .viz { display: none; } }
 @media (max-height: 125px) { .layout-compact .sline { display: none; } }
-.layout-banner_top, .layout-banner_bottom { background: #0e0e17; height: 96px; display: flex; align-items: stretch; }
+.layout-banner_top, .layout-banner_bottom { background: #0e0e17; height: min(96px, 100vh); display: flex; align-items: stretch; }
 .tile[data-state='listening'] { --sc: #5ef6ff; }
 .tile[data-state='followup'] { --sc: #5ef6ff; }
 .tile[data-state='working'] { --sc: #ffe3e0; }
@@ -204,6 +206,8 @@ input[type='range']::-moz-range-thumb { width: 10px; height: 14px; background: v
 .b-read .v small { font-size: 13px; }
 .b-read .l { font-size: 11px; color: var(--dim); }
 .b-read .cpu .v { color: var(--green); } .b-read .gpu .v { color: var(--cyan); }
+/* A banner window shorter than 96 px keeps its top line: less padding instead of a clipped top. */
+@media (max-height: 90px) { .b-status { padding-top: 6px; padding-bottom: 6px; } .b-steam, .b-read { padding-top: 8px; padding-bottom: 8px; } }
 .btn.s40 { width: 40px; height: 40px; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 
 /* side dock: a narrow strip (132 px) against the left or right edge, centred up and down */

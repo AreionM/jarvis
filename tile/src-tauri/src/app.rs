@@ -69,6 +69,8 @@ pub struct Shell {
     main_hwnd: std::sync::atomic::AtomicIsize,
     /// Counts resize events, so only the last one of a burst saves.
     resize_gen: std::sync::atomic::AtomicU64,
+    /// Bumped by every `set_rect`, so a late check of an older placement does nothing.
+    rect_gen: std::sync::atomic::AtomicU64,
     notices: Mutex<NoticeState>,
     /// The link starts once the tile page has loaded, so the page gets the
     /// welcome and backlog instead of missing them.
@@ -84,6 +86,7 @@ impl Shell {
             link: Arc::new(Link::new()),
             main_hwnd: std::sync::atomic::AtomicIsize::new(0),
             resize_gen: std::sync::atomic::AtomicU64::new(0),
+            rect_gen: std::sync::atomic::AtomicU64::new(0),
             settings: Mutex::new(TileSettings::load(&settings_path)),
             settings_path,
             paused: AtomicBool::new(false),
@@ -177,10 +180,30 @@ fn set_rect(app: &AppHandle, win: &WebviewWindow, r: Rect) {
     // Position first: a size worked out for the target monitor then lands on that monitor.
     let _ = win.set_position(PhysicalPosition::new(r.x, r.y));
     let _ = win.set_size(PhysicalSize::new(r.w, r.h));
+    let n = shell.rect_gen.fetch_add(1, Ordering::SeqCst) + 1;
     // Moved events for our own change arrive asynchronously.
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(300)).await;
+        // A docked banner or strip has one exact spot. Windows can still move it after we placed it: a
+        // scaling change on the way to another monitor applies its own suggested rectangle, and a move
+        // loop that ends after we docked puts the window back where the cursor left it (seen as a
+        // banner sitting partly above the top of the screen). Put it back once.
+        let latest = app.state::<Shell>().rect_gen.load(Ordering::SeqCst) == n;
+        let docked = lock(&app.state::<Shell>().settings).layout.is_banner();
+        if latest
+            && docked
+            && !winplat::in_size_move()
+            && !app.state::<Shell>().dragging.load(Ordering::SeqCst)
+        {
+            if let Some(win) = main_window(&app) {
+                if window_rect(&win).is_some_and(|now| now != r) {
+                    let _ = win.set_position(PhysicalPosition::new(r.x, r.y));
+                    let _ = win.set_size(PhysicalSize::new(r.w, r.h));
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+            }
+        }
         app.state::<Shell>().applying.store(false, Ordering::SeqCst);
     });
 }
@@ -890,6 +913,15 @@ async fn drag_session(app: AppHandle) {
     let ms = monitors(&win);
     let tile_mon = tile_monitor(&win, &ms);
     let dock = tracker.and_then(|t| t.release(tile_mon));
+    // Let Windows' own move loop finish first: if it ends after we dock, it puts the window back
+    // where the cursor left it.
+    if dock.is_some() {
+        let mut waited = 0;
+        while winplat::in_size_move() && waited < 20 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            waited += 1;
+        }
+    }
     shell.dragging.store(false, Ordering::SeqCst);
     let layout = lock(&shell.settings).layout;
     match dock {
