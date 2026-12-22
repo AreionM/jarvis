@@ -1,0 +1,546 @@
+"""Jarvis's link to the Discord app on this PC (v1.7).
+
+Over Discord's local connection (`discordrpc.py`) it:
+- keeps the last messages Discord popped up (in memory only, never written to a file or the log),
+  notices "wanna game tonight?" style asks and turns them into reminders and briefing lines;
+- watches the voice channels of the servers you pick and tells you, quietly on the tile, when
+  `call_alert_friends` or more people are in one you aren't in;
+- runs voice commands: mute or deafen yourself, leave or join a call, who is in the call, one
+  person's volume.
+
+It acts only as you, through the Discord app you registered. It never touches your account's own
+API or sends messages, so there is nothing a self-bot rule could apply to.
+
+Messages are kept in memory only, but what you ask Jarvis to do with them can reach files on this
+PC (all git-ignored): an ask becomes a reminder in state/reminders.json, and asks and messages
+appear in the day's briefing issue under state/briefing. Reading messages aloud is kept out of
+logs/commands.jsonl and out of Claude's recent-exchange memory.
+
+Not proven on a real Discord yet. Two things are unknown until it runs: whether Discord lets an
+unapproved app see voice channels you haven't joined (the call alert depends on it), and the exact
+shape of the notification event. Everything here reads those defensively. `jarvis discord status`
+shows what was actually seen.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import re
+import threading
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+import httpx
+
+from . import creds, fuzzy
+from .config import DiscordConfig
+from .discordrpc import RpcClient, RpcError, Transport, open_pipe
+from .tools.base import ToolError
+
+log = logging.getLogger(__name__)
+
+TOKEN_URL = "https://discord.com/api/oauth2/token"
+SCOPES = ["rpc", "rpc.voice.read", "rpc.voice.write", "rpc.notifications.read", "identify"]
+MAX_WATCH = 10  # Discord's limit for an app that isn't approved
+MAX_MESSAGES = 50
+KEEP_HOURS = 24
+RETRY_S = 30.0
+VOICE_TYPES = (2, 13)  # voice and stage channels
+
+_ACTION = re.compile(r"\b(game|games|gaming|play|playing|hop on|jump on|join|call|vc|voice|stream|queue|lobby|match|squad)\b", re.I)
+_INVITE = re.compile(r"\b(tonight|later|today|this evening|tomorrow|wanna|want to|down to|you up|u up|are you in|you in|"
+                     r"come on|get on|hop on|jump on|anyone|who'?s)\b", re.I)
+
+
+def looks_like_ask(text: str) -> bool:
+    """A message inviting you to play or join a call: "wanna game tonight?", "you up for a few rounds?"."""
+    t = " ".join(text.split())
+    if len(t) < 6 or len(t) > 280:
+        return False
+    return (bool(_ACTION.search(t) and _INVITE.search(t))
+            or bool(re.search(r"\b(wanna|want to) (game|play)\b|\b(you|u) up for\b", t, re.I)))
+
+
+@dataclass
+class Room:
+    name: str
+    guild: str = ""
+    members: dict[str, str] = field(default_factory=dict)  # user id -> display name
+
+
+@dataclass
+class DiscordSetup:
+    """What `jarvis discord status` and the tool say about the setup."""
+
+    ready: bool
+    missing: list[str]
+
+
+def setup_state(get: Callable[[str], str | None] = creds.get) -> DiscordSetup:
+    missing = [label for key, label in (("discord_client_id", "the Application ID"),
+                                        ("discord_client_secret", "the Client Secret"),
+                                        ("discord_refresh_token", "the sign-in (`jarvis discord login`)")) if not get(key)]
+    return DiscordSetup(not missing, missing)
+
+
+# -- OAuth ------------------------------------------------------------------------------------------
+
+
+def _token_call(http: httpx.Client, data: dict[str, str]) -> dict[str, Any]:
+    try:
+        r = http.post(TOKEN_URL, data=data, headers={"Content-Type": "application/x-www-form-urlencoded"})
+    except httpx.HTTPError as e:
+        raise RpcError("I can't reach Discord's sign-in server.") from e
+    if r.status_code != 200:
+        raise RpcError(f"Discord's sign-in server said no ({r.status_code}).", code=r.status_code)
+    body = r.json()
+    if not isinstance(body, dict) or not body.get("access_token"):
+        raise RpcError("Discord's sign-in server gave an unexpected answer.")
+    return body
+
+
+def exchange_code(http: httpx.Client, client_id: str, secret: str, code: str, redirect_uri: str) -> dict[str, Any]:
+    return _token_call(http, {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri,
+                              "client_id": client_id, "client_secret": secret})
+
+
+def refresh_token(http: httpx.Client, client_id: str, secret: str, token: str) -> dict[str, Any]:
+    return _token_call(http, {"grant_type": "refresh_token", "refresh_token": token,
+                              "client_id": client_id, "client_secret": secret})
+
+
+def login(cfg: DiscordConfig, *, connect: Callable[[], Transport] = open_pipe, http: httpx.Client | None = None,
+          get: Callable[[str], str | None] = creds.get, put: Callable[[str, str], None] = creds.put,
+          timeout: float = 120.0) -> str:
+    """The one-time sign-in: Discord shows a "Jarvis wants access" box in the app; you press Authorize.
+    Returns the Discord user's name. The refresh token goes to Credential Manager."""
+    client_id, secret = get("discord_client_id"), get("discord_client_secret")
+    if not client_id or not secret:
+        raise ToolError("Save the Discord Application ID and Client Secret first, with `jarvis keys`.")
+    own = http is None
+    http = http or httpx.Client(timeout=15.0)
+    rpc = RpcClient(connect())
+    try:
+        rpc.connect(client_id)
+        code = rpc.request("AUTHORIZE", {"client_id": client_id, "scopes": SCOPES}, timeout=timeout).get("code")
+        if not code:
+            raise ToolError("Discord didn't give a code.")
+        tokens = exchange_code(http, client_id, secret, str(code), cfg.redirect_uri)
+        who = rpc.request("AUTHENTICATE", {"access_token": tokens["access_token"]})
+        if tokens.get("refresh_token"):
+            put("discord_refresh_token", str(tokens["refresh_token"]))
+        return str((who.get("user") or {}).get("username", "your account"))
+    finally:
+        rpc.close()
+        if own:
+            http.close()
+
+
+# -- the link ---------------------------------------------------------------------------------------
+
+
+class DiscordLink:
+    def __init__(self, cfg: DiscordConfig, *, notify: Callable[..., None] | None = None, reminders: Any = None,
+                 connect: Callable[[], Transport] = open_pipe, http: httpx.Client | None = None,
+                 get: Callable[[str], str | None] = creds.get, put: Callable[[str, str], None] = creds.put,
+                 now: Callable[[], datetime] = datetime.now, retry_s: float = RETRY_S):
+        self.cfg = cfg
+        self.notify = notify or (lambda kind, **data: None)
+        self.reminders = reminders
+        self._connect, self._http, self._get, self._put = connect, http, get, put
+        self._now = now
+        self.retry_s = retry_s
+        self.stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.RLock()
+        self.rpc: RpcClient | None = None
+        self.me_id = ""
+        self.me_name = ""
+        self.current = ""  # channel id of the call I'm in
+        self.prev_current = ""
+        self.rooms: dict[str, Room] = {}
+        self.watched: dict[str, str] = {}  # channel id -> name
+        self.messages: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
+        self.asks: list[dict[str, Any]] = []
+        self.sessions: list[dict[str, Any]] = []  # call alerts for the briefing
+        self._above: dict[str, bool] = {}
+        self._last_alert: dict[str, datetime] = {}
+        self._refresh = threading.Event()
+        self._events: queue.SimpleQueue[tuple[str, dict[str, Any]]] = queue.SimpleQueue()
+        self._subscribed: set[str] = set()
+        self._first_read = True
+        self._ask_times: dict[str, datetime] = {}  # per author, so a chatty friend isn't a reminder each line
+        self._ask_stamps: list[datetime] = []
+        self._ask_n = 0
+        self.last_error = ""
+        self.saw_voice_events = False  # tells you (in `status`) whether unjoined channels report at all
+
+    # -- lifecycle ----------------------------------------------------------------------------------
+
+    @property
+    def connected(self) -> bool:
+        return self.rpc is not None and not self.rpc.closed.is_set() and bool(self.me_id)
+
+    def start(self) -> None:
+        if self._thread:
+            return
+        self._thread = threading.Thread(target=self._run, name="discord-link", daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self.stop.set()
+        self._refresh.set()
+        rpc = self.rpc
+        if rpc:
+            rpc.close()
+
+    def _run(self) -> None:
+        while not self.stop.is_set():
+            try:
+                self._session()
+            except RpcError as e:
+                self.last_error = str(e)
+                log.info("Discord link: %s", e)
+                if e.code in (400, 401):  # the sign-in was refused: only `jarvis discord login` fixes it
+                    self.last_error = "Not set up: the sign-in expired (run `jarvis discord login`)"
+                    self.stop.wait(3600)
+            except Exception:
+                self.last_error = "Something broke in the Discord link."
+                log.exception("Discord link failed")
+            self.me_id = self.current = ""
+            self.rpc = None
+            self.stop.wait(self.retry_s)  # Discord not running, or closed: look again in a bit
+
+    def _session(self) -> None:
+        state = setup_state(self._get)
+        if not state.ready:
+            self.last_error = "Not set up: " + ", ".join(state.missing)
+            self.stop.wait(300)  # nothing to do until Aaron sets it up; check rarely
+            return
+        client_id, secret = self._get("discord_client_id") or "", self._get("discord_client_secret") or ""
+        transport = self._connect()  # first: with Discord closed we must not spend the sign-in token
+        rpc = RpcClient(transport, on_event=self._on_event)
+        self.rpc = rpc
+        try:
+            http = self._http or httpx.Client(timeout=15.0)
+            try:
+                tokens = refresh_token(http, client_id, secret, self._get("discord_refresh_token") or "")
+            finally:
+                if http is not self._http:
+                    http.close()
+            if tokens.get("refresh_token"):
+                self._put("discord_refresh_token", str(tokens["refresh_token"]))
+            rpc.connect(client_id)
+            user = rpc.request("AUTHENTICATE", {"access_token": tokens["access_token"]}).get("user") or {}
+            self.me_id, self.me_name = str(user.get("id", "")), str(user.get("username", ""))
+            self.last_error = ""
+            log.info("Discord link: connected")
+            self._first_read = True
+            self._subscribed.clear()
+            self._setup_subscriptions(rpc)
+            threading.Thread(target=self._worker, args=(rpc,), name="discord-voice", daemon=True).start()
+            self._refresh.set()
+            while not rpc.closed.wait(1.0) and not self.stop.is_set():
+                pass
+            self.last_error = self.last_error or "Discord closed."
+        finally:
+            rpc.close()
+
+    def _setup_subscriptions(self, rpc: RpcClient) -> None:
+        for evt in ("VOICE_CHANNEL_SELECT", "NOTIFICATION_CREATE"):
+            if evt == "NOTIFICATION_CREATE" and not self.cfg.read_messages:
+                continue
+            try:
+                rpc.subscribe(evt)
+            except RpcError as e:
+                log.info("Discord link: can't subscribe to %s (%s)", evt, e)
+        self.watched = self._resolve_watched(rpc)
+        for cid in self.watched:
+            self._subscribe_channel(rpc, cid)
+
+    def _resolve_watched(self, rpc: RpcClient) -> dict[str, str]:
+        found: dict[str, str] = {}
+        for cid in self.cfg.watch_channels:
+            found[str(cid)] = str(cid)
+        wanted = [s.lower().strip() for s in self.cfg.watch_servers if s.strip()]
+        if wanted:
+            try:
+                guilds = rpc.request("GET_GUILDS").get("guilds") or []
+            except RpcError as e:
+                log.info("Discord link: can't list servers (%s)", e)
+                guilds = []
+            for g in guilds:
+                if str(g.get("name", "")).lower().strip() in wanted:
+                    try:
+                        chans = rpc.request("GET_CHANNELS", {"guild_id": g["id"]}).get("channels") or []
+                    except RpcError as e:
+                        log.info("Discord link: can't list channels of a server (%s)", e)
+                        continue
+                    for c in chans:
+                        if c.get("type") in VOICE_TYPES:
+                            found[str(c["id"])] = str(c.get("name", c["id"]))
+        if len(found) > MAX_WATCH:
+            log.info("Discord link: watching the first %d of %d voice channels (Discord's limit)", MAX_WATCH, len(found))
+        return dict(list(found.items())[:MAX_WATCH])
+
+    def _subscribe_channel(self, rpc: RpcClient, cid: str) -> None:
+        if cid in self._subscribed:
+            return
+        self._subscribed.add(cid)
+        for evt in ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"):
+            try:
+                rpc.subscribe(evt, {"channel_id": cid})
+            except RpcError as e:
+                log.info("Discord link: can't watch a voice channel (%s)", e)
+                return
+
+    # -- events -------------------------------------------------------------------------------------
+
+    def _on_event(self, evt: str, data: dict[str, Any]) -> None:
+        """Runs on the connection's reader thread: only queues, so a slow notice or file write can
+        never keep Discord's pings waiting. The worker below handles it."""
+        self._events.put((evt, data))
+
+    def _handle_event(self, evt: str, data: dict[str, Any]) -> None:
+        if evt == "NOTIFICATION_CREATE":
+            self.on_notification(data)
+        elif evt == "VOICE_CHANNEL_SELECT":
+            self.saw_voice_events = True
+            self._refresh.set()
+        elif evt.startswith("VOICE_STATE_"):
+            self.saw_voice_events = True
+            self._refresh.set()  # the event doesn't say which channel; the worker re-reads them
+
+    def _worker(self, rpc: RpcClient) -> None:
+        """Handles queued events, and re-reads who is where whenever something changed (one pass
+        covers a burst of events). The only thread besides tools that makes requests."""
+        while not rpc.closed.is_set() and not self.stop.is_set():
+            try:
+                evt, data = self._events.get(timeout=0.5)
+                self._handle_event(evt, data)
+                continue
+            except queue.Empty:
+                pass
+            if not self._refresh.is_set():
+                continue
+            self._refresh.clear()
+            try:
+                self.read_rooms(rpc)
+            except RpcError as e:
+                log.info("Discord link: can't read the voice channels (%s)", e)
+
+    def read_rooms(self, rpc: RpcClient | None = None) -> None:
+        rpc = rpc or self.rpc
+        if rpc is None:
+            raise RpcError("Discord isn't connected.")
+        rooms: dict[str, Room] = {}
+        try:
+            sel = rpc.request("GET_SELECTED_VOICE_CHANNEL")
+        except RpcError:
+            sel = {}
+        cur = str(sel.get("id") or "")
+        if cur:
+            rooms[cur] = _room(sel)
+            if cur not in self.watched:
+                self._subscribe_channel(rpc, cur)
+        for cid, name in self.watched.items():
+            if cid == cur:
+                continue
+            try:
+                rooms[cid] = _room(rpc.request("GET_CHANNEL", {"channel_id": cid}), fallback=name)
+            except RpcError as e:
+                log.info("Discord link: can't read a watched channel (%s)", e)
+        with self._lock:
+            self.prev_current, self.current = self.current, cur
+            self.rooms = rooms
+        self.check_alerts()
+
+    def _others(self, room: Room) -> list[str]:
+        return [n for uid, n in room.members.items() if uid != self.me_id]
+
+    def check_alerts(self) -> None:
+        now = self._now()
+        notices: list[dict[str, Any]] = []
+        with self._lock:
+            first, self._first_read = self._first_read, False
+            for cid, room in self.rooms.items():
+                others = self._others(room)
+                mine = cid == self.current
+                ready = len(others) >= self.cfg.call_alert_friends and not mine
+                was = self._above.get(cid, False)
+                self._above[cid] = ready
+                open_session = next((x for x in reversed(self.sessions) if x["cid"] == cid and not x["to"]), None)
+                if open_session and not others:
+                    open_session["to"] = now.isoformat(timespec="minutes")
+                # Not for a call that was already full when Jarvis started, nor one I just left.
+                if not (self.cfg.call_alert and ready and not was) or first or cid == self.prev_current:
+                    continue
+                last = self._last_alert.get(cid)
+                if last and now - last < timedelta(minutes=self.cfg.call_alert_cooldown_min):
+                    continue
+                self._last_alert[cid] = now
+                self.sessions.append({"cid": cid, "channel": room.name, "friends": others[:8],
+                                      "from": now.isoformat(timespec="minutes"), "to": ""})
+                del self.sessions[:-20]
+                shown = ", ".join(others[:4]) + (f" and {len(others) - 4} more" if len(others) > 4 else "")
+                notices.append({"id": f"discord-call-{cid}", "level": "quiet", "title": "Discord call",
+                                "text": f"{len(others)} people are in {room.name}: {shown}", "sticky": False})
+        for n in notices:  # outside the lock: the tile may take a moment
+            self.notify("notice", **n)
+
+    def on_notification(self, data: dict[str, Any]) -> None:
+        msg: dict[str, Any] = data["message"] if isinstance(data.get("message"), dict) else {}
+        author: dict[str, Any] = msg["author"] if isinstance(msg.get("author"), dict) else {}
+        who = str(author.get("global_name") or author.get("username") or data.get("title") or "someone").strip()
+        text = " ".join(str(data.get("body") or msg.get("content") or "").split())
+        if not text:
+            return
+        who, text = who[:60], text[:300]
+        at = self._now()
+        ask = looks_like_ask(text)
+        item = {"who": who, "text": text, "when": at.isoformat(timespec="minutes"), "channel": str(data.get("channel_id") or ""), "ask": ask}
+        with self._lock:
+            self.messages.append(item)
+            # One ask per person per half hour, and at most 5 an hour: a busy server mustn't fill the reminders.
+            self._ask_stamps = [t for t in self._ask_stamps if at - t < timedelta(hours=1)]
+            last = self._ask_times.get(who)
+            if ask and not (last and at - last < timedelta(minutes=30)) and len(self._ask_stamps) < 5:
+                self._ask_times[who] = at
+                self._ask_stamps.append(at)
+                self.asks.append(item)
+                del self.asks[:-20]
+                self._ask_n += 1
+                n = self._ask_n
+            else:
+                ask, n = False, 0
+        if ask:
+            self.notify("notice", id=f"discord-ask-{n}", level="quiet", title=f"{who} on Discord", text=text, sticky=False)
+            if self.cfg.asks_to_reminders and self.reminders is not None:
+                try:
+                    self.reminders.add(f"Answer {who} on Discord: {text}"[:150], "", source="discord")
+                except Exception:
+                    log.info("Discord link: couldn't add a reminder")
+
+    # -- what the rest of Jarvis asks ---------------------------------------------------------------
+
+    def _recent(self, items: list[dict[str, Any]] | deque[dict[str, Any]], key: str = "when") -> list[dict[str, Any]]:
+        cutoff = (self._now() - timedelta(hours=KEEP_HOURS)).isoformat(timespec="minutes")
+        with self._lock:
+            return [i for i in items if i.get(key, "") >= cutoff]
+
+    def briefing_section(self, now: datetime | None = None) -> dict[str, Any] | None:
+        """The briefing's Discord part: {"connected", "asks", "voice", "mentions"}; None when not set up."""
+        if not self.cfg.enabled:
+            return None
+        asks = self._recent(self.asks)[-5:]
+        ask_keys = {(a["who"], a["text"]) for a in asks}
+        mentions = [m for m in self._recent(self.messages) if (m["who"], m["text"]) not in ask_keys][-5:]
+        row = lambda m: {k: m[k] for k in ("who", "text", "when", "channel")}  # noqa: E731
+        return {"connected": self.connected, "asks": [row(a) for a in asks],
+                "voice": self._recent(self.sessions, "from")[-5:], "mentions": [row(m) for m in mentions]}
+
+    def _need(self) -> RpcClient:
+        if not self.connected or self.rpc is None:
+            if not self.cfg.enabled:
+                raise ToolError("The Discord link is off.")
+            raise ToolError("Discord isn't connected. " + ("Is the app open?" if not self.last_error.startswith("Not set up")
+                                                           else "It still needs setting up."))
+        return self.rpc
+
+    def _members(self) -> dict[str, tuple[str, str]]:
+        """Everyone seen in a call: user id -> (name, channel id)."""
+        with self._lock:
+            return {uid: (n, cid) for cid, r in self.rooms.items() for uid, n in r.members.items()}
+
+    def command(self, action: str, name: str = "", amount: float | None = None) -> tuple[str, bool]:
+        """Run a voice command. Returns (what to say, is it news)."""
+        if action == "messages":
+            return self._read_messages(), True
+        rpc = self._need()
+        try:
+            return self._command(rpc, action, name, amount)
+        except RpcError as e:
+            if e.code == 5003:
+                return "You're already in a call. Leave it first.", True
+            raise ToolError(f"Discord said: {e}") from e
+
+    def _command(self, rpc: RpcClient, action: str, name: str, amount: float | None) -> tuple[str, bool]:
+        if action in ("mute", "unmute"):
+            rpc.request("SET_VOICE_SETTINGS", {"mute": action == "mute"})
+            return ("Muted in Discord." if action == "mute" else "Unmuted in Discord."), False
+        if action in ("deafen", "undeafen"):
+            rpc.request("SET_VOICE_SETTINGS", {"deaf": action == "deafen"})
+            return ("Deafened." if action == "deafen" else "Undeafened."), False
+        if action == "leave":
+            if not self.current:
+                return "You're not in a call.", True
+            rpc.request("SELECT_VOICE_CHANNEL", {"channel_id": None})
+            return "Left the call.", False
+        if action == "join":
+            cid = self._find_channel(name)
+            rpc.request("SELECT_VOICE_CHANNEL", {"channel_id": cid})
+            return f"Joining {self.watched.get(cid) or name}.", False
+        if action == "who":
+            return self._who(), True
+        if action == "friend_volume":
+            if amount is None or not 0 <= amount <= 200:
+                raise ToolError("Give a volume from 0 to 200 percent.")
+            uid, who = self._find_member(name)
+            rpc.request("SET_USER_VOICE_SETTINGS", {"user_id": uid, "volume": int(amount)})
+            return f"{who} at {int(amount)} percent.", False
+        raise ToolError("I don't know that Discord action.")
+
+    def _find_channel(self, name: str) -> str:
+        names = {n: c for c, n in self.watched.items()}
+        hit = fuzzy.best_match(name, names) if name.strip() else None
+        if not hit:
+            raise ToolError("I only know the voice channels you set me to watch." if self.watched else
+                            "No voice channels are set up. Add servers under [discord] watch_servers.")
+        return names[hit[0]]
+
+    def _find_member(self, name: str) -> tuple[str, str]:
+        people = {n: uid for uid, (n, _c) in self._members().items() if uid != self.me_id}
+        hit = fuzzy.best_match(name, people) if name.strip() else None
+        if not hit:
+            raise ToolError(f"I don't see {name or 'them'} in a call.")
+        return people[hit[0]], hit[0]
+
+    def _who(self) -> str:
+        with self._lock:
+            rooms = dict(self.rooms)
+        mine = rooms.get(self.current)
+        if mine:
+            others = self._others(mine)
+            return f"{', '.join(others)} {'is' if len(others) == 1 else 'are'} in {mine.name}." if others else f"Nobody else is in {mine.name}."
+        busy = [(r.name, self._others(r)) for r in rooms.values() if self._others(r)]
+        if not busy:
+            return "Nobody is in the calls I watch." if self.watched else "I'm not watching any calls."
+        return " ".join(f"{len(o)} in {n}: {', '.join(o[:4])}." for n, o in busy[:3])
+
+    def _read_messages(self) -> str:
+        if not self.cfg.read_messages:
+            return "Reading Discord messages is turned off."
+        recent = self._recent(self.messages)[-3:]
+        if not recent:
+            return "No new Discord messages."
+        return " ".join(f"{m['who']} says {m['text']}." for m in recent)
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            return {"connected": self.connected, "me": self.me_name, "in_call": self.current,
+                    "watched": dict(self.watched), "saw_voice_events": self.saw_voice_events,
+                    "rooms": {r.name: len(r.members) for r in self.rooms.values()},
+                    "messages_kept": len(self.messages), "last_error": self.last_error}
+
+
+def _room(data: dict[str, Any], fallback: str = "") -> Room:
+    members: dict[str, str] = {}
+    for vs in data.get("voice_states") or []:
+        user = vs.get("user") if isinstance(vs, dict) else None
+        if isinstance(user, dict) and user.get("id"):
+            members[str(user["id"])] = str(vs.get("nick") or user.get("global_name") or user.get("username") or "someone")
+    return Room(name=str(data.get("name") or fallback or "a call"), guild=str(data.get("guild_id") or ""), members=members)

@@ -67,8 +67,15 @@ def sample_issue(now: datetime, folder: Path, kind: str = "daily", style: str = 
                   "topic": False}]
         return {"stories": stories, "asked": asked}
 
+    def discord(t: datetime) -> dict[str, Any]:
+        stamp = lambda h, m: t.replace(hour=h, minute=m, second=0, microsecond=0).isoformat(timespec="minutes")  # noqa: E731
+        return {"connected": True,
+                "asks": [{"who": "Sample Friend", "text": "wanna game tonight?", "when": stamp(7, 12), "channel": "0"}],
+                "voice": [{"channel": "Squad", "friends": ["Friend A", "Friend B", "Friend C"], "from": stamp(21, 5), "to": stamp(23, 40)}],
+                "mentions": [{"who": "Friend A", "text": "patch is out", "when": stamp(8, 2), "channel": "0"}]}
+
     cfg = BriefingConfig(style=style, units="metric")
-    issue = build(cfg, Sources(reminders=rem, overrides={"weather": weather, "games": games, "news": news}),
+    issue = build(cfg, Sources(reminders=rem, overrides={"weather": weather, "games": games, "news": news, "discord": discord}),
                   now=now, kind=kind, clock24=True)
     rec: dict[str, Any] = dict(issue["recap"] or {})
     none: list[int | None] = [None] * 19

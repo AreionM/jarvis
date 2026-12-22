@@ -115,6 +115,26 @@ toggle_tile = "<ctrl>+<alt>+t"      # show or hide the desktop tile
 # word itself still goes through: Jarvis can't know it's coming.)
 mute_mic_while_listening = true
 
+# --- The deeper Discord link (off until you set it up: docs/discord.md) ---
+# Jarvis talks to the Discord app on this PC through your own Discord app registration. It can
+# mute or deafen you, leave or join a call, say who is in it, read out messages Discord pops up,
+# turn "wanna game tonight?" into a reminder, and tell you quietly when friends fill a call.
+# Not yet tried on a real Discord: run `jarvis discord status` and `jarvis discord watch` first.
+enabled = false
+# Servers (by name) whose voice channels are watched for the call alert. Discord allows an
+# unapproved app 10 channels, so only the first 10 voice channels are used.
+watch_servers = []
+# Or single voice channels by id (Discord > Settings > Advanced > Developer Mode, then right-click a channel > Copy ID).
+watch_channels = []
+# Tell me (quietly on the tile) when this many people are in a watched call I'm not in.
+call_alert = true
+call_alert_friends = 3
+call_alert_cooldown_min = 30
+# Keep popped-up messages in memory (never saved to disk) for "read my Discord" and the briefing.
+read_messages = true
+# Make a reminder from messages like "wanna game tonight?".
+asks_to_reminders = true
+
 [ducking]
 # Lower the PC audio while you talk to Jarvis and while it answers, then put it back
 # exactly as it was (so you can hear yourself and the answer over a game or music).

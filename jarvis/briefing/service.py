@@ -173,7 +173,8 @@ class BriefingService:
             except Exception as e:  # no Steam on this PC
                 log.info("Briefing without Steam: %s", e)
                 steam = None
-            src = Sources(steam=steam, reminders=tb.reminders, stats=self.stats, log_dir=LOG_DIR)
+            src = Sources(steam=steam, reminders=tb.reminders, stats=self.stats, log_dir=LOG_DIR,
+                          discord=getattr(tb, "discord_link", None))
             started = time.monotonic()
             issue = build(self.b, src, now=self._now(), kind=kind)
             try:

@@ -178,6 +178,19 @@ class Toolbox:
             self._made["briefing"] = service
 
     @property
+    def discord_link(self):
+        """The running Discord link (the voice loop starts it when [discord] enabled), else None."""
+        with self._lock:
+            return self._made.get("discord_link")
+
+    def set_discord(self, link: Any) -> None:
+        with self._lock:
+            if link is None:
+                self._made.pop("discord_link", None)
+            else:
+                self._made["discord_link"] = link
+
+    @property
     def ideas(self):
         from .ideas import Ideas
 
@@ -342,6 +355,13 @@ class Toolbox:
 
     def _do_briefing(self, action: str) -> Result:
         return self.briefing(action)
+
+    def _do_discord(self, action: str, name: str = "", amount: float | None = None) -> Result:
+        link = self.discord_link
+        if link is None:
+            raise ToolError("The Discord link isn't running.")
+        say, news = link.command(action, name, amount)
+        return Result.done(say, news=news)
 
     def _do_feature_idea(self, idea: str) -> Result:
         return self.ideas.add(idea)
@@ -614,6 +634,25 @@ class Toolbox:
                     "again with the latest news.",
                     "input_schema": _schema(
                         {"action": {"type": "string", "enum": ["read", "open", "both", "weekly", "refresh"]}}
+                    ),
+                }
+            )
+        if self.cfg.discord.enabled:
+            tools.append(
+                {
+                    "name": "discord",
+                    "description": "The Discord app on this PC. mute / unmute / deafen / undeafen: the user's own "
+                    "microphone and headset in Discord (not the Voicemeeter mic); leave: leave the voice call; "
+                    "join: join a watched voice channel by name; who: who is in the call (or the watched calls); "
+                    "messages: read out the latest Discord messages; friend_volume: set one person's volume in "
+                    "percent (0 to 200, 100 is normal) by name.",
+                    "input_schema": _schema(
+                        {
+                            "action": {"type": "string", "enum": ["mute", "unmute", "deafen", "undeafen", "leave",
+                                                                  "join", "who", "messages", "friend_volume"]},
+                            "name": {"type": "string", "description": "channel name (join) or person (friend_volume)"},
+                            "amount": {"type": "number", "description": "percent, for friend_volume"},
+                        }
                     ),
                 }
             )
