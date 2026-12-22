@@ -464,7 +464,7 @@ def test_reading_messages_aloud_stays_out_of_the_log_and_claudes_context(tmp_pat
     o = h.process("read my discord messages")
     assert "secret plan" in o.reply and h._recent == []
     h.log(o)
-    text = (tmp_path / "c.jsonl").read_text()
+    text = (tmp_path / "c.jsonl").read_text(encoding="utf-8")
     assert "read my discord messages" in text and "secret plan" not in text
 
 

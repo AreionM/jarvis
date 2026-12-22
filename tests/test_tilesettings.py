@@ -162,7 +162,7 @@ def test_backup_is_the_previous_file(cfg: Path) -> None:
 
 
 def test_bak_is_git_ignored() -> None:
-    assert "config.toml.bak" in (DEFAULT_CONFIG_PATH.parent / ".gitignore").read_text()
+    assert "config.toml.bak" in (DEFAULT_CONFIG_PATH.parent / ".gitignore").read_text(encoding="utf-8")
 
 
 def test_unknown_and_secret_keys_refused(cfg: Path) -> None:
@@ -232,16 +232,16 @@ def test_text_coercion_variants(cfg: Path) -> None:
 
 def test_optional_empty_removes_the_key(cfg: Path) -> None:
     ts.set_setting("steam.path", "C:/S", cfg)
-    assert tomllib.loads(cfg.read_text())["steam"]["path"] == "C:/S"
+    assert tomllib.loads(cfg.read_text(encoding="utf-8"))["steam"]["path"] == "C:/S"
     ts.set_setting("steam.path", "", cfg)
-    assert "path" not in tomllib.loads(cfg.read_text()).get("steam", {})
+    assert "path" not in tomllib.loads(cfg.read_text(encoding="utf-8")).get("steam", {})
     ts.set_setting("audio.input_device", "", cfg)
     assert load_config(cfg).audio.input_device is None
 
 
 def test_windows_paths_written_without_escapes(cfg: Path) -> None:
     ts.set_setting("steam.path", "A:\\Games\\Steam", cfg)
-    assert "A:\\Games\\Steam" in cfg.read_text()
+    assert "A:\\Games\\Steam" in cfg.read_text(encoding="utf-8")
     assert ts.get_settings(cfg)["values"]["steam.path"] == "A:\\Games\\Steam"
 
 
@@ -388,7 +388,7 @@ def test_watcher_survives_a_failing_callback(cfg: Path) -> None:
         raise RuntimeError("x")
 
     w = ts.ConfigWatcher(bad, cfg)
-    cfg.write_text(cfg.read_text() + "\n# hand edit\n")
+    cfg.write_text(cfg.read_text(encoding="utf-8") + "\n# hand edit\n")
     assert w.poll_once() is True
 
 
