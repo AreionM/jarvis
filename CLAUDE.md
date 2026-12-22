@@ -35,6 +35,8 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **Next step:** Aaron runs `uv sync` and `jarvis stt download`, then tests the speed pass with the tile (`docs/speed.md`, "Checking it on the PC").
 
+**Discord link (v1.7, built in the cloud 2026-12-22, never run on a real Discord):** `jarvis/discordrpc.py` (Discord's local IPC pipe), `jarvis/discordlink.py` (messages kept in memory only, "wanna game tonight?" asks become reminders and a briefing line, call alert for watched voice channels, `discord` tool: mute/deafen/leave/join/who/messages/friend volume), `jarvis discord login|status|watch`, setup steps and open questions in `docs/discord.md`. Off by default (`[discord] enabled`). Aaron must register a Discord app and authorize it first.
+
 Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to start if another is running (lock on `state/jarvis.lock`, `jarvis/instance.py`); quit the tray app before `jarvis listen`.
 
 ## The PC

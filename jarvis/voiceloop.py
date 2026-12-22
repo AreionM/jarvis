@@ -41,6 +41,7 @@ from .wakecheck import WakeChecker
 
 if TYPE_CHECKING:
     from .briefing.service import BriefingService
+    from .discordlink import DiscordLink
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +84,7 @@ class VoiceLoop:
         self._in_followup = False  # the command being handled is a follow-up (the log and tile mark it)
         self._followup_ok = False  # the last command was a spoken answer: listen again without the wake word
         self.checker: WakeChecker | None = None  # "did you say Jarvis?" after a wake (needs the fast recognizer)
+        self.discord: DiscordLink | None = None  # the Discord link (v1.7), if [discord] enabled
         self.briefing: BriefingService | None = None  # once loaded (v1.6), if [briefing] enabled
         self._frames_idle = 0  # frames since the last check for due reminders and the briefing offer
         self._idle_fail_until = 0.0  # after a failing check, wait a minute before the next
@@ -157,6 +159,7 @@ class VoiceLoop:
         self.checker = self._build_checker()
         self.handler.warm_brain()  # connect to Claude now, not on the first command
         self._start_briefing()
+        self._start_discord()
         self.speaker.prewarm()  # common replies made ahead of time, in the background
         if not self.speaker.available():
             self.out("No voice ready yet, so replies are chimes. Run: uv run jarvis voice download")
@@ -174,6 +177,20 @@ class VoiceLoop:
         except Exception:  # the briefing is extra: never stop Jarvis over it
             log.exception("Briefing service failed to start")
             self.briefing = None
+
+    def _start_discord(self) -> None:
+        """The Discord link (v1.7), only when [discord] enabled. It keeps retrying until Discord is up."""
+        if not self.cfg.discord.enabled:
+            return
+        try:
+            from .discordlink import DiscordLink
+
+            self.discord = DiscordLink(self.cfg.discord, notify=self.on_event, reminders=self.toolbox.reminders)
+            self.toolbox.set_discord(self.discord)
+            self.discord.start()
+        except Exception:  # extra: never stop Jarvis over it
+            log.exception("Discord link failed to start")
+            self.discord = None
 
     def _build_checker(self) -> WakeChecker | None:
         w = self.cfg.wake
@@ -246,6 +263,8 @@ class VoiceLoop:
             self._mixworker.close()  # puts mic and sound back first
         if self.briefing is not None:
             self.briefing.stop()
+        if self.discord is not None:
+            self.discord.close()
         self._set_state("stopped")
 
     def _say_problem(self, text: str) -> None:
