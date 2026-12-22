@@ -726,8 +726,13 @@ def list_input_devices() -> list[str]:
     try:
         from .audio import list_input_devices as _list
 
+        devices = _list()
+        # Windows lists every mic once per audio system (MME, DirectSound, WASAPI, WDM-KS), and MME
+        # cuts names at 31 characters. WASAPI has one entry per real mic with the full name (and is
+        # what Jarvis opens first), so show only those when there are any.
+        wasapi = [d for d in devices if "wasapi" in d.hostapi.lower()]
         names: list[str] = []
-        for d in _list():
+        for d in wasapi or devices:
             if d.name not in names:
                 names.append(d.name)
         return names
