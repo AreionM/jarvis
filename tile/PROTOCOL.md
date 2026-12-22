@@ -82,3 +82,11 @@ Additions agreed after the first build, binding from now on:
 - Levels (v1.3.1, `jarvis/levels.py`): while the tile wants them, Jarvis sends `level` bands from the microphone while you give a command (one per 80 ms mic frame) and from its own voice while it answers (`LevelFeed` follows the playback clock, so bars move with the words; it sends all zeros when the reply ends). 12 log-spaced bands, 80 Hz to 8 kHz, -60 to -12 dB mapped to 0..1.
 - GPU temperature in `readout.gpu_c` comes from LibreHardwareMonitor or HWiNFO (see `jarvis/tools/pc.py`); null when neither runs.
 - Briefings (v1.6): the daily offer sends `state` `confirm` with `prompt` "Your briefing's ready. Want to hear it?" and the usual sticky `notice` `id: "confirm"`; a `confirm_answer` from the tile answers it like any confirmation. In quiet mode, and after a "no", a non-sticky `notice` `id: "briefing"` (level `quiet`, title "Briefing ready" or "Briefing"). A reminder coming due sends a `notice` `cmd-<n>`, level `quiet`, title "Reminder". The briefing page itself is not drawn by the tile (`docs/briefing.md`).
+
+### Briefing window (v1.6 follow-up, 2026-12-22)
+
+- A tile that can show pages announces it in its hello: `{"type":"hello","token":"...","can":["open_page"]}`. Older tiles send no `can` and are never asked.
+- Jarvis then sends the `tile` event `{"action":"open_page","url":"http://127.0.0.1:<port>/<token>/","screen":"second"|"main","title":"Jarvis briefing"}` instead of starting a browser (Edge isn't on every PC, and Opera ignores `--app`).
+- The shell opens (or, if already open, navigates, shows and focuses) one WebView2 window labelled `briefing`: normal frame, no address bar, title from `title`, only that `url` (it must start with `http://127.0.0.1:`; refuse anything else), no Tauri IPC or capabilities for that window.
+- Placement, in the shell's own (physical) monitor list: `second` = a non-primary monitor, preferring a portrait one, else the largest; none = the primary. Full work-area height; on a landscape monitor the width is `min(w, max(720, h * 0.5625))`, at the monitor's left edge.
+- The page calls `window.close()` on Esc; the shell should close the briefing window then.

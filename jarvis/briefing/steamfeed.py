@@ -96,9 +96,24 @@ def recent_games(games, playtime: dict[str, int], now: datetime, days: int = 30,
     return out
 
 
+_IMG = re.compile(r"\[img\]\s*([^\[\s]+)\s*\[/img\]|<img[^>]+src=[\"']([^\"']+)[\"']|(\{STEAM_CLAN_IMAGE\}/\S+?\.(?:jpe?g|png|gif|webp))",
+                  re.IGNORECASE)
+CLAN_IMAGES = "https://clan.cloudflare.steamstatic.com/images"
+
+
+def first_image(contents: str) -> str:
+    """The post's first picture as an https URL ("" if none). Steam writes its own uploads as
+    {STEAM_CLAN_IMAGE}/..."""
+    for m in _IMG.finditer(contents or ""):
+        url = (m.group(1) or m.group(2) or m.group(3) or "").replace("{STEAM_CLAN_IMAGE}", CLAN_IMAGES)
+        if url.startswith("https://") and not any(c in url for c in "\"'<> "):
+            return url
+    return ""
+
+
 def game_news(app_id: int, client: httpx.Client, since_ts: float, count: int = 4) -> list[dict[str, Any]]:
     """Official announcements and patch notes (Steam's own news feed), newest first."""
-    r = client.get(NEWS_URL, params={"appid": app_id, "count": count, "maxlength": 600, "format": "json",
+    r = client.get(NEWS_URL, params={"appid": app_id, "count": count, "maxlength": 0, "format": "json",
                                      "feeds": "steam_community_announcements"})
     r.raise_for_status()
     items = (r.json().get("appnews") or {}).get("newsitems") or []
@@ -111,8 +126,10 @@ def game_news(app_id: int, client: httpx.Client, since_ts: float, count: int = 4
         tags = [t.lower() for t in n.get("tags") or []]
         patch = "patchnotes" in tags or bool(re.search(r"\b(patch|hotfix|update)\b", title, re.IGNORECASE))
         url = str(n.get("url") or "")
-        out.append({"app_id": app_id, "title": title, "summary": plain(n.get("contents", "")),
-                    "url": url if url.startswith("https://") else "", "date": int(n["date"]), "patch": patch})
+        contents = str(n.get("contents") or "")
+        out.append({"app_id": app_id, "title": title, "summary": plain(contents),
+                    "url": url if url.startswith("https://") else "", "date": int(n["date"]), "patch": patch,
+                    "image": first_image(contents)})
     return out
 
 

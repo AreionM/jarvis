@@ -81,12 +81,13 @@ treatment (colour band, scan lines, a jitter on hover; none with reduced motion)
 
 Keys: 1-5 tabs, R read aloud, ←/→ past issues, Esc close.
 
-**Window.** A Chromium browser in app mode (no tabs or address bar): Edge, else Chrome, Brave,
-Vivaldi, Chromium, then Opera GX / Opera (Edge can be uninstalled). It uses its own small profile in
-`state/briefing/window/` so it doesn't touch any browser you use, and goes on `screen = "second"`
-(a portrait screen is preferred; the main one when there's only one). Once the window shows up,
-Jarvis moves it into place itself, for browsers that ignore `--window-position`. With none of
-those installed, the page opens as a tab in the default browser.
+**Window.** With the desktop tile running, the tile shows the page in a WebView2 window of its own
+(no browser needed; `tile/PROTOCOL.md`, "Briefing window"), on `screen = "second"` (a portrait
+screen is preferred; the main one when there's only one). Without a tile that can, a Chromium
+browser in app mode (no tabs or address bar): Edge, Chrome, Brave, Vivaldi or Chromium, with its own
+small profile in `state/briefing/window/` so it doesn't touch any browser you use, moved into place
+once it shows up. Opera and Opera GX ignore app mode (checked on the PC), so they're not used; with
+none of those, the page opens as a tab in the default browser.
 
 **While Jarvis runs** the page comes from a tiny server on 127.0.0.1 (random port, random token
 in every path, Host header checked), so "HEAR IT" makes Jarvis read it out and story links open in

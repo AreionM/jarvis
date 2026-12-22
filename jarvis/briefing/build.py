@@ -166,7 +166,8 @@ def lead_story(issue: dict[str, Any]) -> dict[str, Any] | None:
     """The top story: news about a game you play, else something you asked about, else the newest headline."""
     games = issue.get("games") or {}
     for n in games.get("news") or []:
-        return {"kind": "game", "title": n["title"], "summary": n["summary"], "url": n["url"], "image": n.get("art", ""),
+        return {"kind": "game", "title": n["title"], "summary": n["summary"], "url": n["url"],
+                "image": n.get("art") or n.get("image", ""), "image2": n.get("image", ""),
                 "label": f"{n['game']} · your library", "date": n["date"]}
     news = issue.get("news") or {}
     for s in (news.get("asked") or []) + (news.get("stories") or []):
