@@ -40,8 +40,14 @@ Code: `jarvis/discordrpc.py` (the connection), `jarvis/discordlink.py` (what it 
 
 - Unapproved apps work only for the app's testers (up to 50 people). Discord's docs mention a limit
   of 10 servers and 10 channels for unapproved apps, but that is about *creating* them. Jarvis
-  watches up to `watch_limit` (40) voice channels, shared out between your `watch_servers`; if
-  Discord refuses a subscription, `jarvis discord watch` prints its error under `subscribe_errors`.
+  has no limit by default (`watch_limit = 0`; change it in settings or by voice), taking turns
+  between your servers if you set one. If Discord ever refuses a subscription, the channels that
+  worked stay watched, a quiet note says so, and `jarvis discord watch` prints Discord's error
+  under `subscribe_errors`.
+- Choose the monitored servers in the app's settings (Discord page: pick from the servers you're in)
+  or by voice: "start monitoring Ace Server", "stop monitoring Afterlife", "which servers are you
+  monitoring". Names are matched loosely and Jarvis says which server it picked. It applies at
+  once.
 - Only one app can control your voice settings at a time.
 - Message text comes only from the notifications Discord shows you (for example a DM or a mention);
   Jarvis cannot read old messages or history, and it keeps what it sees only in memory for 24 hours.
@@ -88,10 +94,16 @@ already running when Jarvis starts doesn't alert. `call_alert_friends` (default 
 friends it takes.
 
 **Discord does not let an app like this read your friends list** (the `relationships.read` scope
-needs Discord's approval), so Jarvis keeps its own list:
-- say "add everyone in Book as my Discord friends" while they are in that call (or "add Sam as a
-  friend"). It is saved on this PC in `state/discord-friends.json`; "remove Sam from my friends" and
-  "who are my Discord friends" work too;
-- or list names or ids under `friends` in `[discord]` (also in the app's settings).
+needs Discord's approval; the Social SDK access form is the route if you ever want to ask). Nor can
+it read your DM list (`dm_channels.read` is for approved partners). So Jarvis keeps its own list,
+`friends` under `[discord]`:
+- **Settings > Discord > My Discord friends** shows a tick list of the people Jarvis has come
+  across: people seen in the calls it watches, and people whose message notifications arrived
+  while it was running, the most often seen first. Tick your friends. (Until it has seen anyone the
+  box is a plain list of names.) What it remembers is only user id, name, last seen and how many
+  times, in `state/discord-people.json` (git-ignored); never message text.
+- or by voice while friends are in a call: "add everyone in Book as my Discord friends", "add Sam",
+  "remove Sam", "who are my Discord friends";
+- or type names or ids under `friends` in `config.toml`.
 
 With nobody on the list, everyone in a watched call counts. No new sign-in is needed.

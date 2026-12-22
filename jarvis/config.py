@@ -246,7 +246,8 @@ class DiscordConfig:
     watch_servers: list[str] = field(default_factory=list)
     # Channel ids to watch as well (Discord: Settings > Advanced > Developer Mode, right-click a channel).
     watch_channels: list[str] = field(default_factory=list)
-    watch_limit: int = 40
+    # The most voice channels to watch in all. 0 = no limit.
+    watch_limit: int = 0
     # Who counts as a friend for the call alert: Discord names or user ids. Discord doesn't let an app
     # like this read your friends list, so say "add everyone in <call> as friends" while they're in it
     # (saved in state/discord-friends.json), or list them here. With nobody listed, everyone counts.
@@ -263,8 +264,8 @@ class DiscordConfig:
     redirect_uri: str = "http://127.0.0.1"
 
     def __post_init__(self) -> None:
-        if not 1 <= self.watch_limit <= 200:
-            raise ValueError("discord.watch_limit should be 1 to 200")
+        if not 0 <= self.watch_limit <= 500:
+            raise ValueError("discord.watch_limit should be 0 (no limit) to 500")
         if not 1 <= self.call_alert_friends <= 50:
             raise ValueError("discord.call_alert_friends should be 1 to 50")
         if not 1 <= self.call_alert_cooldown_min <= 1440:

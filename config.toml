@@ -122,14 +122,15 @@ mute_mic_while_listening = true
 # Not yet tried on a real Discord: run `jarvis discord status` and `jarvis discord watch` first.
 enabled = false
 # Servers (by name) whose voice channels are watched for the call alert. The channels are shared
-# out between the servers, up to watch_limit in all.
+# out between the servers, up to watch_limit in all (0 = no limit).
 watch_servers = []
 # Or single voice channels by id (Discord > Settings > Advanced > Developer Mode, then right-click a channel > Copy ID).
 watch_channels = []
-# The most voice channels to watch in all (shared out between the servers above).
-watch_limit = 40
+# The most voice channels to watch in all (shared out between the servers above). 0 = no limit.
+watch_limit = 0
 # Who counts as a friend for the call alert (Discord names or ids). Discord won't let this app read
-# your friends list, so you can also say "add everyone in Book as friends" while they're in a call.
+# your friends list, so tick them in the app's settings (Discord page) or say "add everyone in Book as
+# friends" while they're in a call.
 # With nobody listed, everyone in a watched call counts.
 friends = []
 # Tell me (quietly on the tile) when this many friends are in a watched call I'm not in. The note

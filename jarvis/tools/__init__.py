@@ -647,12 +647,16 @@ class Toolbox:
                     "messages: read out the latest Discord messages; friend_volume: set one person's volume in "
                     "percent (0 to 200, 100 is normal) by name. friend_add: add a person seen in a call, "
                     "or everyone in a named call, to the Discord friends list the call alert counts (name = person or "
-                    "call); friend_remove: take one off; friends: say who is on the list.",
+                    "call); friend_remove: take one off; friends: say who is on the list. watch_server / unwatch_server: "
+                    "start or stop monitoring a Discord server's voice channels for the call alert (name = the server, "
+                    "as heard; it is matched loosely); servers: say which servers are monitored; watch_limit: the most voice channels to "
+                    "watch, amount = a number, 0 for no limit.",
                     "input_schema": _schema(
                         {
                             "action": {"type": "string", "enum": ["mute", "unmute", "deafen", "undeafen", "leave",
                                                                   "join", "who", "messages", "friend_volume",
-                                                                  "friend_add", "friend_remove", "friends"]},
+                                                                  "friend_add", "friend_remove", "friends",
+                                                                  "watch_server", "unwatch_server", "servers", "watch_limit"]},
                             "name": {"type": "string", "description": "channel name (join) or person (friend_volume)"},
                             "amount": {"type": "number", "description": "percent, for friend_volume"},
                         }
