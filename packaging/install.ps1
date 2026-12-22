@@ -40,7 +40,8 @@ $uv = "$app\bin\uv.exe"
 $python = "$app\.venv\Scripts\python.exe"
 
 Say "Jarvis setup: installing Python and Jarvis's parts (a few hundred MB, once)..."
-$code = Run-Logged $uv @("sync", "--locked", "--no-dev", "--project", $app)
+# The Python version Jarvis is built and tested with (.python-version).
+$code = Run-Logged $uv @("sync", "--locked", "--no-dev", "--python", "3.11", "--project", $app)
 if ($code -ne 0) {
     Say "Installing Jarvis's parts failed. Check your internet connection and run the installer again. Details: $logFile"
     exit 1

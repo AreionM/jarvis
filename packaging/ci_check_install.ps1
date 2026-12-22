@@ -24,10 +24,14 @@ foreach ($bad in @("clips", "state", "models\wake", "tests", ".git")) {
     if (Test-Path "$app\$bad") { Fail "the install contains $bad" }
 }
 
+# Like the Start menu shortcut: run from the install folder (from the repo checkout, `python -m
+# jarvis` would pick up the repo's own jarvis package and config instead).
+Set-Location $app
 Write-Host "== selftest"
 $json = & $python -m jarvis selftest --no-mic --json | Out-String
 Write-Host $json
 $result = $json | ConvertFrom-Json
+if ($result.checks[0].detail -notlike "$app*") { Fail "selftest read the wrong config: $($result.checks[0].detail)" }
 foreach ($name in @("Config", "Wake word", "Speech detector", "Apps")) {
     $c = $result.checks | Where-Object { $_.name -eq $name }
     if (-not $c -or $c.status -ne "PASS") { Fail "selftest check '$name' did not pass" }
@@ -39,6 +43,7 @@ if ($LASTEXITCODE -ne 0) { Fail "couldn't change a setting" }
 Install "upgrade"
 if (-not (Select-String -Path "$app\config.toml" -Pattern 'name = "Tester"' -Quiet)) { Fail "the upgrade replaced config.toml" }
 
+Set-Location $env:TEMP  # the uninstaller can't remove the folder we stand in
 Write-Host "== uninstall"
 $p = Start-Process -FilePath "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
 for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep -Seconds 1 }
