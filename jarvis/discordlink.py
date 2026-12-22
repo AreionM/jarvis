@@ -28,6 +28,7 @@ import logging
 import queue
 import re
 import threading
+import unicodedata
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -435,8 +436,8 @@ class DiscordLink:
         approval), so "friends" is a list kept in [discord] friends. With no list, everyone counts."""
         if not self.cfg.friends:
             return True
-        wanted = {str(x).lower().strip() for x in self.cfg.friends}
-        return uid in wanted or name.lower() in wanted
+        wanted = {clean_name(str(x)).lower() for x in self.cfg.friends} | {str(x).strip() for x in self.cfg.friends}
+        return uid in wanted or clean_name(name).lower() in wanted
 
     def _see(self, uid: str, name: str, now: datetime) -> None:
         """Note that this person was seen (in a call, or sent a notification)."""
@@ -528,7 +529,7 @@ class DiscordLink:
     def on_notification(self, data: dict[str, Any]) -> None:
         msg: dict[str, Any] = data["message"] if isinstance(data.get("message"), dict) else {}
         author: dict[str, Any] = msg["author"] if isinstance(msg.get("author"), dict) else {}
-        who = str(author.get("global_name") or author.get("username") or data.get("title") or "someone").strip()
+        who = clean_name(str(author.get("global_name") or author.get("username") or data.get("title") or "someone"))
         text = " ".join(str(data.get("body") or msg.get("content") or "").split())
         if not text:
             return
@@ -620,7 +621,11 @@ class DiscordLink:
             rpc.request("SELECT_VOICE_CHANNEL", {"channel_id": cid})
             return f"Joining {self.watched.get(cid) or name}.", False
         if action == "who":
-            return self._who(), True
+            return self._who(name), True
+        if action == "friends_in_call":
+            return self._friends_in_calls(), True
+        if action == "with":
+            return self._who_with(name), True
         if action in ("friend_add", "friend_remove", "friends"):
             return self._friends_command(action, name)
         if action in ("watch_server", "unwatch_server", "servers"):
@@ -720,17 +725,74 @@ class DiscordLink:
         self.reload_watch()
         return said, True
 
-    def _who(self) -> str:
+    def _guild_name(self, room: Room) -> str:
+        return next((g["name"] for g in self.guilds if g["id"] == room.guild), "")
+
+    @staticmethod
+    def _are(names: list[str], place: str) -> str:
+        return f"{_join(names)} {'is' if len(names) == 1 else 'are'} in {place}"
+
+    def _friends_in_calls(self) -> str:
+        """ "Yes, Freya is in Book with two others." Friends only; the others are just counted."""
+        if not self.cfg.friends:
+            return ("You haven't told me who your friends are yet. Pick them in settings, or say add everyone "
+                    "in a call as friends.")
+        with self._lock:
+            rooms = list(self.rooms.values())
+        parts = []
+        for r in rooms:
+            fr = self._others(r, friends_only=True)
+            if not fr:
+                continue
+            rest = len(self._others(r)) - len(fr)
+            parts.append(self._are(fr, r.name) + (f" with {_count_word(rest)} other{'s' if rest != 1 else ''}" if rest else ""))
+        if not parts:
+            return "No, none of your friends are in a call I can see."
+        more = f", and {_count_word(len(parts) - 3)} more calls" if len(parts) > 3 else ""
+        shown = parts[:3]
+        return "Yes, " + (", and ".join(shown) if len(shown) < 3 else ", ".join(shown[:-1]) + ", and " + shown[-1]) + more + "."
+
+    def _who_with(self, name: str) -> str:
+        with self._lock:
+            rooms = list(self.rooms.values())
+        people = {n: r for r in rooms for uid, n in r.members.items() if uid != self.me_id}
+        hit = fuzzy.best_match(name, people) if name.strip() else None
+        if not hit:
+            raise ToolError(f"I don't see {name or 'them'} in a call.")
+        room = people[hit[0]]
+        others = [n for n in self._others(room) if n != hit[0]]
+        if not others:
+            return f"{hit[0]} is on their own in {room.name}."
+        return f"{hit[0]} is in {room.name} with {_join(others)}."
+
+    def _who(self, name: str = "") -> str:
+        """Everyone, not just friends. No name: the call I'm in, else every watched call. "anyone": every
+        call. A server name: that server's calls (or a channel name: that channel)."""
         with self._lock:
             rooms = dict(self.rooms)
-        mine = rooms.get(self.current)
-        if mine:
-            others = self._others(mine)
-            return f"{', '.join(others)} {'is' if len(others) == 1 else 'are'} in {mine.name}." if others else f"Nobody else is in {mine.name}."
+        scope = ""
+        if not name.strip():
+            mine = rooms.get(self.current)
+            if mine:
+                others = self._others(mine)
+                return f"{self._are(others, mine.name)}." if others else f"Nobody else is in {mine.name}."
+        elif name.strip().lower() not in ("anyone", "everyone", "anybody", "all", "any"):
+            guild = fuzzy.best_match(name, self.server_names(), min_score=0.6)
+            if guild:
+                scope = guild[0]
+                rooms = {c: r for c, r in rooms.items() if self._guild_name(r) == guild[0]}
+            else:
+                room_hit = fuzzy.best_match(name, [r.name for r in rooms.values()], min_score=0.6)
+                if not room_hit:
+                    raise ToolError(f"I don't know a server or call like {name}.")
+                scope = room_hit[0]
+                rooms = {c: r for c, r in rooms.items() if r.name == room_hit[0]}
         busy = [(r.name, self._others(r)) for r in rooms.values() if self._others(r)]
         if not busy:
-            return "Nobody is in the calls I watch." if self.watched else "I'm not watching any calls."
-        return " ".join(f"{len(o)} in {n}: {', '.join(o[:4])}." for n, o in busy[:3])
+            return (f"Nobody is in a call in {scope}." if scope else
+                    "Nobody is in the calls I watch." if self.watched else "I'm not watching any calls.")
+        text = ", and ".join(self._are(o, n) for n, o in busy[:4])
+        return (f"In {scope}, " if scope and len(busy) > 1 else "") + text + "."
 
     def _read_messages(self) -> str:
         if not self.cfg.read_messages:
@@ -754,10 +816,24 @@ def _join(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def clean_name(text: str) -> str:
+    """A name as it is said and shown: fancy lettering becomes plain ("𝐋𝐢𝐯𝐢𝐧𝐠 𝐑𝐨𝐨𝐦" -> "Living Room") and
+    decoration is dropped ("† Freya †" -> "Freya"). Falls back to the original if nothing is left."""
+    plain = unicodedata.normalize("NFKC", text)
+    kept = "".join(c if (c.isalnum() or c in " -_.'&") else " " for c in plain)
+    out = " ".join(kept.split()).strip(" -_.")
+    return out or text.strip()
+
+
+def _count_word(n: int) -> str:
+    words = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+    return words[n] if 0 <= n < len(words) else str(n)
+
+
 def _room(data: dict[str, Any], fallback: str = "") -> Room:
     members: dict[str, str] = {}
     for vs in data.get("voice_states") or []:
         user = vs.get("user") if isinstance(vs, dict) else None
         if isinstance(user, dict) and user.get("id"):
-            members[str(user["id"])] = str(vs.get("nick") or user.get("global_name") or user.get("username") or "someone")
-    return Room(name=str(data.get("name") or fallback or "a call"), guild=str(data.get("guild_id") or ""), members=members)
+            members[str(user["id"])] = clean_name(str(vs.get("nick") or user.get("global_name") or user.get("username") or "someone"))
+    return Room(name=clean_name(str(data.get("name") or fallback or "a call")), guild=str(data.get("guild_id") or ""), members=members)

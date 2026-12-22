@@ -153,6 +153,32 @@ describe('settings page', () => {
     expect(sent.at(-1)).toEqual(['ducking.targets', ['pc_audio', 'music']]);
   });
 
+  it('a long list of choices is a drop-down with search', async () => {
+    const item = SCHEMA.find((i) => i.key === 'discord.friends')!;
+    item.item_choices = ['Freya', 'Tintaro', 'AmericanSalad', 'Kyle', 'Sam', 'Bo', 'Alex'];
+    values['discord.friends'] = ['Freya'];
+    const { v, tick } = await view();
+    v.goTo('Discord');
+    const row = v.el.querySelector<HTMLElement>('.frow[data-key="discord.friends"]')!;
+    const btn = row.querySelector<HTMLButtonElement>('.msbtn')!;
+    const panel = row.querySelector<HTMLElement>('.mspanel')!;
+    expect(btn.textContent).toBe('Freya');
+    expect(panel.hidden).toBe(true);
+    btn.click();
+    expect(panel.hidden).toBe(false);
+    const search = row.querySelector<HTMLInputElement>('.mssearch')!;
+    search.value = 'ty'; search.dispatchEvent(new Event('input'));
+    expect([...row.querySelectorAll('.msopt')].map((o) => o.textContent)).toEqual([]);
+    search.value = 'k'; search.dispatchEvent(new Event('input'));
+    row.querySelector<HTMLButtonElement>('.msopt[data-v="Kyle"]')!.click();
+    await tick(); await tick();
+    expect(sent.at(-1)).toEqual(['discord.friends', ['Freya', 'Kyle']]);
+    expect(btn.textContent).toBe('Freya, Kyle');
+    document.body.click();
+    expect(panel.hidden).toBe(true);
+    delete item.item_choices;
+  });
+
   it('a settings update from Jarvis keeps unsaved list edits', async () => {
     const { v } = await view();
     v.goTo('Speech recognition');

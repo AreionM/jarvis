@@ -269,7 +269,7 @@ def test_commands_send_the_right_requests():
     assert lk.command("undeafen")[0] == "Undeafened."
     assert lk.command("join", "squad")[0] == "Joining Squad."
     assert lk.command("friend_volume", "alex", 150)[0] == "Alex at 150 percent."
-    assert "Alex, Bo" in lk.command("who")[0] or "2 in Squad" in lk.command("who")[0]
+    assert lk.command("who")[0] == "Alex and Bo are in Squad."
     sent = {(c, str(a)) for c, a, _ in fake.seen}
     assert ("SET_VOICE_SETTINGS", "{'mute': True}") in sent
     assert ("SELECT_VOICE_CHANNEL", "{'channel_id': '20'}") in sent
@@ -641,3 +641,74 @@ def test_unknown_server_names_the_ones_you_are_in():
 def test_servers_command_with_nothing_monitored():
     lk, _, _ = server_link(())
     assert lk.command("servers")[0] == "I'm not monitoring any servers."
+
+
+@pytest.mark.parametrize("raw,plain", [("† Freya †", "Freya"), ("𝐋𝐢𝐯𝐢𝐧𝐠 𝐑𝐨𝐨𝐦", "Living Room"), ("Tintaro", "Tintaro"),
+                                       ("AmericanSalad", "AmericanSalad"), ("***", "***")])
+def test_names_are_cleaned_for_speech_and_display(raw, plain):
+    assert dl.clean_name(raw) == plain
+
+
+def calls_link(friends=("Freya",)):
+    book = {"id": "b", "name": "𝐁𝐨𝐨𝐤", "guild_id": "g1",
+            "voice_states": [vs("2", "† Freya †"), vs("3", "Tintaro"), vs("4", "AmericanSalad")]}
+    base = {"id": "m", "name": "Basement", "guild_id": "g2", "voice_states": [vs("5", "Kyle")]}
+    fake = FakeDiscord({"GET_GUILDS": GUILDS, "GET_CHANNEL": book})
+    answers = {"b": book, "m": base}
+    cfg = DiscordConfig(enabled=True, watch_channels=["b", "m"], friends=list(friends))
+    lk, _ = link(cfg, fake=fake)
+    rpc = RpcClient(fake.sock, on_event=lk._on_event)
+    real = rpc.request
+    rpc.request = lambda cmd, args=None, **kw: (answers[args["channel_id"]] if cmd == "GET_CHANNEL" else real(cmd, args, **kw))
+    lk.rpc = rpc
+    rpc.connect("cid")
+    lk.me_id = "1"
+    lk._setup_subscriptions(rpc)
+    lk.read_rooms(rpc)
+    return lk
+
+
+def test_are_my_friends_in_a_call_names_friends_and_only_counts_the_others():
+    lk = calls_link()
+    assert lk.command("friends_in_call")[0] == "Yes, Freya is in Book with two others."
+
+
+def test_friends_in_several_calls_and_none_and_no_list():
+    lk = calls_link(("Freya", "Kyle"))
+    assert lk.command("friends_in_call")[0] == "Yes, Freya is in Book with two others, and Kyle is in Basement."
+    assert calls_link(("Nobody Here",)).command("friends_in_call")[0] == "No, none of your friends are in a call I can see."
+    assert "haven't told me who your friends are" in calls_link(()).command("friends_in_call")[0]
+
+
+def test_who_is_she_with_names_the_others():
+    lk = calls_link()
+    assert lk.command("with", "Freya")[0] == "Freya is in Book with Tintaro and AmericanSalad."
+    assert lk.command("with", "kyle")[0] == "Kyle is on their own in Basement."
+    with pytest.raises(ToolError):
+        lk.command("with", "zzzz")
+
+
+def test_who_covers_everyone_a_server_or_a_channel():
+    lk = calls_link()
+    assert lk.command("who", "anyone")[0] == "Freya, Tintaro and AmericanSalad are in Book, and Kyle is in Basement."
+    assert lk.command("who")[0] == lk.command("who", "anyone")[0]  # not in a call myself
+    assert lk.command("who", "afterlife")[0] == "Freya, Tintaro and AmericanSalad are in Book."
+    assert lk.command("who", "ace server")[0] == "Kyle is in Basement."
+    assert lk.command("who", "book")[0] == "Freya, Tintaro and AmericanSalad are in Book."
+    with pytest.raises(ToolError):
+        lk.command("who", "quantum")
+
+
+def test_friends_match_clean_names_and_ids():
+    lk = calls_link(("freya",))
+    assert lk.command("friends_in_call")[0].startswith("Yes, Freya is in Book")
+    assert calls_link(("2",)).command("friends_in_call")[0].startswith("Yes, Freya")
+
+
+@pytest.mark.parametrize("text,action,name", [
+    ("are any of my friends in call?", "friends_in_call", None), ("is anyone in a call", "who", "anyone"),
+    ("who's in vc in the Afterlife server", "who", "afterlife"),
+])
+def test_fast_path_for_the_new_questions(text, action, name):
+    call = fast_path(text)
+    assert call.name == "discord" and call.args["action"] == action and call.args.get("name") == name

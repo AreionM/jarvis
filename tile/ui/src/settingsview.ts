@@ -62,6 +62,9 @@ const store = {
   set(k: string, v: string): void { try { localStorage.setItem(k, v); } catch { /* private mode: not remembered */ } },
 };
 
+/** A list with more allowed entries than this becomes a drop-down with search instead of toggle chips. */
+const MANY_CHOICES = 6;
+
 export class SettingsView {
   el: HTMLElement;
   private fields: Field[] = [];
@@ -392,6 +395,44 @@ export class SettingsView {
     return f;
   }
 
+  /** A list with many allowed entries (servers, people): a drop-down of ticks with a search box. */
+  private multiSelect(item: SettingItem, id: string, initial: unknown, commit: (raw: unknown) => Promise<boolean>): { el: HTMLElement; input: HTMLElement; show: (v: unknown) => void } {
+    let cur: string[] = Array.isArray(initial) ? initial.map(String) : [];
+    const choices = item.item_choices ?? [];
+    const btn = h('button', { class: 'field msbtn', attrs: { type: 'button', id, 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': item.label } });
+    const search = h('input', { class: 'field mssearch', attrs: { type: 'search', placeholder: 'Search', spellcheck: 'false', 'aria-label': `Search ${item.label}` } });
+    const listEl = h('div', { class: 'mslist', attrs: { role: 'listbox', 'aria-multiselectable': 'true' } });
+    const panel = h('div', { class: 'mspanel' }, search, listEl);
+    panel.hidden = true;
+    const wrap = h('div', { class: 'msel' }, btn, panel);
+    const summary = () => (cur.length === 0 ? 'None chosen' : cur.length <= 2 ? cur.join(', ') : `${cur.slice(0, 2).join(', ')} and ${cur.length - 2} more`);
+    const render = () => {
+      const q = search.value.trim().toLowerCase();
+      listEl.replaceChildren(...choices.filter((c) => !q || c.toLowerCase().includes(q)).map((c) => {
+        const on = cur.includes(c);
+        return h('button', { class: 'msopt', text: c, attrs: { type: 'button', role: 'option', 'aria-selected': String(on), 'data-v': c }, on: { click: async () => {
+          const prev = cur;
+          const next = cur.includes(c) ? cur.filter((x) => x !== c) : [...cur, c];
+          show(next);
+          if (!(await commit(next))) show(prev);
+        } } });
+      }));
+      if (!listEl.childElementCount) listEl.append(h('div', { class: 'msnone', text: 'No match' }));
+    };
+    const show = (v: unknown) => { cur = Array.isArray(v) ? v.map(String) : []; btn.textContent = summary(); render(); };
+    const close = () => { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+    btn.addEventListener('click', () => {
+      panel.hidden = !panel.hidden;
+      btn.setAttribute('aria-expanded', String(!panel.hidden));
+      if (!panel.hidden) { search.value = ''; render(); search.focus(); }
+    });
+    search.addEventListener('input', render);
+    wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) { e.stopPropagation(); close(); btn.focus(); } });
+    document.addEventListener('click', (e) => { if (!panel.hidden && !wrap.contains(e.target as Node)) close(); });
+    show(initial);
+    return { el: wrap, input: btn, show };
+  }
+
   private control(item: SettingItem, id: string, initial: unknown, commit: (raw: unknown) => Promise<boolean>, fail: (t: string) => void, clearMsg: () => void): { el: HTMLElement; input: HTMLElement; show: (v: unknown) => void } {
     switch (item.type) {
       case 'bool': {
@@ -478,6 +519,9 @@ export class SettingsView {
         return { el: h('div', { class: 'hkrow' }, b, off), input: b, show };
       }
       case 'list': {
+        if (item.item_choices && item.item_choices.length > MANY_CHOICES) {
+          return this.multiSelect(item, id, initial, commit);
+        }
         if (item.item_choices?.length) {
           // A few allowed entries: toggles instead of typing.
           const wrap = h('div', { class: 'seg', attrs: { role: 'group', id } });
