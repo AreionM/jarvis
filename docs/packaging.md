@@ -1,7 +1,7 @@
 # Packaging Jarvis for a friend
 
 How a friend gets Jarvis: one installer, no admin rights, none of your keys, sign-ins, settings or
-recordings inside. Built 2026-12-22; the first-run setup screen is the next step (see the end).
+recordings inside, and a setup screen that walks the friend through the rest. Built 2026-12-22.
 
 ## What the friend does
 
@@ -14,8 +14,9 @@ recordings inside. Built 2026-12-22; the first-run setup screen is the next step
    folder, then the free Piper voice (~60 MB) and the Parakeet speech model (~480 MB). About 1 GB
    in total, a few minutes. Needs internet once; after that Jarvis works offline except Claude
    and the online services.
-4. Starts Jarvis from the Start menu. Until the setup screen exists, keys go in with
-   `.venv\Scripts\python -m jarvis keys` from the Jarvis folder.
+4. The last installer page offers "Set up Jarvis now", which opens the setup screen (below). It
+   is also in the Start menu as "Jarvis setup", and can be run again any time.
+5. The setup screen's last step starts Jarvis; after that it's Start > Jarvis, or at sign-in.
 
 Upgrading: run a newer installer over it. It stops a running Jarvis, replaces the `jarvis`
 package, runs `uv sync` again (only changed packages download) and keeps `config.toml`, `state`,
@@ -107,9 +108,36 @@ Details for the friend are in `packaging/THIRD_PARTY.md` (the installer's licenc
   certificate removes the SmartScreen warning; roughly a yearly cost). Neither is set up.
 - A licence for Jarvis's own code.
 
-## Next: first-run setup
+## The setup screen (`jarvis setup`)
 
-A setup screen in the tile's look, opened by the installer and from the Start menu: name,
-microphone (with a level meter), games and apps found on the PC, voice (with a preview), accounts
-(Claude key, Spotify, optional voices), Voicemeeter if present, and a short wake-word test that
-suggests a sensitivity and offers recording a few clips if Jarvis misses the friend's voice.
+`jarvis/firstrun/`: `setup.py` does each step, `server.py` serves `page.html` on 127.0.0.1 behind a
+random token and opens it in an Edge app window (like the briefing page), `catalog.py` knows
+where common apps live. The look is Redline (the tile's colours) with Windows' own Bahnschrift
+font, so no font files ship. Eight steps, each optional except moving on:
+
+1. **Welcome:** what Jarvis should call you (`[user] name`).
+2. **Microphone:** the microphones Windows reports, plus "Windows default", with a live level bar.
+3. **Wake word:** 12 seconds to say "hey Jarvis" three times. Counts real wakes and the best
+   score of each try; if Jarvis missed you it offers a lower sensitivity (80% of the quietest of
+   your three best tries, never below 0.15). Personal wake training (`jarvis clips record`,
+   `jarvis wake train`) stays a command-line tool for now.
+4. **Apps and games:** Steam and its game count, and about 25 common apps found on this PC
+   (Discord, Spotify, launchers, browsers, OBS, Windows tools), ticked by default, added to
+   `[apps]` with the right process and nicknames. Apps already listed are left alone.
+5. **Voice:** Piper (free, already downloaded by the installer), Kokoro (free, downloads), or
+   ElevenLabs / Cartesia with the friend's own key, and a "Hear it" button.
+6. **Accounts:** the Claude key is checked with a free token count before it's saved; Spotify
+   gets step-by-step developer-app instructions, the Client ID, and a Connect button that runs the
+   normal sign-in. Keys go only to Credential Manager; the page only learns whether each is set.
+7. **Audio mixer:** Voicemeeter Banana running: ducking and the Discord mic mute are turned on
+   (both shown, untick to turn off). Potato or basic Voicemeeter: points to Settings > Audio
+   mixer, because the ready-made channels fit Banana. None: nothing needed.
+8. **Finish:** start at sign-in (on by default), then starts Jarvis (`state/setup.json` records
+   that setup ran).
+
+Safety: 127.0.0.1 only, random port and token, the Host header must match, and changes need a
+JSON POST with an `X-Jarvis-Setup` header (a page on another site can't send that). The server
+quits two minutes after the page stops pinging it, or right after Finish.
+
+Not covered yet: Discord link and Todoist keys (Settings or `jarvis keys`), choosing a cloud
+voice's exact voice (Settings > Voice), and recording wake clips from the page.

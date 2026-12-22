@@ -51,9 +51,10 @@ Source: "{#BundleDir}\config.toml"; DestDir: "{app}"; Flags: onlyifdoesntexist u
 
 [Icons]
 Name: "{userprograms}\Jarvis"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m jarvis run"; WorkingDir: "{app}"; IconFilename: "{app}\jarvis.ico"; Comment: "Start Jarvis"
+Name: "{userprograms}\Jarvis setup"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m jarvis setup"; WorkingDir: "{app}"; IconFilename: "{app}\jarvis.ico"; Comment: "Microphone, apps, voice and accounts"
 
 [Run]
-Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m jarvis run"; WorkingDir: "{app}"; Description: "Start Jarvis now"; Flags: postinstall nowait skipifsilent; Check: JarvisReady
+Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m jarvis setup"; WorkingDir: "{app}"; Description: "Set up Jarvis now (microphone, apps, voice, accounts)"; Flags: postinstall nowait skipifsilent; Check: JarvisReady
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "JarvisCleanup"
@@ -83,7 +84,7 @@ end;
 
 function JarvisReady(): Boolean;
 begin
-  // Only offer "Start Jarvis now" when install.ps1 managed to set up Python.
+  // Only offer "Set up Jarvis now" when install.ps1 managed to set up Python.
   Result := FileExists(ExpandConstant('{app}\.venv\Scripts\pythonw.exe'));
 end;
 

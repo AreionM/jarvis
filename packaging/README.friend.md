@@ -15,6 +15,12 @@ question. The listening happens on your PC; only commands that need thinking go 
 - Optional: Spotify Premium (with your own free Spotify developer app), Steam, Voicemeeter Banana,
   an ElevenLabs or Cartesia key for an online voice. Anything you skip simply stays off.
 
+## Setting it up
+
+At the end of the install, "Set up Jarvis now" opens the setup screen: your name, microphone, a
+quick wake-word test, the apps Jarvis may open, a voice, and your accounts. You can run it again
+any time from the Start menu ("Jarvis setup").
+
 ## Using it
 
 - Start it from the Start menu ("Jarvis"). The tile appears; the tray icon is there too.
