@@ -7,13 +7,14 @@ $ErrorActionPreference = "Stop"
 Get-ChildItem Env: | Where-Object { $_.Name -like "UV_*" } | ForEach-Object { Remove-Item "Env:\$($_.Name)" }
 $app = "$env:LOCALAPPDATA\Programs\Jarvis"
 $python = "$app\.venv\Scripts\python.exe"
+$logs = (New-Item -ItemType Directory -Force -Path "dist").FullName  # absolute: the script changes folder later
 
 function Fail($why) { Write-Host "FAIL: $why"; if (Test-Path "$app\logs\install.log") { Get-Content "$app\logs\install.log" }; exit 1 }
 
 function Install($label) {
     Write-Host "== $label"
-    $p = Start-Process -FilePath $Setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/skipmodels=1", "/LOG=$PWD\dist\$label.log" -Wait -PassThru
-    if ($p.ExitCode -ne 0) { Get-Content "$PWD\dist\$label.log" -Tail 40; Fail "installer exit code $($p.ExitCode)" }
+    $p = Start-Process -FilePath $Setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/skipmodels=1", "/LOG=$logs\$label.log" -Wait -PassThru
+    if ($p.ExitCode -ne 0) { Get-Content "$logs\$label.log" -Tail 40 -ErrorAction SilentlyContinue; Fail "installer exit code $($p.ExitCode)" }
     foreach ($f in @($python, "$app\tile\jarvis-tile.exe", "$app\config.toml", "$app\bin\uv.exe", "$app\jarvis\__main__.py")) {
         if (-not (Test-Path $f)) { Fail "missing after install: $f" }
     }
