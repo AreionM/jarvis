@@ -309,8 +309,9 @@ testing.
 
 ## Changes since v1.3 (kept in step with the mockup canvas)
 
-The mockup canvas has a page "v1.4 and next" with four boards: side docking, the music card that
-follows Spotify or the browser, v1.4 on the tile, and follow-up listening. Each item there is tagged built, in review or
+The mockup canvas has a page "v1.4 and next" with six boards: the music card that follows Spotify
+or the browser, side docking, v1.4 on the tile, follow-up listening, v1.6 briefings on the tile, and
+the console settings revamp. Each item there is tagged built, in review or
 planned. Every change that touches the tile updates the canvas and this section.
 
 - **Side docking (built, PR 48; made slim in PR 62).** Layouts `side_left` and `side_right`. After
@@ -391,6 +392,24 @@ planned. Every change that touches the tile updates the canvas and this section.
   - Settings > Briefing in the console: daily briefing on/off, offer each day, wait in a game or a
     call, weekly recap day, weather location (auto / city / off) and city, units, news topics and
     feeds, page look and which screen it opens on.
+
+- **Briefing window (built, PR 72).** When Jarvis says the tile can open pages (the tile's hello
+  carries `can: ["open_page"]`), the briefing page opens in a window of the tile itself instead of
+  a browser, so it works without Edge. It goes on the second screen (a portrait screen first, at
+  its full work area including the frame), and a second request reuses the same window. Only
+  `http://127.0.0.1:<port>/` pages of Jarvis's own are allowed; popups are refused and links leave
+  for the normal browser. Esc or the page's close button closes it.
+- **Console settings revamp (built, PR 70).** The console's Settings tab is rebuilt:
+  - A search bar on top (Ctrl+F) searches every page; results come best match first under red page
+    tags, matched words in cyan. "Changed" and "Show advanced" chips sit beside it.
+  - Pages on the left: General, Tile, Wake word, Listening, Speech recognition, Voice, Hotkeys,
+    Music, Apps and games, Audio mixer, Discord, Briefing. A gold diamond marks a page with changed
+    settings. Under 640 px wide the list becomes a strip across the top.
+  - A changed setting has a gold bar on its left and a Reset that offers Undo.
+  - Settings that apply only after a restart carry an AFTER RESTART tag; a gold bar on top lists the
+    waiting ones with "Restart Jarvis" (Jarvis exits with code 75 and the watchdog starts it again).
+    The tray menu has Restart too.
+  - The Tile page gains "Screen for alerts", and screen pickers include Automatic.
 
 ## Build plan after Aaron picks a look
 
