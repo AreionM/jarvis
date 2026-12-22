@@ -82,6 +82,7 @@ class TileLink:
         b = self.bus
         b.handle("mute_listening", self._mute)
         b.handle("talk_now", lambda a: self.loop.talk_now())
+        b.handle("stop_talking", lambda a: {"stopped": self.loop.stop_talking()})
         b.handle("media", self._media)
         b.handle("volume", self._volume)
         b.handle("typed_command", self._typed)

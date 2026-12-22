@@ -25,6 +25,7 @@ from .audio import (
     play_chime,
     record_command,
 )
+from .bargein import BargeIn, is_stop_phrase
 from .commandlog import CommandLog
 from .commands import CommandHandler, Outcome, _private, is_empty
 from .config import Config
@@ -88,6 +89,10 @@ class VoiceLoop:
         self.briefing: BriefingService | None = None  # once loaded (v1.6), if [briefing] enabled
         self._frames_idle = 0  # frames since the last check for due reminders and the briefing offer
         self._idle_fail_until = 0.0  # after a failing check, wait a minute before the next
+        self._mic: MicStream | None = None  # the open mic, while listening
+        self._loop_thread: threading.Thread | None = None  # the thread that reads it
+        self._barge_detection: Detection | None = None  # "Jarvis ..." heard while Jarvis was talking
+        self._interrupted = False  # the last spoken reply was cut off
         self.page_read = threading.Event()  # the briefing page's HEAR IT, done on this thread
 
     @property
@@ -126,6 +131,14 @@ class VoiceLoop:
 
     def talk_now(self) -> None:
         self.trigger.set()
+
+    def stop_talking(self) -> bool:
+        """Cut Jarvis off while he speaks (hotkey, tray, tile button; any thread). True if he was speaking.
+        When he's silent this does nothing."""
+        speaking = self.state == "speaking"
+        if speaking:
+            self.speaker.stop()
+        return speaking
 
     def _set_state(self, state: str, **extra) -> None:
         if state != self.state or extra:  # a follow-up turn repeats the state with new details
@@ -291,9 +304,12 @@ class VoiceLoop:
             self._mute_mic(False)
 
     def _listen(self, mic: MicStream) -> None:
+        self._mic = mic
+        self._loop_thread = threading.current_thread()
         try:
             self._listen_frames(mic)
         finally:
+            self._mic = None
             self._undo_early_mute()  # mic lost or stopping mid-decision
 
     def _listen_frames(self, mic: MicStream) -> None:
@@ -338,6 +354,11 @@ class VoiceLoop:
                 with self.busy:
                     self._followup_ok = False
                     self._command(mic, detection)
+                    while self._barge_detection is not None and not self.stop.is_set():
+                        # "Jarvis ..." said over a reply: he stopped, now take the new command.
+                        again, self._barge_detection = self._barge_detection, None
+                        self._followup_ok = False
+                        self._command(mic, again, barged=True)
                     turns = 0
                     while (self._followup_ok and turns < self.cfg.followup.max_turns and not self.stop.is_set()
                            and not self.listening_muted):
@@ -351,6 +372,7 @@ class VoiceLoop:
                 play_chime("fail")
             finally:
                 self._in_followup = False
+                self._barge_detection = None
                 self._early_mute = False
                 self.mixworker.restore()
                 self._mute_mic(False)
@@ -429,9 +451,42 @@ class VoiceLoop:
         self.mixworker.duck(self.cfg.ducking.reply_db)
         self._set_state("speaking")
         try:
-            return self.speaker.say(text)
+            return self._speak(text)
         finally:
             self.mixworker.restore()
+
+    def _speak(self, text: str) -> bool:
+        """Say it, listening meanwhile for an interruption (see jarvis/bargein.py). Only on the
+        listening thread, which is the one that owns the mic."""
+        mic, b = self._mic, self.cfg.bargein
+        self._interrupted = False
+        if (mic is None or not b.enabled or not (b.stop_words or b.wake)
+                or threading.current_thread() is not self._loop_thread):
+            ok = self.speaker.say(text)
+            self._interrupted = self.speaker.interrupted
+            return ok
+        barge = BargeIn(mic, self.wake, self.vad, self.stt if b.stop_words and getattr(self.stt, "label", "") == "Parakeet" else None, text, self.speaker.stop,
+                        feed=self.checker.feed if self.checker is not None else None,
+                        confirm=self._wake_confirmed, stop_words=b.stop_words, use_wake=b.wake,
+                        check_every_s=b.check_every_s)
+        barge.start()
+        try:
+            ok = self.speaker.say(text)
+        finally:
+            result = barge.finish()
+            self.wake.start_cooldown()  # his own voice may still be in the wake model's window
+            if self.checker is not None:
+                self.checker.clear()
+        self._interrupted = self.speaker.interrupted
+        if result.kind == "wake":
+            self._barge_detection = result.detection
+            self.out("  (interrupted by \"Jarvis\")")
+        elif result.kind == "stop":
+            mic.clear()  # his cut-off voice isn't a command
+            self.out(f"  (stopped: heard {result.heard!r})")
+        elif self._interrupted:
+            self.out("  (stopped)")
+        return ok
 
     def _offer_briefing(self, mic: MicStream) -> None:
         """ "Your briefing's ready." and a yes/no, like closing an app. Asked once a day."""
@@ -524,7 +579,8 @@ class VoiceLoop:
         finally:
             self._mute_mic(False)  # friends hear you again while Jarvis works and answers
 
-    def _command(self, mic: MicStream, detection: Detection | None, followup: int = 0) -> None:
+    def _command(self, mic: MicStream, detection: Detection | None, followup: int = 0,
+                 barged: bool = False) -> None:
         """detection is None for push-to-talk and for a follow-up (no wake word, after an answer);
         followup is then the turn number (1, 2, ...)."""
         self._in_followup = bool(followup)
@@ -598,6 +654,11 @@ class VoiceLoop:
             wake["relistened"] = True
             text = strip_wake(raw)
             self.out(f"  heard: {raw or '(nothing)'}  (transcribe {more_s:.2f}s)")
+        if barged and is_stop_phrase(text):
+            # "Jarvis, stop" over a reply: he's already quiet. Not a command for the music.
+            self.out("  (stop: nothing more to say)\n")
+            self.commands.write(**wake, outcome="stopped_talking", heard_raw=raw, timings=sw.as_dict())
+            return
         if raw != text:
             wake["heard_raw"] = raw
         # Sound back at its real level, and the mic unmute done, before a volume or mute command
@@ -626,7 +687,7 @@ class VoiceLoop:
         if outcome.pending:
             self._confirm(mic, outcome)
         else:
-            self._followup_ok = self._wants_followup(outcome)
+            self._followup_ok = self._wants_followup(outcome) and not self._interrupted
         log.info("Command done in %.1fs", sw.elapsed())
 
     def _wants_followup(self, outcome: Outcome) -> bool:
@@ -675,7 +736,7 @@ class VoiceLoop:
         if text and outcome.news:
             self.on_event("reply", text=text, spoken=bool(reply.speak))
         self._notice(outcome, spoken=bool(reply.speak))
-        if reply.speak and self.speaker.say(reply.speak):
+        if reply.speak and self._speak(reply.speak):
             return
         if reply.chime:
             play_chime(reply.chime)

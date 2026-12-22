@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import math
 import queue
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -87,6 +88,7 @@ class MicStream:
         self.device = pick_device(list_input_devices(), device_name)
         self._queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=200)  # ~16 s
         self.dropped_frames = 0
+        self._pushback: deque[np.ndarray] = deque()  # frames handed back by unread(), read first
         self._stream = self._open()
 
     def _open(self):
@@ -125,10 +127,19 @@ class MicStream:
         self._stream.close()
 
     def read(self, timeout: float = 2.0) -> np.ndarray:
-        return self._queue.get(timeout=timeout)
+        try:
+            return self._pushback.popleft()
+        except IndexError:
+            return self._queue.get(timeout=timeout)
+
+    def unread(self, frames: list[np.ndarray]) -> None:
+        """Hand frames back, so the next reads return them first, in order. Only from the thread
+        that reads the mic (or after the other reader has stopped)."""
+        self._pushback.extendleft(reversed(frames))
 
     def clear(self) -> None:
         """Throw away audio that piled up while we were busy (e.g. transcribing)."""
+        self._pushback.clear()
         while True:
             try:
                 self._queue.get_nowait()

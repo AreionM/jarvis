@@ -21,6 +21,8 @@ def start_hotkeys(cfg: Config, loop: Any, toggle_tile: Callable[[], None] | None
         bindings[cfg.hotkeys.push_to_talk] = loop.talk_now
     if cfg.hotkeys.toggle_tile and toggle_tile is not None:
         bindings[cfg.hotkeys.toggle_tile] = toggle_tile
+    if cfg.hotkeys.stop_talking:
+        bindings[cfg.hotkeys.stop_talking] = loop.stop_talking
     if not bindings:
         return None
     if sys.platform != "win32":

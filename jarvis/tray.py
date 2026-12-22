@@ -106,6 +106,7 @@ def run_tray(cfg: Config) -> int:
         pystray.MenuItem(lambda item: f"Jarvis: {LABELS.get(loop.state, loop.state)}", None, enabled=False),
         pystray.MenuItem("Mute listening", lambda i, it: loop.toggle_mute(), checked=lambda it: loop.listening_muted),
         pystray.MenuItem("Talk now", lambda i, it: loop.talk_now()),
+        pystray.MenuItem("Stop talking", lambda i, it: loop.stop_talking()),
         pystray.MenuItem("Show or hide the tile", lambda i, it: tile.toggle() if tile else None),
         pystray.MenuItem("Restart", lambda i, it: restart(), visible=can_restart),
         pystray.MenuItem("Quit", quit_),

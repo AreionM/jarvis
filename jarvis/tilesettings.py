@@ -286,6 +286,17 @@ SCHEMA: tuple[Item, ...] = (
     _i("followup.memory_s", "Follow-ups", "How long Jarvis remembers the conversation (seconds)",
        "The last few exchanges stay in Claude's context this long, so \"and tomorrow?\" makes sense.",
        "float", min=10.0, max=600.0, restart=False, advanced=True, words="context memory"),
+    _i("bargein.enabled", "Follow-ups", "Let me interrupt Jarvis",
+       "While Jarvis is talking you can say \"stop\", or \"Jarvis\" and a new command, and he "
+       "stops at once. If he hears himself through your speakers and cuts himself off, turn this "
+       "off or use headphones.", "bool", restart=False,
+       words="barge in interrupt stop talking silence shut up cut off"),
+    _i("bargein.stop_words", "Follow-ups", "Stop when I say \"stop\"",
+       "Words like stop, shut up and enough cut Jarvis off while he talks.", "bool", restart=False,
+       advanced=True, words="interrupt silence"),
+    _i("bargein.wake", "Follow-ups", "Stop when I say \"Jarvis\"",
+       "Saying \"Jarvis\" while he talks cuts him off and takes your new command.", "bool",
+       restart=False, advanced=True, words="interrupt wake word"),
     # --- Speech recognition
     _i("stt.engine", "Speech recognition", "Speech recognizer",
        "Parakeet is fast (about a fifth of a second per command). Whisper is the older, slower "
@@ -367,6 +378,9 @@ SCHEMA: tuple[Item, ...] = (
     _i("hotkeys.push_to_talk", "Hotkeys", "Talk now",
        "Press, then say a command without the wake word. Empty turns it off.", "hotkey",
        words="push to talk ptt shortcut keyboard keybind"),
+    _i("hotkeys.stop_talking", "Hotkeys", "Stop Jarvis talking",
+       "Cuts Jarvis off while he is speaking. Works everywhere, even in a game. Empty turns it off.",
+       "hotkey", words="interrupt silence quiet shut up shortcut keyboard keybind"),
     _i("hotkeys.toggle_tile", "Hotkeys", "Show or hide the tile",
        "Shows or hides this tile from anywhere, even in a game. Empty turns it off.", "hotkey",
        words="widget shortcut keyboard keybind"),
@@ -921,7 +935,7 @@ def _validate_whole(path: Path) -> None:
     except Exception as e:  # a TOML syntax error and the like
         raise RequestError(f"That would make config.toml unreadable ({e})") from None
     hk = cfg.hotkeys
-    keys = [k for k in (hk.mute_listening, hk.push_to_talk, hk.toggle_tile) if k]
+    keys = [k for k in (hk.mute_listening, hk.push_to_talk, hk.toggle_tile, hk.stop_talking) if k]
     if len(keys) != len(set(keys)):
         raise RequestError("Two hotkeys can't be the same")
     for name, ch in cfg.voicemeeter.items():
