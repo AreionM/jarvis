@@ -724,7 +724,7 @@ class Toolbox:
                     "name": "briefing",
                     "description": "The daily briefing, only when the whole briefing is asked for. read: say it "
                     "('brief me', 'what's my briefing'); open: show the page ('show my briefing'); both: say it and "
-                    "show it; weekly: the weekly recap; refresh: build it again with the latest news. One part only "
+                    "show it; weekly: the weekly recap; refresh: build it again from fresh data and update the page ('regenerate my briefing'); it is not read out. One part only "
                     "gets a short answer: game_news ('any news on Helldivers?', 'any game updates?'; game = the "
                     "game's name if one was named), sales ('anything on sale?', wishlist sales), headlines ('what's "
                     "in the news?'). Weather questions use the weather tool, reminders the reminder tool.",

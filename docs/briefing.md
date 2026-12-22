@@ -125,6 +125,15 @@ A question about one topic gets a short answer on just that topic, never the who
 - When hours aren't known yet, "Played" names the games Steam saw since yesterday instead of a dash.
 - Non-Steam games aren't detected yet.
 
+## PC health and "regenerate"
+
+- The recap covers the last full day, so the PC health cell also shows temperatures read when the
+  issue was built and today's peak, labelled "now" and "today's peak". If no temperature source
+  answers it says the monitor isn't running instead of staying blank. The sampler looks for a monitor
+  every 2 minutes after three misses (was 10).
+- "Regenerate / refresh / update my briefing" (router rule, action `refresh`) rebuilds from fresh data,
+  reloads the open page and says "Done, it's updated" (plus any source it couldn't reach). It is not read out.
+
 ## Briefing button on the tile
 
 The full tile has a briefing button (tile side: PR 93). It sends `open_briefing`; Jarvis opens the page

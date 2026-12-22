@@ -86,6 +86,14 @@ def apps_using_mic() -> list[str]:
     return using
 
 
+_SOURCE_NAMES = {"weather": "the weather", "games": "Steam", "news": "the news feeds", "discord": "Discord"}
+
+
+def _and(items: Any) -> str:
+    xs = list(items)
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " or " + xs[-1]
+
+
 class BriefingService:
     def __init__(self, cfg: Config, toolbox: Any, *, serve: bool = True, now: Callable[[], datetime] = datetime.now,
                  idle: Callable[[], float] = idle_seconds, mic_users: Callable[[], list[str]] = apps_using_mic,
@@ -112,18 +120,20 @@ class BriefingService:
 
     # -- stats ---------------------------------------------------------------------------------------
 
+    def _read_temps(self) -> tuple[float | None, float | None]:
+        """GPU and CPU degrees C now, from the same source as "what's my GPU temp" (None if off)."""
+        out: list[float | None] = []
+        for kind in ("gpu", "cpu"):
+            try:
+                out.append(self.toolbox.pc._temp(kind).data.get("temp_c"))
+            except ToolError:
+                out.append(None)
+        return out[0], out[1]
+
     def start(self) -> None:
         """Start the stats sampler (temperatures, play time, songs) for the recap."""
         tb = self.toolbox
-
-        def temps() -> tuple[float | None, float | None]:
-            out: list[float | None] = []
-            for kind in ("gpu", "cpu"):
-                try:
-                    out.append(tb.pc._temp(kind).data.get("temp_c"))
-                except ToolError:
-                    out.append(None)
-            return out[0], out[1]
+        temps = self._read_temps
 
         def playtime() -> tuple[dict[str, int], dict[str, str]]:
             steam = tb.steam
@@ -181,7 +191,7 @@ class BriefingService:
                 log.info("Briefing without Steam: %s", e)
                 steam = None
             src = Sources(steam=steam, reminders=tb.reminders, stats=self.stats, log_dir=LOG_DIR,
-                          discord=getattr(tb, "discord_link", None))
+                          discord=getattr(tb, "discord_link", None), temps=self._read_temps)
             started = time.monotonic()
             issue = build(self.b, src, now=self._now(), kind=kind)
             try:
@@ -391,6 +401,11 @@ class BriefingService:
             raise ToolError(f"Unknown briefing action {action!r}.")
         kind = "weekly" if action == "weekly" else None
         issue = self.current(kind=kind, rebuild=action == "refresh")
+        if action == "refresh":  # rebuilt from fresh data: update the page, don't read it all out
+            self.open_page(issue)
+            missed = [x for x in issue.get("errors") or [] if x in _SOURCE_NAMES]
+            note = f", but I couldn't reach {_and(_SOURCE_NAMES[x] for x in missed)}" if missed else ""
+            return Result.done(f"Done, it's updated{note}.", news=True)
         if action in ("open",):
             self.open_page(issue)
             return Result.done("It's on your screen.", news=False)

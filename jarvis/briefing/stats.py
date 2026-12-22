@@ -168,8 +168,9 @@ class Sampler:
             except Exception as e:
                 self._temps_fail += 1
                 log.debug("Temperatures: %s", e)
-            # No sensor source: look again every 10 minutes instead of every minute.
-            self._next["temps"] = mono + (60 if self._temps_fail < 3 else 600)
+            # No sensor source: look again every 2 minutes instead of every minute, so a monitor
+            # started later is picked up soon.
+            self._next["temps"] = mono + (60 if self._temps_fail < 3 else 120)
         if self._playtime and mono >= self._next["playtime"]:
             try:
                 minutes, names = self._playtime()

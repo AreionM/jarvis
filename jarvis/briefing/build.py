@@ -48,6 +48,7 @@ class Sources:
     discord: Any = None  # discordlink.DiscordLink (None when the link is off)
     log_dir: Path = LOG_DIR
     http: httpx.Client | None = None
+    temps: Callable[[], tuple[float | None, float | None]] | None = None  # live (GPU, CPU) in degrees C
     # Each section's builder, replaceable in tests: name -> fn(now) -> section or None.
     overrides: dict[str, Callable[[datetime], Any]] = field(default_factory=dict)
 
@@ -154,6 +155,7 @@ def _build(cfg: BriefingConfig, src: Sources, now: datetime, kind: str, weekly: 
         # Without play-time snapshots yet, at least say which games were played in the period.
         # Steam's last-played time moves on if a game is opened again today, so "since" the start.
         rec["played_games"] = [g["name"] for g in games["recent"] if g["last_played"] >= start.timestamp()]
+    health = _health(src, now)
     issue: dict[str, Any] = {
         "v": VERSION, "kind": kind, "date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"),
         "style": cfg.style, "clock24": clock24,
@@ -161,12 +163,32 @@ def _build(cfg: BriefingConfig, src: Sources, now: datetime, kind: str, weekly: 
         "reminders": run("reminders", lambda t: _reminders(src.reminders, t, clock24)),
         "games": parts["games"], "news": parts["news"],
         "discord": parts["discord"] or {"connected": False},
-        "recap": rec, "errors": errors,
+        "recap": rec, "health": health, "errors": errors,
     }
     issue["lead"] = lead_story(issue)
     issue["tldr"] = tldr(issue, now)
     issue["spoken"] = spoken(issue, now)
     return issue
+
+
+def _health(src: Sources, now: datetime) -> dict[str, Any]:
+    """Temperatures right now and today's peaks, beside the recap (which covers only yesterday).
+    monitor False means no temperature source answered (LibreHardwareMonitor or HWiNFO not running)."""
+    live: dict[str, int | None] = {"gpu": None, "cpu": None}
+    if src.temps is not None:
+        try:
+            gpu, cpu = src.temps()
+        except Exception as e:  # the sensor source is extra
+            log.info("Briefing temperatures: %s", e)
+            gpu = cpu = None
+        live = {k: round(v) if v is not None and 0 < v < 150 else None for k, v in (("gpu", gpu), ("cpu", cpu))}
+        if src.stats is not None and (live["gpu"] is not None or live["cpu"] is not None):
+            src.stats.record_temps(now, gpu, cpu)
+    today = ((src.stats.snapshot().get("health") or {}).get(now.date().isoformat()) or {}) if src.stats else {}
+    peaks = {k: today.get(f"{k}_peak") or None for k in ("gpu", "cpu")}
+    monitor = live["gpu"] is not None or live["cpu"] is not None
+    return {"now": live, "today_peak": peaks, "monitor": monitor,
+            "checked": src.temps is not None, "at": now.isoformat(timespec="minutes")}
 
 
 def lead_story(issue: dict[str, Any]) -> dict[str, Any] | None:

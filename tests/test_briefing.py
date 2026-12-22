@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from jarvis import router
+from jarvis.briefing import build as build_mod
 from jarvis.briefing import news, stats, steamfeed, weather
 from jarvis.briefing.build import ON_SCREEN, Sources, build, is_weekly, save_issue, speakable
 from jarvis.briefing.page import PageServer, issue_names, nav_for, pick_screen, render, window_command, write_html
@@ -308,9 +310,9 @@ def test_sampler_records_and_backs_off_without_sensors(tmp_path):
 
     st = stats.Stats(tmp_path / "s.json")
     s = stats.Sampler(st, temps=temps, playtime=lambda: ({"1": 10}, {"1": "X"}), plays=lambda: [], now=lambda: NOW)
-    for mono in (0, 61, 122, 183, 244):
+    for mono in (0, 61, 122, 183, 244, 300, 304):
         s.tick(mono)
-    assert calls["temps"] == 3  # three misses, then every 10 minutes
+    assert calls["temps"] == 4  # three misses (0, 61, 122), then every 2 minutes (244)
     assert st.data()["playtime"]["2026-12-22"] == {"1": 10}
 
 
@@ -911,3 +913,30 @@ def test_hours_over_14_and_30_days(tmp_path):
     st.record_game(t + timedelta(minutes=2), "1")
     month, since = stats.played_last(st.snapshot(), NOW.date() + timedelta(days=1))
     assert month == {"1": 2} and since == t.date().isoformat()
+
+
+def test_regenerate_rebuilds_updates_the_page_and_stays_short(service):
+    assert router.fast_path("regenerate my briefing") == router.Call("briefing", {"action": "refresh"})
+    assert router.fast_path("refresh the briefing") == router.Call("briefing", {"action": "refresh"})
+    built = []
+
+    def fake_build(kind):
+        issue = sample_issue(service.clock["now"], service.folder.parent)
+        issue["errors"] = ["news"]
+        built.append(kind)
+        return issue
+
+    service._build = fake_build
+    _ready(service)
+    r = service("refresh")
+    assert built and service.opened  # rebuilt, page shown again
+    assert r.message == "Done, it's updated, but I couldn't reach the news feeds."
+
+
+def test_health_shows_now_and_today_and_a_missing_monitor(tmp_path):
+    st = stats.Stats(tmp_path / "s.json")
+    st.record_temps(NOW.replace(hour=9), 78, 60)
+    h = build_mod._health(build_mod.Sources(stats=st, temps=lambda: (64.4, 51.0)), NOW)
+    assert h["now"] == {"gpu": 64, "cpu": 51} and h["today_peak"] == {"gpu": 78, "cpu": 60} and h["monitor"]
+    off = build_mod._health(build_mod.Sources(stats=st, temps=lambda: (None, None)), NOW)
+    assert off["monitor"] is False and off["checked"] and off["today_peak"]["gpu"] == 78

@@ -80,7 +80,7 @@ def sample_issue(now: datetime, folder: Path, kind: str = "daily", style: str = 
                 "mentions": [{"who": "Friend A", "text": "patch is out", "when": stamp(8, 2), "channel": "0"}]}
 
     cfg = BriefingConfig(style=style, units="metric")
-    issue = build(cfg, Sources(reminders=rem, overrides={"weather": weather, "games": games, "news": news, "discord": discord}),
+    issue = build(cfg, Sources(reminders=rem, temps=lambda: (64.0, 51.0), overrides={"weather": weather, "games": games, "news": news, "discord": discord}),
                   now=now, kind=kind, clock24=True)
     rec: dict[str, Any] = dict(issue["recap"] or {})
     none: list[int | None] = [None] * 19

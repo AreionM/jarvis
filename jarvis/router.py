@@ -268,6 +268,12 @@ def _briefing_both(m):
     return Call("briefing", {"action": "both"})
 
 
+@rule(r"(?:regenerate|refresh|update|rebuild|redo|remake|make|build) (?:my |the )?" + _BRIEF + r"(?: again| now)?",
+      r"(?:make|build|get) (?:me )?(?:a )?(?:new|fresh) " + _BRIEF)
+def _briefing_refresh(m):
+    return Call("briefing", {"action": "refresh"})
+
+
 @rule(r"(?:read|say|tell me) (?:me )?(?:my |the )?" + _BRIEF + r"(?: (?:out|out loud|again))?")
 def _briefing_read(m):
     return Call("briefing", {"action": "read"})
