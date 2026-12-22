@@ -30,7 +30,7 @@ Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
   - `level`: `bands` (12 floats 0..1), 12.5 per second, only while wanted. Not kept in the backlog.
   - `settings`: `values` (full settings object, see section 3) after any change, and `pending_restart` (keys saved this run that wait for a restart).
 - Requests (`{"type":"request","id":n,"name":...,"args":{...}}` -> `response`):
-  `ping`, `mute_listening` {on}, `talk_now`, `stop_talking` (cuts Jarvis off while he speaks; answers {stopped: bool}), `media` {action: play|pause|next|previous},
+  `ping`, `mute_listening` {on}, `talk_now`, `stop_talking` (cuts Jarvis off while it speaks; answers {stopped: bool}), `media` {action: play|pause|next|previous},
   `typed_command` {text}, `confirm_answer` {yes: bool}, `history` {before?, limit?},
   `want_levels` {on}, `want_now_playing` {on}, `want_readout` {on},
   `get_settings`, `set_setting` {key, value}, `restart_jarvis` (see section 3).
