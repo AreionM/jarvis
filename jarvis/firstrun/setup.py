@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import queue
 import subprocess
 import sys
 import threading
@@ -31,6 +32,10 @@ DONE_FILE = PROJECT_ROOT / "state" / "setup.json"
 SETUP_KEYS = ("anthropic_api_key", "spotify_client_id", "elevenlabs_api_key", "cartesia_api_key")
 VOICE_LINE = "Hello. I'm Jarvis. Say hey Jarvis whenever you need me."
 WAKE_TEST_S = 12.0
+LINKS = {
+    "claude": "https://console.anthropic.com/settings/keys",
+    "spotify": "https://developer.spotify.com/dashboard",
+}
 LEVEL_IDLE_S = 20.0  # close the mic when the page stops asking for the level
 
 
@@ -131,6 +136,7 @@ class MicSession:
         self._make_wake = make_wake
         self.level = 0.0
         self.error = ""
+        self.error_at = 0.0
         self.test: WakeTest | None = None
         self.last_poll = time.monotonic()
         self._stop = threading.Event()
@@ -160,7 +166,7 @@ class MicSession:
                         break  # the page went away: free the mic
                     try:
                         frame = mic.read(timeout=1.0)
-                    except Exception:  # queue.Empty: no audio this second
+                    except queue.Empty:  # no audio this second
                         self.level = 0.0
                         continue
                     self.level = level_of(frame)
@@ -172,12 +178,16 @@ class MicSession:
                         detection = wake.step(scores, frame)
                         if detection is not None:
                             wake.start_cooldown()
-                        test.add(max(scores.values()), detection is not None)
+                        # A wake from either detector counts, but the hint is for the main
+                        # "hey Jarvis" model: that's the sensitivity it changes.
+                        main = scores.get(getattr(wake, "model_name", ""), max(scores.values()))
+                        test.add(main, detection is not None)
                     elif test is not None:
                         test.finish()
         except Exception as e:  # no such mic, device busy, unplugged
             log.warning("Setup couldn't read the microphone: %s", e)
             self.error = "Couldn't open that microphone. Is it plugged in, and allowed in Windows privacy settings?"
+            self.error_at = time.monotonic()
         finally:
             self.level = 0.0
 
@@ -185,8 +195,11 @@ class MicSession:
     def alive(self) -> bool:
         return self._thread.is_alive()
 
-    def stop(self) -> None:
+    def stop(self, wait_s: float = 1.5) -> None:
+        """Stop and, unless called from the mic thread, wait until the device is closed."""
         self._stop.set()
+        if threading.current_thread() is not self._thread:
+            self._thread.join(timeout=wait_s)
 
 
 # ---------------------------------------------------------------------------
@@ -212,6 +225,21 @@ class Setup:
     # -- reading
     def _cfg(self):
         return load_config(self.config_path)
+
+    def job_states(self) -> dict[str, Any]:
+        """Only the background jobs: cheap enough to poll while one runs."""
+        return {k: j.as_dict() for k, j in self.jobs.items()} | {"spotify_set": self._key_set("spotify_client_id")}
+
+    def open_link(self, which: str) -> dict[str, Any]:
+        """Open a help page in the normal browser (the setup window's own browser is signed out of
+        everything). Only these fixed pages."""
+        url = LINKS.get(str(which))
+        if url is None:
+            raise SetupError("Unknown link.")
+        import webbrowser
+
+        webbrowser.open(url)
+        return {"ok": True}
 
     def state(self) -> dict[str, Any]:
         from .. import tilesettings
@@ -280,14 +308,21 @@ class Setup:
     def _restart_mic(self) -> MicSession:
         with self._lock:
             if self.mic:
-                self.mic.stop()
+                self.mic.stop()  # waits for the device to close before opening it again
             cfg = self._cfg()
-            self.mic = self._mic_factory(cfg.audio.input_device or "", cfg.wake.threshold)
+
+            def make_wake() -> Any:
+                from ..wake import from_config
+
+                return from_config(self._cfg().wake)
+
+            self.mic = self._mic_factory(cfg.audio.input_device or "", cfg.wake.threshold, make_wake=make_wake)
             return self.mic
 
     def level(self) -> dict[str, Any]:
         mic = self.mic
-        if mic is None or (not mic.alive and not mic.error):
+        # Reopen a mic that stopped (page was away), or retry a failed one every few seconds.
+        if mic is None or (not mic.alive and (not mic.error or time.monotonic() - mic.error_at > 3.0)):
             mic = self._restart_mic()
         mic.last_poll = time.monotonic()
         return {"level": round(mic.level, 3), "error": mic.error}
@@ -308,8 +343,10 @@ class Setup:
                 if name not in cfg.apps:
                     apps[name] = tilesettings._inline(value) if isinstance(value, dict) else value
 
-        tilesettings._edit(self.config_path, change)
-        load_config(self.config_path)  # raises if the result doesn't load: never leave a broken config
+        try:
+            tilesettings._edit(self.config_path, change)  # checks the new file loads before it replaces the old
+        except tilesettings.RequestError as e:
+            raise SetupError(str(e)) from e
         return {"ok": True, "added": len(merged) - len(cfg.apps)}
 
     def set_voice(self, engine: str) -> dict[str, Any]:
@@ -379,15 +416,13 @@ class Setup:
         if name not in SETUP_KEYS:
             raise SetupError("That key can't be set here.")
         value = str(value or "").strip()
-        if not value:
-            self.creds.delete(name)
-            return {"ok": True, "set": False}
+        if not value:  # removing a key is for Settings or `jarvis keys`, never an empty box by accident
+            raise SetupError("Paste the key first.")
         if len(value) > 400 or any(c.isspace() for c in value):
             raise SetupError("That doesn't look like a key: paste it again, without spaces.")
-        if name == "anthropic_api_key":
-            check_claude_key(value)
+        warning = check_claude_key(value) if name == "anthropic_api_key" else ""
         self.creds.put(name, value)
-        return {"ok": True, "set": True}
+        return {"ok": True, "set": True, "warning": warning}
 
     def spotify_login(self) -> dict[str, Any]:
         if not self._key_set("spotify_client_id"):
@@ -427,6 +462,7 @@ class Setup:
 
     def set_threshold(self, value: float) -> dict[str, Any]:
         self._set("wake.threshold", float(value))
+        self._restart_mic()  # the next test must listen with the new sensitivity
         return {"ok": True}
 
     def set_mixer(self, ducking: bool, mic_mute: bool) -> dict[str, Any]:
@@ -450,8 +486,10 @@ class Setup:
         return result | {"jarvis": started}
 
 
-def check_claude_key(key: str, client_factory: Callable[[str], Any] | None = None) -> None:
-    """Raises SetupError unless Claude accepts the key. Uses a free token count, not a request."""
+def check_claude_key(key: str, client_factory: Callable[[str], Any] | None = None) -> str:
+    """Raises SetupError when Claude refuses the key or can't be reached. Returns a warning when
+    Claude was busy or had an error and couldn't confirm it (the key is saved anyway), else "".
+    Uses a free token count, not a request."""
     from ..brain import MODEL
 
     try:
@@ -468,7 +506,8 @@ def check_claude_key(key: str, client_factory: Callable[[str], Any] | None = Non
             raise SetupError("Claude didn't accept that key. Copy it again from console.anthropic.com.") from e
         if status is None:
             raise SetupError("Couldn't reach Claude to check the key. Check the internet and try again.") from e
-        raise SetupError(f"Claude answered with an error ({status}). Try again in a minute.") from e
+        return f"Saved, but Claude couldn't confirm it just now (error {status}). If commands fail, paste it again."
+    return ""
 
 
 def launch_jarvis() -> str:

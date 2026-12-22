@@ -43,9 +43,10 @@ ACTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "threshold": ("set_threshold", ("value",)),
     "mixer": ("set_mixer", ("ducking", "mic_mute")),
     "finish": ("finish", ("startup", "start_now")),
+    "open_link": ("open_link", ("which",)),
 }
 # GET /api/<name>
-READS = {"state": "state", "level": "level", "wake": "wake_status", "ping": None}
+READS = {"state": "state", "jobs": "job_states", "level": "level", "wake": "wake_status", "ping": None}
 
 
 class SetupServer:
@@ -128,9 +129,12 @@ class SetupServer:
                 self._reply(*outer.handle("GET", self.path, self.headers, b""))
 
             def do_POST(self) -> None:  # noqa: N802
-                length = int(self.headers.get("Content-Length") or 0)
-                if length > MAX_BODY:
-                    return self._reply(413, b"", "text/plain")
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    return self._reply(400, b"", "text/plain")
+                if not 0 <= length <= MAX_BODY:
+                    return self._reply(413 if length > 0 else 400, b"", "text/plain")
                 self._reply(*outer.handle("POST", self.path, self.headers, self.rfile.read(length)))
 
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

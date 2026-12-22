@@ -128,9 +128,9 @@ class FakeCreds:
 
 
 class FakeMic:
-    def __init__(self, device: str, threshold: float) -> None:
-        self.device, self.threshold = device, threshold
-        self.level, self.error, self.test, self.last_poll = 0.5, "", None, 0.0
+    def __init__(self, device: str, threshold: float, make_wake: Any = None) -> None:
+        self.device, self.threshold, self.make_wake = device, threshold, make_wake
+        self.level, self.error, self.test, self.last_poll, self.error_at = 0.5, "", None, 0.0, 0.0
         self.alive, self.stopped = True, False
 
     def stop(self) -> None:
@@ -146,8 +146,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     mics: list[FakeMic] = []
     creds = FakeCreds()
 
-    def make_mic(device: str, threshold: float) -> FakeMic:
-        mics.append(FakeMic(device, threshold))
+    def make_mic(device: str, threshold: float, make_wake: Any = None) -> FakeMic:
+        mics.append(FakeMic(device, threshold, make_wake))
         return mics[-1]
 
     monkeypatch.setattr(catalog, "find_installed", lambda *a, **k: [
@@ -205,11 +205,12 @@ def test_keys(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SetupError):
         s.set_key("spotify_client_id", "has space")
     checked: list[str] = []
-    monkeypatch.setattr(setup, "check_claude_key", lambda k: checked.append(k))
+    monkeypatch.setattr(setup, "check_claude_key", lambda k: checked.append(k) or "")
     s.set_key("anthropic_api_key", " sk-ant-abc ")
     assert creds.store["anthropic_api_key"] == "sk-ant-abc" and checked == ["sk-ant-abc"]
-    s.set_key("anthropic_api_key", "")
-    assert "anthropic_api_key" not in creds.store
+    with pytest.raises(SetupError, match="Paste"):
+        s.set_key("anthropic_api_key", "")  # an empty box never deletes a saved key
+    assert creds.store["anthropic_api_key"] == "sk-ant-abc"
 
 
 def test_bad_claude_key_is_not_saved(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -239,11 +240,12 @@ def test_check_claude_key_maps_errors() -> None:
 
         return lambda key: Client()
 
-    setup.check_claude_key("k", client(200))
+    assert setup.check_claude_key("k", client(200)) == ""
     with pytest.raises(SetupError, match="didn't accept"):
         setup.check_claude_key("k", client(401))
     with pytest.raises(SetupError, match="reach Claude"):
         setup.check_claude_key("k", client(None))
+    assert "couldn't confirm" in setup.check_claude_key("k", client(529))  # busy: saved with a warning
 
 
 def test_cloud_voice_needs_its_key(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -274,8 +276,10 @@ def test_mixer_and_finish(env: dict[str, Any]) -> None:
     s.set_mixer(True, True)
     cfg = load_config(env["cfg"])
     assert cfg.ducking.enabled and cfg.discord.mute_mic_while_listening
+    before = len(env["mics"])
     s.set_threshold(0.22)
     assert load_config(env["cfg"]).wake.threshold == 0.22
+    assert len(env["mics"]) == before + 1 and env["mics"][-1].threshold == 0.22  # re-test uses the new value
     r = s.finish(startup=True, start_now=True)
     assert r == {"ok": True, "jarvis": "started"} and env["launched"] == ["run"]
     assert (env["tmp"] / "Jarvis.lnk").exists()
@@ -328,8 +332,73 @@ def test_api_reports_plain_errors(env: dict[str, Any]) -> None:
     assert code == 400
 
 
+def test_open_link_only_opens_fixed_pages(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    import webbrowser
+
+    opened: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
+    env["setup"].open_link("spotify")
+    with pytest.raises(SetupError):
+        env["setup"].open_link("https://evil.example")
+    assert opened == ["https://developer.spotify.com/dashboard"]
+
+
+def test_mic_session_reads_level_and_runs_the_wake_test() -> None:
+    frames = [np.full(1280, 3000, dtype=np.int16)] * 40
+
+    class Mic:
+        def __init__(self) -> None:
+            self.left = list(frames)
+
+        def __enter__(self) -> Mic:
+            return self
+
+        def __exit__(self, *a: Any) -> None:
+            pass
+
+        def read(self, timeout: float = 1.0) -> np.ndarray:
+            import queue
+            import time
+
+            if not self.left:
+                time.sleep(0.01)
+                raise queue.Empty
+            return self.left.pop(0)
+
+    class Wake:
+        model_name = "hey_jarvis"
+        n = 0
+
+        def scores(self, frame: np.ndarray) -> dict[str, float]:
+            self.n += 1
+            return {"hey_jarvis": 0.9 if self.n == 3 else 0.0, "jarvis": 0.99}
+
+        def step(self, scores: dict[str, float], frame: np.ndarray) -> object | None:
+            return object() if scores["hey_jarvis"] > 0.5 else None
+
+        def start_cooldown(self) -> None:
+            pass
+
+    from jarvis.firstrun.setup import MicSession
+
+    m = MicSession("", 0.35, make_mic=lambda d: Mic(), make_wake=Wake)
+    m.test = WakeTest(0.35, seconds=5.0)
+    import time
+
+    for _ in range(100):
+        if m.test.heard:
+            break
+        time.sleep(0.01)
+    m.stop()
+    assert not m.alive
+    assert m.test.heard == 1
+    m.test.finish()
+    assert m.test.peaks == [0.9]  # the main model's score, not the bare head's 0.99
+
+
 def test_page_has_every_step_and_no_external_scripts() -> None:
     page = (Path(setup.__file__).with_name("page.html")).read_text(encoding="utf-8")
     for step in ("welcome", "mic", "wake", "apps", "voice", "accounts", "mixer", "done"):
         assert f'data-step="{step}"' in page
     assert "<script src" not in page and "innerHTML" not in page  # names from the PC go in as text only
+    assert 'target="_blank"' not in page  # help links open in the normal browser (open_link)

@@ -96,6 +96,7 @@ nav.foot { display: flex; justify-content: space-between; align-items: center; m
     <p class="kicker">Hello</p>
     <h1>Let's set up Jarvis</h1>
     <p>A few quick steps: your microphone, a wake-word check, your apps, a voice and your accounts. Anything you skip simply stays off.</p>
+    <p class="muted" id="again" hidden>Jarvis was set up before. Change whatever you like, or jump to Finish.</p>
     <label class="field" for="name">What should Jarvis call you?</label>
     <input type="text" id="name" maxlength="40" placeholder="Your first name or a nickname (optional)" autocomplete="off">
   </section>
@@ -158,7 +159,7 @@ nav.foot { display: flex; justify-content: space-between; align-items: center; m
     <p>Your keys are kept in Windows Credential Manager on this PC and never shown again.</p>
     <div class="block">
       <h2>Claude <span class="pill no" id="claude-pill">not set</span></h2>
-      <p class="muted">Jarvis asks Claude about anything that isn't a simple fixed phrase. Make an API key in your own account at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> and set a monthly spend limit there. A command costs a small fraction of a cent.</p>
+      <p class="muted">Jarvis asks Claude about anything that isn't a simple fixed phrase. Make an API key in your own account at <a href="https://console.anthropic.com/settings/keys" data-link="claude">console.anthropic.com</a> and set a monthly spend limit there. A command costs a small fraction of a cent.</p>
       <div class="row"><input type="password" id="claude-key" autocomplete="off" placeholder="sk-ant-..."><button class="btn" id="claude-save">Check and save</button></div>
       <div class="status" id="claude-status"></div>
     </div>
@@ -166,7 +167,7 @@ nav.foot { display: flex; justify-content: space-between; align-items: center; m
       <h2>Spotify <span class="pill no" id="spotify-pill">not set</span></h2>
       <p class="muted">Optional, needs Spotify Premium. Spotify asks each person to make their own free developer app:</p>
       <ol class="how">
-        <li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and click Create app.</li>
+        <li>Open <a href="https://developer.spotify.com/dashboard" data-link="spotify">developer.spotify.com/dashboard</a> and click Create app.</li>
         <li>Any name. Redirect URI: <code>http://127.0.0.1:8888/callback</code>. Tick Web API.</li>
         <li>Copy its Client ID here, then click Connect and allow Jarvis in the browser.</li>
       </ol>
@@ -278,8 +279,13 @@ function leave(step) {
 // ---- state
 async function refresh() { st = await get("state"); return st; }
 
-function fill() {
+// Form fields are filled once; lists and badges on every refresh (so typing isn't undone).
+function fillForms() {
   $("name").value = st.name || "";
+  $("again").hidden = !st.done;
+  $("startup").checked = st.done ? !!st.startup : true;
+  const radio = [...document.querySelectorAll("input[name=voice]")].find((r) => r.value === st.voice.engine);
+  if (radio) radio.checked = true;
   const mic = $("mic");
   mic.textContent = "";
   const def = new Option("Windows default microphone", "");
@@ -287,6 +293,9 @@ function fill() {
   for (const m of st.mics) mic.append(new Option(m, m));
   if (st.mic && !st.mics.includes(st.mic)) mic.append(new Option(st.mic + " (not found now)", st.mic));
   mic.value = st.mic;
+  fill();
+}
+function fill() {
   // apps
   const s = st.steam;
   $("steam-line").textContent = !s.found
@@ -308,14 +317,9 @@ function fill() {
     card.append(cb, txt);
     box.append(card);
   }
-  // voice
-  const radio = document.querySelector(`input[name=voice][value=${st.voice.engine}]`);
-  if (radio) radio.checked = true;
   showVoiceKey();
-  // keys
   pill("claude-pill", st.keys.anthropic_api_key);
   pill("spotify-pill", st.keys.spotify_client_id, st.jobs.spotify.state === "done" ? "connected" : "ID saved");
-  $("startup").checked = true;
 }
 function pill(id, on, text = "saved") { const p = $(id); p.textContent = on ? text : "not set"; p.className = "pill " + (on ? "ok" : "no"); }
 
@@ -342,7 +346,9 @@ $("wake-start").addEventListener("click", async () => {
   try { await post("wake_test"); } catch (e) { say("wake-status", e.message, "bad"); $("wake-start").disabled = false; return; }
   clearInterval(wakeTimer);
   wakeTimer = setInterval(async () => {
-    const r = await get("wake");
+    let r;
+    try { r = await get("wake"); }
+    catch (e) { clearInterval(wakeTimer); $("wake-start").disabled = false; say("wake-status", "Lost contact with Jarvis's setup.", "bad"); return; }
     $("wake-count").textContent = r.heard;
     $("wake-left").textContent = r.running ? `${Math.ceil(r.left_s)} s left` : "";
     if (r.error) { say("wake-status", r.error, "bad"); }
@@ -387,21 +393,28 @@ function showVoiceKey() {
 }
 document.querySelectorAll("input[name=voice]").forEach((r) => r.addEventListener("change", showVoiceKey));
 $("voice-key-save").addEventListener("click", async () => {
+  if (!$("voice-key-input").value.trim()) { say("voice-status", "Paste the key first.", "bad"); return; }
   try { await post("key", { name: voiceKeyName[chosenVoice()], value: $("voice-key-input").value }); $("voice-key-input").value = ""; await refresh(); showVoiceKey(); say("voice-status", "Key saved.", "ok"); }
   catch (e) { say("voice-status", e.message, "bad"); }
 });
-let jobTimer = 0;
+const jobTimers = {};
 function watchJob(name, statusId, then) {
-  clearInterval(jobTimer);
-  jobTimer = setInterval(async () => {
-    await refresh();
-    const j = st.jobs[name];
+  clearInterval(jobTimers[name]);
+  jobTimers[name] = setInterval(async () => {
+    let jobs;
+    try { jobs = await get("jobs"); } catch (e) { clearInterval(jobTimers[name]); return; }
+    const j = jobs[name];
     if (j.state === "running") { if (j.message) say(statusId, j.message, "wait"); return; }
-    clearInterval(jobTimer);
+    clearInterval(jobTimers[name]);
+    if (st) st.jobs[name] = j;
     if (j.state === "failed") say(statusId, j.message, "bad");
     else if (then) then(j);
   }, 600);
 }
+document.querySelectorAll("a[data-link]").forEach((a) => a.addEventListener("click", (ev) => {
+  ev.preventDefault();
+  post("open_link", { which: a.dataset.link }).catch(() => {});
+}));
 $("voice-use").addEventListener("click", async () => {
   try {
     await post("voice", { engine: chosenVoice() });
@@ -418,11 +431,18 @@ $("voice-test").addEventListener("click", async () => {
 
 // ---- accounts
 $("claude-save").addEventListener("click", async () => {
+  if (!$("claude-key").value.trim()) { say("claude-status", "Paste the key first.", "bad"); return; }
   say("claude-status", "Checking the key with Claude...", "wait");
-  try { await post("key", { name: "anthropic_api_key", value: $("claude-key").value }); $("claude-key").value = ""; say("claude-status", "Claude accepted the key. Saved.", "ok"); await refresh(); fill(); }
+  try {
+    const r = await post("key", { name: "anthropic_api_key", value: $("claude-key").value });
+    $("claude-key").value = "";
+    if (r.warning) say("claude-status", r.warning, "wait"); else say("claude-status", "Claude accepted the key. Saved.", "ok");
+    await refresh(); fill();
+  }
   catch (e) { say("claude-status", e.message, "bad"); }
 });
 $("spotify-save").addEventListener("click", async () => {
+  if (!$("spotify-id").value.trim()) { say("spotify-status", "Paste the Client ID first.", "bad"); return; }
   try { await post("key", { name: "spotify_client_id", value: $("spotify-id").value }); $("spotify-id").value = ""; say("spotify-status", "Saved. Now click Connect.", "ok"); await refresh(); fill(); }
   catch (e) { say("spotify-status", e.message, "bad"); }
 });
@@ -468,7 +488,7 @@ $("finish").addEventListener("click", async () => {
 
 setInterval(() => get("ping").catch(() => {}), 10000);
 buildSteps();
-refresh().then(() => { fill(); go(0); }).catch(() => { go(0); say("mic-status", "Couldn't reach Jarvis's setup. Close this window and start Jarvis setup again.", "bad"); });
+refresh().then(() => { fillForms(); go(0); }).catch(() => { go(0); say("mic-status", "Couldn't reach Jarvis's setup. Close this window and start Jarvis setup again.", "bad"); });
 </script>
 </body>
 </html>

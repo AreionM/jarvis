@@ -73,7 +73,7 @@ CATALOG: tuple[KnownApp, ...] = (
     KnownApp("task manager", ("taskmgr.exe",), builtin=True, kind="tool"),
     KnownApp("calculator", ("calc.exe",), "CalculatorApp.exe", builtin=True, kind="tool"),
     KnownApp("notepad", ("notepad.exe",), builtin=True, kind="tool"),
-    KnownApp("file explorer", ("explorer.exe",), also=("explorer", "files"), builtin=True, kind="tool"),
+    # Not File Explorer: "close" would end explorer.exe, which is also the taskbar and desktop.
     KnownApp("paint", ("mspaint.exe",), builtin=True, kind="tool"),
 )
 

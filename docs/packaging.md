@@ -121,7 +121,7 @@ font, so no font files ship. Eight steps, each optional except moving on:
    score of each try; if Jarvis missed you it offers a lower sensitivity (80% of the quietest of
    your three best tries, never below 0.15). Personal wake training (`jarvis clips record`,
    `jarvis wake train`) stays a command-line tool for now.
-4. **Apps and games:** Steam and its game count, and about 25 common apps found on this PC
+4. **Apps and games:** Steam and its game count, and about 20 common apps found on this PC
    (Discord, Spotify, launchers, browsers, OBS, Windows tools), ticked by default, added to
    `[apps]` with the right process and nicknames. Apps already listed are left alone.
 5. **Voice:** Piper (free, already downloaded by the installer), Kokoro (free, downloads), or
