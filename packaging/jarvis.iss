@@ -53,7 +53,7 @@ Source: "{#BundleDir}\config.toml"; DestDir: "{app}"; Flags: onlyifdoesntexist u
 Name: "{userprograms}\Jarvis"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m jarvis run"; WorkingDir: "{app}"; IconFilename: "{app}\jarvis.ico"; Comment: "Start Jarvis"
 
 [Run]
-Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m jarvis run"; WorkingDir: "{app}"; Description: "Start Jarvis now"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: "-m jarvis run"; WorkingDir: "{app}"; Description: "Start Jarvis now"; Flags: postinstall nowait skipifsilent; Check: JarvisReady
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "JarvisCleanup"
@@ -61,6 +61,9 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 [UninstallDelete]
 ; Everything Jarvis made in its folder: Python, packages, models, your settings, recordings and logs.
 Type: filesandordirs; Name: "{app}"
+; What the tile keeps outside the folder: its own settings and its web view's data.
+Type: filesandordirs; Name: "{localappdata}\Jarvis"
+Type: filesandordirs; Name: "{localappdata}\dev.jarvis.tile"
 
 [Code]
 procedure StopRunningJarvis();
@@ -69,11 +72,19 @@ var
   Prefix: String;
 begin
   Prefix := AddBackslash(ExpandConstant('{app}'));
+  // The path goes inside a single-quoted PowerShell string: double any apostrophe (O'Brien).
+  StringChangeEx(Prefix, '''', '''''', True);
   Exec('powershell.exe',
     '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process -ErrorAction SilentlyContinue | ' +
     'Where-Object { $_.Path -and $_.Path.StartsWith(''' + Prefix + ''', [System.StringComparison]::OrdinalIgnoreCase) } | ' +
     'Stop-Process -Force -ErrorAction SilentlyContinue"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function JarvisReady(): Boolean;
+begin
+  // Only offer "Start Jarvis now" when install.ps1 managed to set up Python.
+  Result := FileExists(ExpandConstant('{app}\.venv\Scripts\pythonw.exe'));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

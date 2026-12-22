@@ -9,7 +9,7 @@ from __future__ import annotations
 import getpass
 
 import keyring
-from keyring.errors import PasswordDeleteError
+from keyring.errors import KeyringError, PasswordDeleteError
 
 SERVICE = "jarvis"
 
@@ -70,7 +70,7 @@ def forget_all() -> int:
             if keyring.get_password(SERVICE, name):
                 keyring.delete_password(SERVICE, name)
                 count += 1
-        except PasswordDeleteError:
+        except KeyringError:  # includes PasswordDeleteError: keep going so no other key survives
             pass
     return count
 

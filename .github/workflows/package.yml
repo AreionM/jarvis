@@ -59,9 +59,12 @@ jobs:
 
       - name: Version label
         id: ver
+        env:
+          WANTED: ${{ github.event.inputs.version }}
         run: |
-          $v = "${{ github.event.inputs.version }}"
+          $v = $env:WANTED
           if (-not $v) { $v = "0.0.0-" + (git rev-parse --short HEAD) }
+          if ($v -notmatch '^[0-9A-Za-z.\-]+$') { Write-Host "Version may only use letters, digits, dots and dashes."; exit 1 }
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Stage the bundle and run the privacy check

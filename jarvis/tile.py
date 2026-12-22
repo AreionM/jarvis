@@ -29,10 +29,6 @@ TILE_EXE = PROJECT_ROOT / "tile" / "src-tauri" / "target" / "release" / "jarvis-
 # Where the installer puts the ready-built tile (docs/packaging.md).
 BUNDLED_TILE_EXE = PROJECT_ROOT / "tile" / "jarvis-tile.exe"
 
-
-def default_tile_exe() -> Path:
-    """The tile built in this folder if there is one, else the one the installer put here."""
-    return TILE_EXE if TILE_EXE.exists() or not BUNDLED_TILE_EXE.exists() else BUNDLED_TILE_EXE
 MEDIA_ACTIONS = {"play", "pause", "next", "previous"}
 NOW_PLAYING_S = (5.0, 15.0)  # poll while playing, while paused
 READOUT_S = 2.0
@@ -40,6 +36,11 @@ STEAM_S = 10.0
 ART_MAX_BYTES = 200_000
 # Tools built from a config section, rebuilt when a setting in it changes live.
 REBUILD = {"apps": ("apps",), "games": ("steam",), "steam": ("steam",), "spotify": ("spotify",), "pc": ("pc",)}
+
+
+def default_tile_exe() -> Path:
+    """The tile built in this folder if there is one, else the one the installer put here."""
+    return TILE_EXE if TILE_EXE.exists() or not BUNDLED_TILE_EXE.exists() else BUNDLED_TILE_EXE
 
 
 class TileLink:

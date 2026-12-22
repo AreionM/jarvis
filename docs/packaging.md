@@ -23,7 +23,9 @@ package, runs `uv sync` again (only changed packages download) and keeps `config
 
 Uninstalling (Windows Settings > Apps > Jarvis): stops Jarvis, puts back audio it had lowered,
 removes start at logon, deletes every key and sign-in Jarvis stored in Credential Manager, then
-deletes the whole Jarvis folder (settings, logs, recordings, models, Python).
+deletes the whole Jarvis folder (settings, logs, recordings, models, Python) and the tile's own
+settings and web data (`%LOCALAPPDATA%\Jarvis`, `%LOCALAPPDATA%\dev.jarvis.tile`). Known gap: if Jarvis is
+stopped while it has the mic muted for Discord (the few seconds of a command), the Voicemeeter mic stays muted.
 
 ## How it's built
 

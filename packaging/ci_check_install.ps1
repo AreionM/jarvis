@@ -3,6 +3,8 @@
 param([Parameter(Mandatory)] [string]$Setup)
 
 $ErrorActionPreference = "Stop"
+# A friend's PC has no uv settings: drop the ones setup-uv put on this runner.
+Get-ChildItem Env: | Where-Object { $_.Name -like "UV_*" } | ForEach-Object { Remove-Item "Env:\$($_.Name)" }
 $app = "$env:LOCALAPPDATA\Programs\Jarvis"
 $python = "$app\.venv\Scripts\python.exe"
 
