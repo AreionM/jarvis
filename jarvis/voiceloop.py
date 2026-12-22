@@ -26,7 +26,7 @@ from .audio import (
     record_command,
 )
 from .commandlog import CommandLog
-from .commands import CommandHandler, Outcome, is_empty
+from .commands import CommandHandler, Outcome, _private, is_empty
 from .config import Config
 from .ducking import Ducker
 from .levels import LevelFeed, bands
@@ -731,9 +731,10 @@ def report(outcome: Outcome, out: Callable[[str], None] = print) -> None:
     if outcome.route == "asleep":
         out("  (asleep; say \"hey Jarvis, wake up\")\n")
         return
+    private = _private(outcome)  # what friends wrote goes to the console and the log only as "(private)"
     for call, result in outcome.results:
         args = ", ".join(f"{k}={v!r}" for k, v in call.args.items())
-        out(f"  -> {call.name}({args}): {'' if result.ok else 'FAILED '}{result.message}")
+        out(f"  -> {call.name}({args}): {'' if result.ok else 'FAILED '}{'(private)' if private else result.message}")
     if not outcome.results and outcome.reply:
-        out(f"  says: {outcome.reply}")
+        out(f"  says: {'(private)' if private else outcome.reply}")
     out(f"  [{outcome.route}, {outcome.seconds:.2f}s]\n")
