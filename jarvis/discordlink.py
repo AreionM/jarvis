@@ -45,7 +45,6 @@ log = logging.getLogger(__name__)
 
 TOKEN_URL = "https://discord.com/api/oauth2/token"
 SCOPES = ["rpc", "rpc.voice.read", "rpc.voice.write", "rpc.notifications.read", "identify"]
-MAX_WATCH = 10  # Discord's limit for an app that isn't approved
 MAX_MESSAGES = 50
 KEEP_HOURS = 24
 RETRY_S = 30.0
@@ -177,6 +176,7 @@ class DiscordLink:
         self._ask_stamps: list[datetime] = []
         self._ask_n = 0
         self.last_error = ""
+        self.subscribe_errors: list[str] = []  # Discord's answer when it refuses to watch a channel
         self.saw_voice_events = False  # tells you (in `status`) whether unjoined channels report at all
 
     # -- lifecycle ----------------------------------------------------------------------------------
@@ -287,9 +287,10 @@ class DiscordLink:
                 for chans_ in per_server:
                     if i < len(chans_):
                         found.setdefault(*chans_[i])
-        if len(found) > MAX_WATCH:
-            log.info("Discord link: watching the first %d of %d voice channels (Discord's limit)", MAX_WATCH, len(found))
-        return dict(list(found.items())[:MAX_WATCH])
+        limit = self.cfg.watch_limit
+        if len(found) > limit:
+            log.info("Discord link: watching the first %d of %d voice channels ([discord] watch_limit)", limit, len(found))
+        return dict(list(found.items())[:limit])
 
     def _subscribe_channel(self, rpc: RpcClient, cid: str) -> None:
         if cid in self._subscribed:
@@ -300,6 +301,8 @@ class DiscordLink:
                 rpc.subscribe(evt, {"channel_id": cid})
             except RpcError as e:
                 log.info("Discord link: can't watch a voice channel (%s)", e)
+                self.subscribe_errors.append(f"{e.code}: {e}")
+                del self.subscribe_errors[:-5]
                 return
 
     # -- events -------------------------------------------------------------------------------------
@@ -538,7 +541,8 @@ class DiscordLink:
             return {"connected": self.connected, "me": self.me_name, "in_call": self.current,
                     "watched": dict(self.watched), "saw_voice_events": self.saw_voice_events,
                     "rooms": {r.name: len(r.members) for r in self.rooms.values()},
-                    "messages_kept": len(self.messages), "last_error": self.last_error}
+                    "messages_kept": len(self.messages), "last_error": self.last_error,
+                    "watch_count": len(self.watched), "subscribe_errors": list(self.subscribe_errors)}
 
 
 def _room(data: dict[str, Any], fallback: str = "") -> Room:

@@ -39,6 +39,7 @@ def run(cfg: Config, action: str) -> int:
         time.sleep(5)
         s = link.status()
         print(f"  connected={s['connected']} me={s['me']!r} in_call={bool(s['in_call'])} rooms={s['rooms']} "
-              f"voice_events_seen={s['saw_voice_events']} messages={s['messages_kept']} {s['last_error']}")
+              f"voice_events_seen={s['saw_voice_events']} watching={s['watch_count']} messages={s['messages_kept']} "
+              f"subscribe_errors={s['subscribe_errors']} {s['last_error']}")
     link.close()
     return 0

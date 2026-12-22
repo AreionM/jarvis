@@ -38,8 +38,10 @@ Code: `jarvis/discordrpc.py` (the connection), `jarvis/discordlink.py` (what it 
 
 ## Limits Discord sets
 
-- Unapproved apps: at most 10 servers and 10 channels, and only for testers. Jarvis watches the
-  first 10 voice channels found in your `watch_servers` / `watch_channels`.
+- Unapproved apps work only for the app's testers (up to 50 people). Discord's docs mention a limit
+  of 10 servers and 10 channels for unapproved apps, but that is about *creating* them. Jarvis
+  watches up to `watch_limit` (40) voice channels, shared out between your `watch_servers`; if
+  Discord refuses a subscription, `jarvis discord watch` prints its error under `subscribe_errors`.
 - Only one app can control your voice settings at a time.
 - Message text comes only from the notifications Discord shows you (for example a DM or a mention);
   Jarvis cannot read old messages or history, and it keeps what it sees only in memory for 24 hours.

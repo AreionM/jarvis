@@ -431,8 +431,8 @@ SCHEMA: tuple[Item, ...] = (
        "When a friend asks something like \"wanna game tonight?\", put it on the briefing as a "
        "reminder.", "bool", restart=False, words="game tonight invite"),
     _i("discord.watch_servers", "Call alerts", "Servers to watch",
-       "Server names whose voice channels Jarvis keeps an eye on. Discord allows the first 10 "
-       "voice channels found.", "list", words="guilds voice channels"),
+       "Server names whose voice channels Jarvis keeps an eye on. Their voice channels are "
+       "shared out between them, up to 40 in all.", "list", words="guilds voice channels"),
     _i("discord.watch_channels", "Call alerts", "Extra channels to watch",
        "Voice channel ids (Discord: Settings > Advanced > Developer Mode, then right-click a "
        "channel > Copy Channel ID).", "list", advanced=True, words="voice channel id"),

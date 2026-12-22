@@ -248,11 +248,11 @@ def test_voice_state_event_triggers_a_reread_off_the_reader_thread():
     rpc.close()
 
 
-def test_watch_servers_finds_voice_channels_and_caps_at_ten():
+def test_watch_servers_finds_voice_channels_and_caps_at_the_limit():
     chans = [{"id": str(i), "name": f"v{i}", "type": 2} for i in range(14)] + [{"id": "t", "name": "text", "type": 0}]
     fake = FakeDiscord({"GET_GUILDS": {"guilds": [{"id": "g1", "name": "My Squad"}, {"id": "g2", "name": "Other"}]},
                         "GET_CHANNELS": {"channels": chans}})
-    lk, _ = link(DiscordConfig(enabled=True, watch_servers=["my squad"]), fake=fake)
+    lk, _ = link(DiscordConfig(enabled=True, watch_servers=["my squad"], watch_limit=10), fake=fake)
     connect(lk, fake)
     assert len(lk.watched) == 10 and "t" not in lk.watched
     assert [c for c in fake.seen if c[0] == "GET_CHANNELS"][0][1] == {"guild_id": "g1"}
@@ -475,10 +475,18 @@ def test_watching_takes_turns_between_servers():
     fake = FakeDiscord({"GET_GUILDS": {"guilds": [{"id": "g1", "name": "Big"}, {"id": "g2", "name": "Small"}]}})
     answers = {"g1": big, "g2": small}
 
-    lk, _ = link(DiscordConfig(enabled=True, watch_servers=["Big", "Small"]), fake=fake)
+    lk, _ = link(DiscordConfig(enabled=True, watch_servers=["Big", "Small"], watch_limit=10), fake=fake)
     rpc = RpcClient(fake.sock, on_event=lk._on_event)
     rpc.connect("cid")
     real = rpc.request
     rpc.request = lambda cmd, args=None, **kw: ({"channels": answers[args["guild_id"]]} if cmd == "GET_CHANNELS" else real(cmd, args, **kw))
     watched = lk._resolve_watched(rpc)
     assert len(watched) == 10 and "b0" in watched and "b1" in watched
+
+
+def test_refused_subscriptions_are_recorded():
+    fake = FakeDiscord({"SUBSCRIBE": RpcError("too many", 4000)})
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), fake=fake)
+    connect(lk, fake)
+    assert lk.status()["subscribe_errors"] and "too many" in lk.status()["subscribe_errors"][0]
+    assert lk.status()["watch_count"] == 1

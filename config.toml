@@ -121,11 +121,13 @@ mute_mic_while_listening = true
 # turn "wanna game tonight?" into a reminder, and tell you quietly when friends fill a call.
 # Not yet tried on a real Discord: run `jarvis discord status` and `jarvis discord watch` first.
 enabled = false
-# Servers (by name) whose voice channels are watched for the call alert. Discord allows an
-# unapproved app 10 channels, so only the first 10 voice channels are used.
+# Servers (by name) whose voice channels are watched for the call alert. The channels are shared
+# out between the servers, up to watch_limit in all.
 watch_servers = []
 # Or single voice channels by id (Discord > Settings > Advanced > Developer Mode, then right-click a channel > Copy ID).
 watch_channels = []
+# The most voice channels to watch in all (shared out between the servers above).
+watch_limit = 40
 # Tell me (quietly on the tile) when this many people are in a watched call I'm not in.
 call_alert = true
 call_alert_friends = 3
