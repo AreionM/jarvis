@@ -383,8 +383,8 @@ def case_menu_choice(t: Tile) -> None:
     if t.native_menus():
         W.key("down")  # Layout
         W.key("right")  # open submenu, first item (Full tile)
-        for _ in range(4):
-            W.key("down")  # Compact, Banner top, Banner bottom, Pill
+        for _ in range(6):
+            W.key("down")  # Compact, Banner top, Banner bottom, Side left, Side right, Pill
         W.key("enter")
     else:
         t.cdp.eval("document.querySelectorAll('.menu .sub button')[4].click()")
@@ -900,6 +900,8 @@ def case_aero_snap(t: Tile) -> None:
         W.drag(sx, sy, tx, ty, steps=30)
         time.sleep(0.9)
         j = t.info()
+        if t.layout().startswith("side_"):
+            continue  # the tile's own side dock (a 132 px strip), not Windows' snapping
         if (j["w"], j["h"]) != (i["w"], i["h"]):
             bad.append(f"dragging to the {name} resized the tile {i['w']}x{i['h']} -> {j['w']}x{j['h']} (snapped?)")
         if j["maximized"]:

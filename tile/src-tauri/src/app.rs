@@ -112,7 +112,8 @@ impl Shell {
 fn monitors(win: &WebviewWindow) -> Vec<Monitor> {
     let primary = win.primary_monitor().ok().flatten();
     let primary_pos = primary.as_ref().map(|p| *p.position());
-    win.available_monitors()
+    let mut list: Vec<Monitor> = win
+        .available_monitors()
         .unwrap_or_default()
         .into_iter()
         .map(|m| {
@@ -137,7 +138,11 @@ fn monitors(win: &WebviewWindow) -> Vec<Monitor> {
                 primary: primary_pos == Some(pos),
             }
         })
-        .collect()
+        .collect();
+    // Windows does not list screens in a fixed order, and monitors are passed around by index (a drag
+    // starts with one list and finishes with another): left to right, then top to bottom, always.
+    list.sort_by_key(|m| (m.bounds.x, m.bounds.y));
+    list
 }
 
 fn window_rect(win: &WebviewWindow) -> Option<Rect> {

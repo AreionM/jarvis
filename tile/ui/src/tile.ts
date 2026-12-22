@@ -455,6 +455,10 @@ function wireWindow(el: HTMLElement) {
         started = true;
         void A.startDrag();
       }
+      // The real shell samples the cursor itself and knows every screen. This page only knows the screen the
+      // window is mostly on, so with the cursor over a neighbouring screen it asked for a dock the shell would
+      // never offer (and the release then docked on the wrong screen). Only the mock needs this preview.
+      if (!appRef?.bridge.mock) return;
       const e2 = edgeFor(window.screenY + m.clientY, (screen as unknown as { availTop?: number }).availTop ?? 0, screen.availHeight, undefined,
         { x: window.screenX + m.clientX, left: (screen as unknown as { availLeft?: number }).availLeft ?? 0, width: screen.availWidth });
       if (e2 !== edge) { edge = e2; void A.dockPreview(e2); }
