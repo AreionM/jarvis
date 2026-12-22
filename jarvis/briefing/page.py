@@ -232,17 +232,15 @@ def pick_screen(screens: list[dict[str, Any]], which: str) -> dict[str, Any] | N
 
 
 # Browsers that can show a page as a plain app window (Chromium's --app). Edge comes with Windows
-# but can be removed, so the others are tried too. Opera is last: it takes Chromium's switches,
-# but its app mode isn't documented; placement is fixed up afterwards either way.
+# but can be removed, so the others are tried too. Before any of them, the desktop tile can show
+# the page in a WebView2 window of its own (set_window_host).
 APP_BROWSERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("edge", ("Microsoft/Edge/Application/msedge.exe",)),
     ("chrome", ("Google/Chrome/Application/chrome.exe",)),
     ("brave", ("BraveSoftware/Brave-Browser/Application/brave.exe",)),
     ("vivaldi", ("Vivaldi/Application/vivaldi.exe",)),
     ("chromium", ("Chromium/Application/chrome.exe",)),
-    ("opera gx", ("Programs/Opera GX/opera.exe",)),
-    ("opera", ("Programs/Opera/opera.exe",)),
-)
+)  # Not Opera/Opera GX: they ignore --app (checked on the PC) and open a full browser window.
 _EXE_NAMES = {"edge": "msedge", "chrome": "chrome", "brave": "brave", "vivaldi": "vivaldi"}
 
 
@@ -348,10 +346,26 @@ def place_window(rect: tuple[int, int, int, int], skip: frozenset[int] = frozens
     return False
 
 
+# Set while the desktop tile is connected: (url, screen) -> True if the tile showed the page.
+_window_host: Callable[[str, str], bool] | None = None
+
+
+def set_window_host(host: Callable[[str, str], bool] | None) -> None:
+    global _window_host
+    _window_host = host
+
+
 def open_window(url: str, which: str = "second", popen=subprocess.Popen,
                 browser: tuple[str, str] | None | bool = True, placer=place_window, wait: bool = False) -> str:
     """Show the page. Returns how: the app-window browser's name ("edge", "chrome", ...) or
-    "browser" (a tab in your normal browser). With wait, returns only once the window is placed."""
+    "browser" (a tab in your normal browser), or "tile" (a window of the desktop tile). With wait,
+    returns only once the window is placed."""
+    if _window_host is not None and url.startswith("http://127.0.0.1"):
+        try:
+            if _window_host(url, which):
+                return "tile"
+        except Exception as e:  # the tile went away: use a browser
+            log.info("The tile couldn't show the briefing: %s", e)
     found = find_browser() if browser is True else browser or None
     if found:
         name, path = found
