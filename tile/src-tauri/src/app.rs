@@ -607,7 +607,9 @@ fn open_page(app: &AppHandle, msg: &Value) {
         eprintln!("tile: open_page: no main window yet");
         return;
     };
-    let rect = geometry::briefing_rect(&monitors(&main), screen);
+    // Keep clear of the tile when it's showing (a docked banner would cover the page's top).
+    let tile = is_visible(&main).then(|| window_rect(&main)).flatten();
+    let rect = geometry::briefing_rect(&monitors(&main), screen).map(|r| geometry::avoid(r, tile));
     // The page may only move within the server it came from (its own tabs, ?query, #hash). Jarvis
     // may restart on another port, so the allowed origin follows the newest page.
     *lock(&BRIEFING_ORIGIN) = format!("http://127.0.0.1:{}/", url.port().unwrap_or(0));
@@ -619,7 +621,7 @@ fn open_page(app: &AppHandle, msg: &Value) {
         }
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        focus_page(&w);
         return;
     }
     let built = WebviewWindowBuilder::new(app, BRIEFING, WebviewUrl::External(url))
@@ -653,7 +655,19 @@ fn open_page(app: &AppHandle, msg: &Value) {
         }
     }
     let _ = w.show();
+    focus_page(&w);
+}
+
+/// Focus the window and the page inside it, so Esc works without a click first. The page may
+/// still be loading, so do it again a moment later.
+fn focus_page(w: &WebviewWindow) {
     let _ = w.set_focus();
+    let _ = w.with_webview(|wv| winplat::focus_webview(&wv));
+    let w = w.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        let _ = w.with_webview(|wv| winplat::focus_webview(&wv));
+    });
 }
 
 // -- pause ----------------------------------------------------------------------

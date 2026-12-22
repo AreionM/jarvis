@@ -427,6 +427,16 @@ mod imp {
         }
     }
 
+    /// Move keyboard focus into the page (the window having focus isn't enough for WebView2).
+    pub fn focus_webview(webview: &tauri::webview::PlatformWebview) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC;
+        unsafe {
+            let _ = webview
+                .controller()
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        }
+    }
+
     /// WebView2 memory target: LOW while paused, NORMAL otherwise
     /// (`ICoreWebView2_19`). Must run on the main thread (with_webview does).
     pub fn set_memory_low(webview: &tauri::webview::PlatformWebview, low: bool) {
@@ -469,6 +479,8 @@ mod imp {
     pub fn set_memory_low(_webview: &tauri::webview::PlatformWebview, _low: bool) {}
 
     pub fn close_on_window_close(_webview: &tauri::webview::PlatformWebview, _hwnd: isize) {}
+
+    pub fn focus_webview(_webview: &tauri::webview::PlatformWebview) {}
 
     pub fn set_banner_lock(_size: Option<(u32, u32)>) {}
 
