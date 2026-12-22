@@ -1297,7 +1297,7 @@
    "group": "Discord",
    "section": "Call alerts",
    "label": "Servers to watch",
-   "help": "Server names whose voice channels Jarvis keeps an eye on. Discord allows the first 10 voice channels found.",
+   "help": "Server names whose voice channels Jarvis keeps an eye on. Their voice channels are shared out between them, up to 40 in all.",
    "type": "list",
    "restart": true,
    "keywords": [
