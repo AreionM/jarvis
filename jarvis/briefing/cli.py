@@ -34,7 +34,7 @@ def run(cfg: Config, action: str, weekly: bool = False, style: str | None = None
         print(f"\nSaved in {ISSUES_DIR}")
         return 0
     if action == "open":
-        service.open_page(service.current(kind=kind))
+        service.open_page(service.current(kind=kind), wait=True)
         return 0
     if action == "say":
         from ..speech import Speaker

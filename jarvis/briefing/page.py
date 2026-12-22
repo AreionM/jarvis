@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -246,9 +246,9 @@ APP_BROWSERS: tuple[tuple[str, tuple[str, ...]], ...] = (
 _EXE_NAMES = {"edge": "msedge", "chrome": "chrome", "brave": "brave", "vivaldi": "vivaldi"}
 
 
-def find_browser(env: dict[str, str] | None = None, which=shutil.which) -> tuple[str, str] | None:
+def find_browser(env: Mapping[str, str] | None = None, which=shutil.which) -> tuple[str, str] | None:
     """(name, path) of the first installed browser that can open an app window."""
-    env = dict(os.environ) if env is None else env
+    env = os.environ if env is None else env  # os.environ itself: on Windows its keys ignore case
     bases = [env.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
     for name, rels in APP_BROWSERS:
         for base in bases:
@@ -285,40 +285,61 @@ def window_command(browser: str, url: str, screen: dict[str, Any] | None, profil
 PAGE_TITLE = "Jarvis briefing"
 
 
-def place_window(rect: tuple[int, int, int, int], title: str = PAGE_TITLE, wait_s: float = 12.0) -> bool:
-    """Move the briefing window to `rect` once it appears. Browsers that ignore --window-position
-    (or remember their last spot) end up in the right place anyway. Windows only."""
-    if sys.platform != "win32":
-        return False
+def _user32():
+    """A private handle on user32: argtypes set here don't change other modules' calls."""
     import ctypes
-    import time
     from ctypes import wintypes
 
-    user32 = ctypes.windll.user32
-    proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.EnumWindows.argtypes = [proc, wintypes.LPARAM]
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                     ctypes.c_int, ctypes.c_uint]
-    hits: list[int] = []
+    return user32, proc
+
+
+def briefing_windows(title: str = PAGE_TITLE) -> set[int]:
+    """Visible top-level windows whose title starts with `title` (Windows only; else empty)."""
+    if sys.platform != "win32":
+        return set()
+    import ctypes
+
+    user32, proc = _user32()
+    hits: set[int] = set()
 
     def each(hwnd, _lparam) -> bool:
         buf = ctypes.create_unicode_buffer(256)
         user32.GetWindowTextW(hwnd, buf, 256)
         if user32.IsWindowVisible(hwnd) and buf.value.startswith(title):
-            hits.append(hwnd)
+            hits.add(int(hwnd))
         return True
 
-    callback = proc(each)
+    try:
+        user32.EnumWindows(proc(each), 0)
+    except OSError as e:
+        log.debug("Couldn't list windows: %s", e)
+    return hits
+
+
+def place_window(rect: tuple[int, int, int, int], skip: frozenset[int] = frozenset(), wait_s: float = 12.0,
+                 title: str = PAGE_TITLE) -> bool:
+    """Move the new briefing window to `rect` once it appears (windows in `skip` were already open
+    before it). Browsers that ignore --window-position, or remember their last spot, end up in the
+    right place anyway. Windows only."""
+    if sys.platform != "win32":
+        return False
+    import time
+
+    user32, _ = _user32()
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
-        hits.clear()
-        user32.EnumWindows(callback, 0)
-        if hits:
+        new = briefing_windows(title) - skip
+        if new:
             x, y, w, h = rect
-            for hwnd in hits:
+            for hwnd in new:
                 user32.ShowWindow(hwnd, 9)  # SW_RESTORE: a maximized window ignores the move
                 user32.SetWindowPos(hwnd, None, x, y, w, h, 0x0004 | 0x0010)  # NOZORDER | NOACTIVATE
             return True
@@ -336,12 +357,14 @@ def open_window(url: str, which: str = "second", popen=subprocess.Popen,
         name, path = found
         try:
             screen = pick_screen(monitors(), which)
+            before = frozenset(briefing_windows()) if screen else frozenset()
             popen(window_command(path, url, screen), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if screen and wait:  # the command line exits right after, so place it before returning
-                placer(window_rect(screen))
+                placer(window_rect(screen), before)
             elif screen:
-                threading.Thread(target=placer, args=(window_rect(screen),), name="briefing-place", daemon=True).start()
+                threading.Thread(target=placer, args=(window_rect(screen), before), name="briefing-place",
+                                 daemon=True).start()
             return name
         except OSError as e:
             log.warning("Couldn't open the briefing window: %s", e)

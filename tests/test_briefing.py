@@ -655,7 +655,8 @@ def test_open_window_places_the_window(monkeypatch):
                                                    {"x": -1080, "y": -300, "w": 1080, "h": 1880, "primary": False}])
     launched, placed = [], []
     how = page.open_window("http://127.0.0.1:1/t/", "second", popen=lambda cmd, **kw: launched.append(cmd),
-                           browser=("opera gx", "opera.exe"), placer=placed.append, wait=True)
+                           browser=("opera gx", "opera.exe"), placer=lambda rect, skip: placed.append(rect),
+                           wait=True)
     assert how == "opera gx" and launched[0][0] == "opera.exe" and placed == [(-1080, -300, 1080, 1880)]
     opened = []
     monkeypatch.setattr(page.webbrowser, "open", opened.append)
@@ -728,3 +729,30 @@ def test_crash_and_outside_kill_are_told_apart(tmp_path, caplog):
         supervisor.supervise(["x"], start=lambda cmd: codes.pop(0), sleep=lambda s: None)
     lines = [r.getMessage() for r in caplog.records]
     assert "closed from outside" in lines[0] and "stopped unexpectedly" in lines[1]
+
+
+def test_reminder_changes_survive_a_write_from_elsewhere(tmp_path):
+    path = tmp_path / "reminders.json"
+    a = Reminders(path, now=lambda: NOW)
+    a.add("one")
+    b = Reminders(path, now=lambda: NOW)
+    b.add("two")
+    a.add("three")  # a reloads first (sees "two"), then saves its own change on top
+    assert sorted(r.text for r in Reminders(path, now=lambda: NOW).open()) == ["one", "three", "two"]
+
+
+def test_an_unreadable_reminders_file_is_left_alone(tmp_path):
+    path = tmp_path / "reminders.json"
+    r = Reminders(path, now=lambda: NOW)
+    r.add("keep me")
+    path.write_text("{broken", encoding="utf-8")
+    with pytest.raises(ToolError):
+        r.add("another")
+    assert path.read_text(encoding="utf-8") == "{broken"
+
+
+def test_profanity_list():
+    from jarvis.briefing.build import profane
+
+    assert profane("A total clusterfuck") and profane("Horseshit patch") and profane("PISSED off")
+    assert not profane("Shitake soup") and not profane("Scunthorpe") and not profane("Dickens novel")

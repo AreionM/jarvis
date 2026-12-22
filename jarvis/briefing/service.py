@@ -263,8 +263,10 @@ class BriefingService:
             return self.server.url(name)
         return (self.folder / f"{name}.html").resolve().as_uri()
 
-    def open_page(self, issue: dict[str, Any] | None = None) -> str:
+    def open_page(self, issue: dict[str, Any] | None = None, wait: bool = False) -> str:
         issue = issue or self.current()
+        if wait:  # the command line: place the window before the process ends
+            return self._open(self.page_url(issue), self.b.screen, wait=True)
         return self._open(self.page_url(issue), self.b.screen)
 
     # -- the tool ----------------------------------------------------------------------------------------

@@ -231,8 +231,8 @@ def speakable(name: str) -> str:
 
 # Words the butler doesn't say out loud. A story whose title has one is left out of the spoken
 # version (it stays on the page).
-_PROFANE = re.compile(r"\b(fuck\w*|shit\w*|bullshit|bitch\w*|cunt\w*|asshole\w*|dickhead\w*|motherf\w*|bastard\w*|"
-                      r"piss(ed)?|wank\w*|twat\w*)\b", re.IGNORECASE)
+_PROFANE = re.compile(r"(?<![a-z])(?:\w*fuck\w*|(?!shitake|shiitake)\w*shit\w*|bitch\w*|cunt\w*|asshole\w*|dickhead\w*|"
+                      r"motherf\w*|bastard\w*|piss(?:ed)?|wank\w*|twat\w*)(?![a-z])", re.IGNORECASE)
 
 
 def profane(text: str) -> bool:

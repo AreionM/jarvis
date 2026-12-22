@@ -314,9 +314,9 @@ def main(argv: list[str] | None = None) -> int:
                 print("Jarvis is already running.")
                 return 1
             return supervise(child_command(args.config))
-        from .tray import run_tray
-
         try:
+            from .tray import run_tray
+
             return run_tray(cfg)
         except Exception:
             logging.getLogger("jarvis").exception("Jarvis crashed")
