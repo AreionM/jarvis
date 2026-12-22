@@ -756,3 +756,12 @@ def test_profanity_list():
 
     assert profane("A total clusterfuck") and profane("Horseshit patch") and profane("PISSED off")
     assert not profane("Shitake soup") and not profane("Scunthorpe") and not profane("Dickens novel")
+
+
+def test_discord_tab_data_is_escaped_and_states_are_told_apart():
+    issue = sample_issue(NOW, Path("unused"), "daily", "redline")
+    issue["discord"] = {"connected": True, "voice": [], "mentions": [],
+                        "asks": [{"who": "</script><b>x", "text": "on tonight?", "when": "2026-12-22T07:00", "channel": "1"}]}
+    html = render(issue)
+    assert "</script><b>" not in html and "DC_ON = Array.isArray(DC.asks)" in html
+    assert "DISCORD PENDING" not in html and "coming soon" not in html
