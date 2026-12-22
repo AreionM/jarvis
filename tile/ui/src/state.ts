@@ -31,6 +31,8 @@ export interface AppState {
   confirmAt: number | null;
   /** An open follow-up window: when it opened (page clock), how long it lasts, and which turn of how many. */
   followup: { at: number; windowS: number; turn: number; max: number } | null;
+  /** Today's briefing as Jarvis last said (null until it says). */
+  briefing: { ready: boolean; seen: boolean } | null;
 }
 
 export const MAX_LINES = 500;
@@ -57,6 +59,7 @@ export function initialState(): AppState {
     pendingRestart: null,
     confirmAt: null,
     followup: null,
+    briefing: null,
   };
 }
 
@@ -155,6 +158,8 @@ function reduceBus(s: AppState, m: BusMessage, now: number): AppState {
     }
     case 'steam':
       return { ...s, steam: m.game || m.download ? { game: m.game ?? null, app_id: m.app_id ?? null, started_at: m.started_at ?? null, download: m.download ?? null } : null };
+    case 'briefing':
+      return s.briefing?.ready === !!m.ready && s.briefing?.seen === !!m.seen ? s : { ...s, briefing: { ready: !!m.ready, seen: !!m.seen } };
     case 'readout':
       return s.cpu === m.cpu_pct && s.gpu === m.gpu_c ? s : { ...s, cpu: m.cpu_pct, gpu: m.gpu_c };
     case 'settings':

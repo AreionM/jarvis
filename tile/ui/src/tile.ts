@@ -160,6 +160,33 @@ function volumeRow() {
   return { el, set(v: number | null | undefined) { if (!dragging && v != null && String(v) !== range.value) { range.value = String(v); paint(); } } };
 }
 
+/** Opens today's briefing page without reading it out. A cyan dot while today's briefing is ready but not yet seen;
+ * a red flash (and the reason as its tooltip) when it can't open. */
+function briefingButton() {
+  const LABEL = 'Open the briefing (not read out)';
+  const dot = h('i', { class: 'bdot', attrs: { 'aria-hidden': 'true' } });
+  let timer = 0;
+  const el = iconBtn('brief', LABEL, () => {
+    void A.openBriefing().then((r) => (r?.ok === false ? fail(r.message) : undefined), (e: unknown) => fail(e instanceof Error ? e.message : undefined));
+  }, 'brief');
+  el.append(dot);
+  const fail = (msg?: string) => {
+    el.classList.add('fail'); el.title = msg || 'The briefing could not open';
+    clearTimeout(timer); timer = window.setTimeout(() => { el.classList.remove('fail'); el.title = LABEL; }, 4000);
+  };
+  let fresh: boolean | null = null;
+  return {
+    el,
+    update(s: AppState) {
+      const now = !!s.briefing?.ready && !s.briefing.seen;
+      if (now === fresh) return;
+      fresh = now;
+      el.classList.toggle('fresh', now);
+      el.setAttribute('aria-label', now ? `${LABEL}: today's is new` : LABEL);
+    },
+  };
+}
+
 function viewStateOf(s: AppState) { return viewState(s); }
 
 // ---------- layouts ----------
@@ -167,8 +194,9 @@ const mkFull: Mk = (app) => {
   const mock = app.bridge.mock;
   const link = statCell('link', 'VOICE LINK'); const cpu = statCell('cpu', 'CPU'); const gpu = statCell('gpu', 'GPU');
   const pinBtn = iconBtn('pin', 'Keep on top', () => void toggleTop(), '');
+  const brief = briefingButton();
   const hdr = h('div', { class: 'hdr dragzone', attrs: { 'data-drag': '' } }, link.el, cpu.el, gpu.el, h('div', { class: 'sp' }), pinBtn,
-    iconBtn('console', 'Open console', () => void A.openConsole()), ...sizeBtns('full', 'down'));
+    brief.el, iconBtn('console', 'Open console', () => void A.openConsole()), ...sizeBtns('full', 'down'));
   const word = h('div', { class: 'word' }); const line = h('div', { class: 'sline' });
   const turnTag = h('div', { text: 'SYS.01' }); const fu = drainBar();
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
@@ -214,6 +242,7 @@ const mkFull: Mk = (app) => {
       const c = readoutCells(s);
       link.set(c.link[0], c.link[1]); cpu.set(c.cpu[0], c.cpu[1]); gpu.set(c.gpu[0], c.gpu[1]);
       pinBtn.classList.toggle('on', topOn);
+      brief.update(s);
       setAttr(pinBtn, 'aria-pressed', String(topOn));
       setHidden(confirm, v !== 'confirm'); setHidden(error, v !== 'error'); setHidden(offline, v !== 'offline');
       if (v === 'confirm') {

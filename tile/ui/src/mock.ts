@@ -180,6 +180,9 @@ export function createMock(): Bridge & { ctl: MockCtl } {
       case 'volume': volume = a.percent; console.info('[mock] volume', a.target, a.percent); return { percent: volume };
       case 'mute_listening': setView(a.on ? 'muted' : 'listening'); return {};
       case 'talk_now': setView('listening'); return {};
+      case 'open_briefing':
+        if (q.get('briefing') === 'fail') return { ok: false, message: 'The briefing page could not start' };
+        setTimeout(() => bus({ kind: 'briefing', ready: true, seen: true }), 5); return { ok: true };
       case 'confirm_answer': notice({ level: 'confirm', id: 'confirm-1', title: '', sticky: false }); setView('listening'); addCommand('close discord', a.yes ? 'Closed Discord' : 'Asked first. You said no', 'fast', 1.2); return {};
       case 'typed_command': addCommand(String(a.text), `Did “${a.text}”`, 'claude', 3.2); return {};
       case 'teach_alias':
@@ -248,6 +251,7 @@ export function createMock(): Bridge & { ctl: MockCtl } {
           if (hasMusic) bus(nowEvent()); else bus({ kind: 'now_playing', none: true });
           bus(steamEvent());
           bus({ kind: 'settings', values: settings });
+          bus({ kind: 'briefing', ready: q.get('briefing') !== 'seen', seen: q.get('briefing') === 'seen' });
           if (view === 'error') notice({ level: 'error', id: 'mic', title: 'Microphone not found', text: 'Retrying every 30 s', sticky: true });
           noticeKinds.forEach((k, i) => sampleNotices[k] && setTimeout(() => notice({ ...(sampleNotices[k] as any), id: `s${i}` }), 30 * i));
         }
