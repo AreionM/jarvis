@@ -195,7 +195,7 @@ SCHEMA: tuple[Item, ...] = (
     _i("web.enabled", "Web lookups", "Let Jarvis search the web",
        "Jarvis can look things up online when you ask a question he can't answer from memory "
        "(\"when does that game come out?\"). Each search costs about 1 US cent on your Claude "
-       "account. Only the lookup goes online: it can't act on your PC.", "bool", restart=False,
+       "account. Only the lookup goes online: it can't act on your PC.", "bool", restart=True,
        words="internet search google look up online questions"),
     _i("web.daily_cap", "Web lookups", "Most searches per day",
        "Jarvis stops searching for the day after this many. 0 means none.", "int",
@@ -206,7 +206,7 @@ SCHEMA: tuple[Item, ...] = (
     _i("history.enabled", "Question history", "Remember my questions",
        "Jarvis keeps your questions and his answers on this PC so he can recall them later "
        "(\"what was that game I asked about yesterday?\"). Say \"forget what I've asked\" or run "
-       "uv run jarvis tool history clear to wipe them.", "bool", restart=False,
+       "uv run jarvis tool history clear to wipe them.", "bool", restart=True,
        words="memory recall past questions privacy"),
     _i("history.keep_days", "Question history", "How long to keep them (days)",
        "Older questions are dropped.", "int", min=1, max=365, restart=False, advanced=True,

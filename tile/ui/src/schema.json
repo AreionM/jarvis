@@ -86,7 +86,7 @@
    "label": "Let Jarvis search the web",
    "help": "Jarvis can look things up online when you ask a question he can't answer from memory (\"when does that game come out?\"). Each search costs about 1 US cent on your Claude account. Only the lookup goes online: it can't act on your PC.",
    "type": "bool",
-   "restart": false,
+   "restart": true,
    "keywords": [
     "internet",
     "search",
@@ -140,7 +140,7 @@
    "label": "Remember my questions",
    "help": "Jarvis keeps your questions and his answers on this PC so he can recall them later (\"what was that game I asked about yesterday?\"). Say \"forget what I've asked\" or run uv run jarvis tool history clear to wipe them.",
    "type": "bool",
-   "restart": false,
+   "restart": true,
    "keywords": [
     "memory",
     "recall",

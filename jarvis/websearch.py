@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -26,6 +27,7 @@ log = logging.getLogger(__name__)
 
 TOOL_TYPE = "web_search_20250305"  # the basic version: works on every model, no code execution needed
 MAX_ROUNDS = 3  # a search can pause the turn; carry on at most this many times
+DEADLINE_S = 25.0  # the voice loop waits for this, so never longer in total
 
 SYSTEM = """You answer one spoken question for a voice assistant, using web search when the answer needs \
 current or specific facts. Reply in plain spoken English, one to three short sentences, under 60 words: \
@@ -91,7 +93,7 @@ class WebSearch:
 
                 # Searching takes a few seconds, so allow more time than a normal command.
                 self._client = anthropic.Anthropic(
-                    api_key=_api_key(), timeout=anthropic.Timeout(30.0, connect=2.5), max_retries=1
+                    api_key=_api_key(), timeout=anthropic.Timeout(20.0, connect=2.5), max_retries=0
                 )
         return self._client
 
@@ -107,12 +109,16 @@ class WebSearch:
 
         from .brain import BrainError
 
-        tool = {"type": TOOL_TYPE, "name": "web_search", "max_uses": self.cfg.max_searches}
         messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
         searches, texts = 0, []
         try:
             client = self._get_client()
+            deadline = time.monotonic() + DEADLINE_S
             for _ in range(MAX_ROUNDS):
+                left = self.cfg.max_searches - searches  # a continuation can't search past the question's cap
+                if searches and (left <= 0 or time.monotonic() > deadline):
+                    break
+                tool = {"type": TOOL_TYPE, "name": "web_search", "max_uses": max(left, 1)}
                 response = client.messages.create(
                     model=self.cfg.model, max_tokens=700, system=SYSTEM, tools=[tool],
                     output_config={"effort": "low"}, messages=messages,

@@ -24,6 +24,10 @@ __all__ = ["Result", "ToolError", "Toolbox"]
 TILE_ACTIONS = ("show", "hide", "larger", "smaller", "full", "compact", "banner_top", "banner_bottom", "side_left", "side_right", "pill", "mini_pill")
 
 
+def _plain(text: str, limit: int = 60) -> str:
+    return " ".join(text.replace('"', "'").split())[:limit]
+
+
 def _schema(props: dict[str, Any]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
@@ -267,6 +271,8 @@ class Toolbox:
         """Look without acting: nothing is played, launched or changed."""
         if subject == "spotify":
             hit = self.spotify.search(query)
+            # Anyone can name a playlist or song: keep it short and plain before Claude reads it.
+            hit = {**hit, "name": _plain(hit["name"]), "by": _plain(hit["by"])}
             what = {"track": "song", "artist": "artist", "album": "album", "playlist": "playlist"}.get(hit["type"], "")
             by = f" by {hit['by']}" if hit["by"] and hit["type"] in ("track", "album") else ""
             return Result.done(f"Spotify's closest match for {query} is the {what} {hit['name']}{by}.", news=True)

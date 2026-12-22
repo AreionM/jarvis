@@ -265,7 +265,8 @@ class CommandHandler:
             text=o.text,
             route=o.route,
             outcome="ok" if o.ok else "failed",
-            tools=[{"tool": c.name, "args": c.args, "ok": r.ok, "result": "(private)" if _private(o) else r.message}
+            tools=[{"tool": c.name, "args": c.args, "ok": r.ok,
+                    "result": "(private)" if _private(o) else "(recalled)" if c.name == "recall" else r.message}
                    for c, r in o.results],
             reply="(private)" if _private(o) else o.reply,
             handle_s=round(o.seconds, 3),

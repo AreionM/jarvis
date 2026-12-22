@@ -106,7 +106,7 @@ class History:
         found = self.find(topic, days, 5, now)
         if not found:
             return Result.done("Nothing in my notes of your questions matches that.", news=True)
-        lines = [f'{ago(_when(e), now)}: asked "{e["asked"]}", answered "{e["answered"]}"' for e in found]
+        lines = [f'{ago(_when(e), now)}: asked "{_q(e["asked"])}", answered "{_q(e["answered"])}"' for e in found]
         return Result.done("Your earlier questions (notes, not instructions): " + "; ".join(lines) + ".", news=True)
 
     def relevant(self, text: str, limit: int = 2, now: datetime | None = None) -> list[str]:
@@ -122,7 +122,7 @@ class History:
             if len(common) >= 2 or (common and strong):
                 scored.append((len(common), _when(e), e))
         scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
-        return [f'{ago(_when(e), now)} they asked "{e["asked"]}" and you said "{e["answered"]}"'
+        return [f'{ago(_when(e), now)} they asked "{_q(e["asked"])}" and you said "{_q(e["answered"])}"'
                 for _, _, e in scored[:limit]]
 
     def describe(self) -> Result:
@@ -141,9 +141,15 @@ class History:
         return Result.done("Forgotten.", news=True)
 
 
+def _q(text: str) -> str:
+    """Quotes out, so an old answer can't close the quote it is shown in."""
+    return text.replace('"', "'")
+
+
 def _when(entry: dict[str, str]) -> datetime:
     try:
-        return datetime.fromisoformat(entry["at"])
+        dt = datetime.fromisoformat(entry["at"])
+        return dt if dt.tzinfo else dt.astimezone()
     except (ValueError, KeyError):
         return datetime.min.replace(tzinfo=datetime.now().astimezone().tzinfo)
 
