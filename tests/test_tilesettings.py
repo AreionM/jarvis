@@ -49,6 +49,13 @@ SAMPLES: dict[str, object] = {
     "briefing.location": "city", "briefing.city": "Leeds", "briefing.units": "imperial",
     "briefing.topics": ["steam deck", "amd"], "briefing.news_feeds": ["https://example.com/feed"],
     "briefing.style": "cyan", "briefing.screen": "main",
+    "tile.log": True, "wake.check_window_s": 1.0, "wake.check_match": 0.7,
+    "followup.enabled": False, "followup.window_s": 4.0, "followup.max_turns": 2,
+    "followup.memory_s": 120.0, "music.browser": False, "music.browser_label": "Browser",
+    "pc.sensors_url": "http://127.0.0.1:8086/data.json", "discord.enabled": True,
+    "discord.read_messages": False, "discord.asks_to_reminders": False,
+    "discord.watch_servers": ["Squad"], "discord.watch_channels": ["123456789012345678"],
+    "discord.call_alert": False, "discord.call_alert_friends": 4, "discord.call_alert_cooldown_min": 45,
 }
 FILE_KEYS = [k for k in ts.SCHEMA_BY_KEY if k != "startup.logon"]
 
@@ -183,6 +190,9 @@ def test_unknown_and_secret_keys_refused(cfg: Path) -> None:
     ("hotkeys.mute_listening", "Ctrl+Alt+Banana"), ("hotkeys.mute_listening", "Ctrl+A+B"),
     ("hotkeys.mute_listening", 5), ("hotkeys.mute_listening", "Ctrl+Ctrl+M"),
     ("hotkeys.push_to_talk", "<ctrl>+<alt>+m"),  # same as mute listening
+    ("pc.sensors_url", "file:///c:/x"), ("pc.sensors_url", "localhost"),
+    ("discord.watch_channels", ["general"]), ("discord.call_alert_friends", 0),
+    ("followup.window_s", 30), ("wake.check_match", 0),
 ])
 def test_bad_values_refused_and_file_untouched(cfg: Path, key: str, value: object) -> None:
     before = cfg.read_bytes()
@@ -396,3 +406,75 @@ def test_apply_live_moves_only_the_changed_setting(cfg):
     assert ts.apply_live(live, cfg, "games.aliases") == "games"
     assert live.games["aliases"] == {"hd2": "Helldivers 2"}
     assert ts.apply_live(live, cfg, "startup.logon") is None
+
+
+# ---- the settings page: groups, defaults, search words ----
+
+def test_every_section_has_a_group_and_groups_keep_their_order() -> None:
+    seen: list[str] = []
+    for it in ts.SCHEMA:
+        assert it.group == ts.SECTION_GROUP[it.section]
+        if it.group not in seen:
+            seen.append(it.group)
+    assert seen == [g for g in ts.GROUPS if g in seen]
+    assert set(ts.GROUPS) == set(seen), "a group with no settings"
+
+
+def test_items_of_a_group_sit_together() -> None:
+    """The page shows a group's items in schema order; a group split in two would read oddly."""
+    order = [it.group for it in ts.SCHEMA]
+    collapsed = [g for i, g in enumerate(order) if i == 0 or order[i - 1] != g]
+    assert len(collapsed) == len(set(collapsed)), collapsed
+
+
+def test_defaults_are_valid_values() -> None:
+    for it in ts.SCHEMA:
+        if it.default is ts.NO_DEFAULT:
+            # maps are your own lists; mixer channels depend on your mixer; logon isn't in the file
+            assert it.type == "map" or it.key == "startup.logon" or it.key.startswith("voicemeeter."), it.key
+            continue
+        assert ts.coerce(it, it.default) == it.default, it.key
+
+
+def test_defaults_match_the_code(tmp_path: Path) -> None:
+    """An empty config.toml gives exactly the defaults the page offers for Reset."""
+    p = tmp_path / "config.toml"
+    p.write_text("", encoding="utf-8")
+    values = ts.get_settings(p)["values"]
+    for it in ts.SCHEMA:
+        if it.default is not ts.NO_DEFAULT and it.key != "startup.logon":
+            assert values[it.key] == it.default, it.key
+
+
+def test_reset_to_default_round_trips(cfg: Path) -> None:
+    for key in ("wake.threshold", "replies.voices.kokoro", "ducking.targets", "spotify.music_volume", "steam.path"):
+        it = ts.SCHEMA_BY_KEY[key]
+        ts.set_setting(key, it.default, cfg)
+        assert ts.get_settings(cfg)["values"][key] == it.default
+    load_config(cfg)
+
+
+def test_describe_has_labels_keywords_and_defaults() -> None:
+    d = ts.SCHEMA_BY_KEY["stt.engine"].describe()
+    assert d["choices"] == [{"value": "parakeet", "label": "Parakeet (fast)"}, {"value": "whisper", "label": "Whisper"}]
+    assert d["default"] == "parakeet" and d["group"] == "Speech recognition"
+    assert "transcribe" in d["keywords"]
+    assert "default" not in ts.SCHEMA_BY_KEY["apps.programs"].describe()
+    for it in ts.SCHEMA:
+        if it.labels:
+            assert len(it.labels) == len(it.choices), it.key
+        assert it.words == it.words.strip() and "  " not in it.words, it.key
+
+
+def test_schema_json_has_no_values_and_matches_the_ui_copy() -> None:
+    import json
+
+    data = ts.schema_json()
+    assert set(data) == {"groups", "schema"}
+    ui = DEFAULT_CONFIG_PATH.parent / "tile" / "ui" / "src" / "schema.json"
+    assert json.loads(ui.read_text(encoding="utf-8")) == data, (
+        "tile/ui/src/schema.json is out of date: run `uv run jarvis settings schema > tile/ui/src/schema.json`")
+
+
+def test_get_settings_lists_groups(cfg: Path) -> None:
+    assert ts.get_settings(cfg)["groups"] == list(ts.GROUPS)

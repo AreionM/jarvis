@@ -6,6 +6,7 @@ import logging
 import threading
 
 from .config import Config
+from .supervisor import RESTART_EXIT, supervised
 from .tile import TileLink
 from .voiceloop import VoiceLoop
 
@@ -84,17 +85,29 @@ def run_tray(cfg: Config) -> int:
             crashed.set()
             icon.stop()
 
+    restart_asked = threading.Event()
+
     def quit_(icon_, item) -> None:
         loop.stop.set()
         if tile is not None:
             tile.close()
         icon_.stop()
 
+    def restart() -> None:
+        """Quit with RESTART_EXIT: the watchdog starts Jarvis again (new settings and all)."""
+        restart_asked.set()
+        quit_(icon, None)
+
+    can_restart = supervised()
+    if tile is not None and can_restart:
+        tile.restart = restart
+
     icon.menu = pystray.Menu(
         pystray.MenuItem(lambda item: f"Jarvis: {LABELS.get(loop.state, loop.state)}", None, enabled=False),
         pystray.MenuItem("Mute listening", lambda i, it: loop.toggle_mute(), checked=lambda it: loop.listening_muted),
         pystray.MenuItem("Talk now", lambda i, it: loop.talk_now()),
         pystray.MenuItem("Show or hide the tile", lambda i, it: tile.toggle() if tile else None),
+        pystray.MenuItem("Restart", lambda i, it: restart(), visible=can_restart),
         pystray.MenuItem("Quit", quit_),
     )
 
@@ -103,4 +116,6 @@ def run_tray(cfg: Config) -> int:
     start_hotkeys(cfg, loop, toggle_tile=tile.toggle if tile else None)
     threading.Thread(target=worker, name="voice-loop", daemon=True).start()
     icon.run()
-    return 1 if crashed.is_set() else 0
+    if crashed.is_set():
+        return 1
+    return RESTART_EXIT if restart_asked.is_set() else 0

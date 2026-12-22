@@ -38,6 +38,14 @@ log = logging.getLogger(__name__)
 MAX_TEXT = 300
 MAX_ITEMS = 200
 
+
+class _NoDefault:
+    def __repr__(self) -> str:
+        return "NO_DEFAULT"
+
+
+NO_DEFAULT: Any = _NoDefault()
+
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 # ---------------------------------------------------------------------------
@@ -102,6 +110,7 @@ class Item:
     type: str  # bool | int | float | choice | text | list | map | hotkey | device
     restart: bool = True
     choices: tuple[str, ...] = ()
+    labels: tuple[str, ...] = ()  # choice: what the app shows for each choice (same order)
     min: float | None = None
     max: float | None = None
     optional: bool = False  # text/device: empty clears the setting
@@ -109,14 +118,20 @@ class Item:
     advanced: bool = False
     # Where it lives in config.toml; None for special items that have their own reader/writer.
     path: tuple[str, ...] | None = None
+    group: str = ""  # the settings page it's on (from SECTION_GROUP)
+    words: str = ""  # extra search words: what someone might type to find it
+    default: Any = NO_DEFAULT  # what "Reset" puts back; NO_DEFAULT for lists you build yourself
 
     def describe(self) -> dict[str, Any]:
         d: dict[str, Any] = {
-            "key": self.key, "section": self.section, "label": self.label, "help": self.help,
-            "type": self.type, "restart": self.restart,
+            "key": self.key, "group": self.group, "section": self.section, "label": self.label,
+            "help": self.help, "type": self.type, "restart": self.restart,
         }
         if self.choices:
-            d["choices"] = list(self.choices)
+            if self.labels:
+                d["choices"] = [{"value": c, "label": lab} for c, lab in zip(self.choices, self.labels, strict=True)]
+            else:
+                d["choices"] = list(self.choices)
         if self.item_choices:
             d["item_choices"] = list(self.item_choices)
         if self.min is not None:
@@ -127,6 +142,10 @@ class Item:
             d["optional"] = True
         if self.advanced:
             d["advanced"] = True
+        if self.words:
+            d["keywords"] = self.words.split()
+        if self.default is not NO_DEFAULT:
+            d["default"] = list(self.default) if isinstance(self.default, (list, tuple)) else self.default
         return d
 
 
@@ -134,238 +153,373 @@ def _i(key: str, section: str, label: str, help: str, type: str, **kw: Any) -> I
     path = kw.pop("path", None)
     if path is None and "." in key:
         path = tuple(key.split("."))
-    return Item(key, section, label, help, type, path=path, **kw)
+    return Item(key, section, label, help, type, path=path, group=SECTION_GROUP[section], **kw)
 
 
 CHANNELS = ("mic", "pc_audio", "music")
 ENGINES = ("piper", "kokoro", "elevenlabs", "cartesia")
+DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "never")
+
+# Each section belongs to one group: a page in the app's settings (the list on the left).
+# The order here is the order of the pages; the tile adds its own "Tile" page after General.
+SECTION_GROUP: dict[str, str] = {
+    "Startup": "General", "For testing": "General",
+    "Wake word": "Wake word", "Wake check": "Wake word", "Only my voice": "Wake word",
+    "Microphone": "Listening", "When you talk": "Listening", "Follow-ups": "Listening",
+    "Speech recognition": "Speech recognition", "Whisper": "Speech recognition",
+    "Replies": "Voice", "Voice": "Voice", "Online voices": "Voice",
+    "Hotkeys": "Hotkeys",
+    "Spotify": "Music", "Browser music": "Music",
+    "Apps": "Apps and games", "Games": "Apps and games", "Steam": "Apps and games",
+    "Temperatures": "Apps and games",
+    "Ducking": "Audio mixer", "Mixer channels": "Audio mixer",
+    "Discord mic": "Discord", "Discord link": "Discord", "Call alerts": "Discord",
+    "Briefing": "Briefing", "Weather": "Briefing", "News": "Briefing", "Briefing page": "Briefing",
+}
+GROUPS: tuple[str, ...] = tuple(dict.fromkeys(SECTION_GROUP.values()))
 
 SCHEMA: tuple[Item, ...] = (
+    # --- General
+    _i("startup.logon", "Startup", "Start Jarvis when I sign in",
+       "Starts Jarvis automatically when you sign in to Windows.", "bool", restart=False,
+       path=None, words="logon boot autostart windows login launch"),
+    _i("tile.enabled", "Startup", "Open the tile when Jarvis starts",
+       "Off means Jarvis runs with only the tray icon.", "bool", words="widget window tray show"),
+    _i("tile.log", "For testing", "Record the tile's messages",
+       "Writes every message between Jarvis and the tile to logs/tile.jsonl, for finding "
+       "problems. Leave it off normally.", "bool", advanced=True, words="debug log troubleshoot"),
     # --- Wake word
     _i("wake.threshold", "Wake word", "Wake sensitivity",
        "How sure Jarvis must be before it wakes. Lower hears you more easily but may wake by "
-       "itself; higher wakes less often but may miss you.", "float", min=0.1, max=0.9),
+       "itself; higher wakes less often but may miss you.", "float", min=0.1, max=0.9,
+       words="threshold hotword false wakes trigger misses sensitive"),
     _i("wake.bare_jarvis", "Wake word", "Wake on just \"Jarvis\"",
        "Also wake when you say plain \"Jarvis\" without \"hey\". Turn it off if Jarvis wakes too often.",
-       "bool"),
+       "bool", words="hey hotword plain"),
     _i("wake.bare_threshold", "Wake word", "Sensitivity for just \"Jarvis\"",
        "Same idea as wake sensitivity, for the plain \"Jarvis\" wake. Lower hears you more easily.",
-       "float", min=0.1, max=0.9, advanced=True),
-    _i("wake.verifier", "Wake word", "Only wake for my voice",
-       "After you have trained Jarvis on your own voice clips, a wake must also sound like you. "
-       "Does nothing until you have trained it.", "bool"),
-    _i("wake.verifier_threshold", "Wake word", "Voice check strictness",
-       "How closely a wake must sound like you. Higher is stricter.", "float", min=0.0, max=0.95,
-       advanced=True),
-    _i("wake.check", "Wake word", "Confirm the wake word was spoken",
-       "After a wake, the speech model listens to the last moment and drops the wake unless it "
-       "hears \"Jarvis\". Stops whistles and noises from waking Jarvis or muting your mic, for "
-       "about a tenth of a second more delay.", "bool"),
-    _i("wake.peak_frames", "Wake word", "Wake settling time",
-       "How many 80 ms steps Jarvis waits for the wake score to peak before it decides.", "int",
-       min=0, max=5, advanced=True),
+       "float", min=0.1, max=0.9, advanced=True, words="threshold hotword"),
+    _i("wake.chime", "Wake word", "Chime when it hears the wake word",
+       "Play a short sound when Jarvis wakes, so you know it is listening.", "bool",
+       words="sound beep ding"),
     _i("wake.cooldown_s", "Wake word", "Pause after a command (seconds)",
        "Seconds to ignore the wake word after a command, so one \"hey Jarvis\" can't count twice.",
-       "float", min=0.0, max=10.0),
-    _i("wake.chime", "Wake word", "Chime when it hears the wake word",
-       "Play a short sound when Jarvis wakes, so you know it is listening.", "bool"),
+       "float", min=0.0, max=10.0, words="cooldown double twice"),
+    _i("wake.peak_frames", "Wake word", "Wake settling time",
+       "How many 80 ms steps Jarvis waits for the wake score to peak before it decides.", "int",
+       min=0, max=5, advanced=True, words="peak frames delay"),
+    _i("wake.check", "Wake check", "Confirm the wake word was spoken",
+       "After a wake, the speech model listens to the last moment and drops the wake unless it "
+       "hears \"Jarvis\". Stops whistles and noises from waking Jarvis or muting your mic, for "
+       "about a tenth of a second more delay.", "bool",
+       words="false wakes whistle noise verify double check"),
+    _i("wake.check_window_s", "Wake check", "How much to listen back (seconds)",
+       "How many seconds before the wake the check listens to for \"Jarvis\".", "float",
+       min=0.3, max=3.0, advanced=True, words="window false wakes"),
+    _i("wake.check_match", "Wake check", "How close to \"Jarvis\" it must sound",
+       "From 0.05 (anything close) to 1 (exactly \"Jarvis\"). Higher drops more false wakes but "
+       "may drop real ones.", "float", min=0.05, max=1.0, advanced=True,
+       words="match strict false wakes"),
+    _i("wake.verifier", "Only my voice", "Only wake for my voice",
+       "After you have trained Jarvis on your own voice clips, a wake must also sound like you. "
+       "Does nothing until you have trained it.", "bool", words="verifier speaker personal trained"),
+    _i("wake.verifier_threshold", "Only my voice", "Voice check strictness",
+       "How closely a wake must sound like you. Higher is stricter.", "float", min=0.0, max=0.95,
+       advanced=True, words="verifier speaker"),
     # --- Listening
-    _i("audio.input_device", "Audio", "Microphone",
+    _i("audio.input_device", "Microphone", "Microphone",
        "Which microphone Jarvis listens to. Pick one from the list, or leave empty to use the "
-       "computer's default.", "device", optional=True),
-    _i("record.vad_threshold", "Listening", "Speech detection level",
-       "How much a sound must look like speech to count as you talking. Raise it in a noisy room.",
-       "float", min=0.1, max=0.9, advanced=True),
-    _i("record.start_timeout_s", "Listening", "How long to wait for you to start (seconds)",
+       "computer's default.", "device", optional=True, words="mic input device headset"),
+    _i("record.start_timeout_s", "When you talk", "How long to wait for you to start (seconds)",
        "Jarvis gives up if you haven't started talking this many seconds after the wake word.",
-       "float", min=1.0, max=15.0, restart=False),
-    _i("record.end_silence_s", "Listening", "Pause that ends a command (seconds)",
+       "float", min=1.0, max=15.0, restart=False, words="timeout no command heard wait"),
+    _i("record.end_silence_s", "When you talk", "Pause that ends a command (seconds)",
        "How long you must be quiet before Jarvis decides you're done. Shorter feels faster; "
-       "if it cuts you off mid-sentence, make this longer.", "float", min=0.2, max=2.0, restart=False),
-    _i("record.short_end_silence_s", "Listening", "Pause allowed after a short start (seconds)",
+       "if it cuts you off mid-sentence, make this longer.", "float", min=0.2, max=2.0,
+       restart=False, words="silence cut off speed fast slow endpoint delay"),
+    _i("record.max_s", "When you talk", "Longest command (seconds)",
+       "Jarvis stops listening after this long, however much you are still saying.", "float",
+       min=3.0, max=30.0, restart=False, words="maximum length limit"),
+    _i("record.vad_threshold", "When you talk", "Speech detection level",
+       "How much a sound must look like speech to count as you talking. Raise it in a noisy room.",
+       "float", min=0.1, max=0.9, advanced=True, words="vad noise voice activity"),
+    _i("record.short_end_silence_s", "When you talk", "Pause allowed after a short start (seconds)",
        "While you've only said a word or two, Jarvis waits this long before deciding you're done, "
        "so a pause after \"Jarvis\" doesn't cut you off.", "float", min=0.2, max=2.5, restart=False,
-       advanced=True),
-    _i("record.short_speech_s", "Listening", "What counts as a short start (seconds)",
+       advanced=True, words="silence cut off"),
+    _i("record.short_speech_s", "When you talk", "What counts as a short start (seconds)",
        "How much speech Jarvis needs before it uses the normal pause.", "float", min=0.0, max=2.0,
        restart=False, advanced=True),
-    _i("record.max_s", "Listening", "Longest command (seconds)",
-       "Jarvis stops listening after this long, however much you are still saying.", "float",
-       min=3.0, max=30.0, restart=False),
+    _i("followup.enabled", "Follow-ups", "Listen for a follow-up",
+       "After Jarvis answers a question out loud, it listens a few seconds more so you can ask "
+       "another without saying \"Jarvis\" again.", "bool", restart=False,
+       words="conversation follow up again ask more"),
+    _i("followup.window_s", "Follow-ups", "How long to wait for a follow-up (seconds)",
+       "How long Jarvis waits for you to start talking after an answer.", "float",
+       min=1.0, max=15.0, restart=False, words="conversation window"),
+    _i("followup.max_turns", "Follow-ups", "Follow-ups in a row",
+       "How many follow-ups Jarvis takes before you need the wake word again.", "int",
+       min=1, max=10, restart=False, words="conversation turns"),
+    _i("followup.memory_s", "Follow-ups", "How long Jarvis remembers the conversation (seconds)",
+       "The last few exchanges stay in Claude's context this long, so \"and tomorrow?\" makes sense.",
+       "float", min=10.0, max=600.0, restart=False, advanced=True, words="context memory"),
     # --- Speech recognition
     _i("stt.engine", "Speech recognition", "Speech recognizer",
        "Parakeet is fast (about a fifth of a second per command). Whisper is the older, slower "
        "choice. Parakeet needs a one-time download: uv run jarvis stt download.", "choice",
-       choices=("parakeet", "whisper")),
-    _i("stt.model", "Speech recognition", "Whisper model",
-       "Only used when the recognizer is Whisper. Bigger models understand you better but take "
-       "longer. \"small.en\" is a good balance; \"base.en\" is faster.", "choice",
-       choices=("tiny.en", "base.en", "small.en", "medium.en")),
-    _i("stt.compute_type", "Speech recognition", "Number format",
-       "How the recognition model does its sums. Leave this unless you know you need to change it.",
-       "choice", choices=("int8", "float32"), advanced=True),
+       choices=("parakeet", "whisper"), labels=("Parakeet (fast)", "Whisper"),
+       words="stt transcribe transcription model engine"),
     _i("stt.cpu_threads", "Speech recognition", "Processor threads",
        "How many processor threads recognition may use. Fewer leaves more for games.", "int",
-       min=1, max=16),
-    _i("stt.beam_size", "Speech recognition", "Search width",
-       "Higher is a little more accurate and a little slower.", "int", min=1, max=5, advanced=True),
+       min=1, max=16, words="cpu cores performance"),
     _i("stt.vocabulary", "Speech recognition", "Words to expect",
-       "Names and words Jarvis should listen for, such as app or game names it mishears.", "list"),
+       "Names and words Jarvis should listen for, such as app or game names it mishears.", "list",
+       words="mishears hints names words vocabulary"),
     _i("stt.add_game_names", "Speech recognition", "Expect my installed game names",
        "Also give the recognizer the names of your installed games, most recently played first.",
-       "bool"),
+       "bool", words="steam games hints"),
     _i("stt.max_game_names", "Speech recognition", "How many game names",
        "The most game names to add. The recognizer only reads about 200 words of hints.", "int",
-       min=0, max=100),
-    # --- Replies
+       min=0, max=100, advanced=True),
+    _i("stt.model", "Whisper", "Whisper model",
+       "Only used when the recognizer is Whisper. Bigger models understand you better but take "
+       "longer. \"small.en\" is a good balance; \"base.en\" is faster.", "choice",
+       choices=("tiny.en", "base.en", "small.en", "medium.en"), words="stt size"),
+    _i("stt.compute_type", "Whisper", "Number format",
+       "How the recognition model does its sums. Leave this unless you know you need to change it.",
+       "choice", choices=("int8", "float32"), advanced=True),
+    _i("stt.beam_size", "Whisper", "Search width",
+       "Higher is a little more accurate and a little slower.", "int", min=1, max=5, advanced=True,
+       words="beam"),
+    # --- Voice
     _i("replies.mode", "Replies", "How much Jarvis talks",
        "Smart: a chime for routine things, speech only when there is news. Quiet: chimes only. "
        "Talkative: speaks every reply.", "choice", choices=("smart", "quiet", "talkative"),
-       restart=False),
+       labels=("Smart", "Quiet", "Talkative"), restart=False,
+       words="quiet mode talk speak chime silent"),
     _i("replies.thinking_tick", "Replies", "Tick while thinking",
        "A soft tick when a command needs a few seconds, so you know Jarvis heard you.", "bool",
-       restart=False),
-    _i("replies.engine", "Replies", "Voice engine",
+       restart=False, words="sound working on it"),
+    _i("replies.engine", "Voice", "Voice engine",
        "Who speaks. Piper and Kokoro run on this computer; ElevenLabs and Cartesia are online "
-       "voices that need a key (set with `jarvis keys`).", "choice", choices=ENGINES),
-    _i("replies.fallback", "Replies", "Voice when offline",
+       "voices that need a key (set with `jarvis keys`).", "choice", choices=ENGINES,
+       labels=("Piper", "Kokoro", "ElevenLabs", "Cartesia"), words="tts speech text to speech"),
+    _i("replies.fallback", "Voice", "Voice when offline",
        "What speaks when an online voice can't be reached. It must work without internet.",
-       "choice", choices=("piper", "kokoro", "none")),
-    _i("replies.voice", "Replies", "Piper voice",
-       "Name of the Piper voice, for example en_GB-alan-medium. Download it once with "
-       "`jarvis voice download`.", "text"),
-    _i("replies.voices.kokoro", "Replies", "Kokoro voice",
-       "Name of the Kokoro voice, for example bm_george. Empty uses the default.", "text",
-       optional=True),
-    _i("replies.voices.elevenlabs", "Replies", "ElevenLabs voice",
-       "The voice id from `jarvis voice list elevenlabs`. Empty uses the default.", "text",
-       optional=True),
-    _i("replies.voices.cartesia", "Replies", "Cartesia voice",
-       "The voice id from `jarvis voice list cartesia`.", "text", optional=True),
-    _i("replies.volume", "Replies", "Voice volume",
+       "choice", choices=("piper", "kokoro", "none"), labels=("Piper", "Kokoro", "None (chimes only)"),
+       words="offline internet backup tts"),
+    _i("replies.volume", "Voice", "Voice volume",
        "How loud Jarvis speaks, from 0 to 1, on top of the mixer's own volume.", "float",
-       min=0.0, max=1.0, restart=False),
-    _i("replies.speed", "Replies", "Voice speed",
-       "1 is normal; 1.15 is a bit faster.", "float", min=0.5, max=2.0, restart=False),
-    _i("replies.elevenlabs_model", "Replies", "ElevenLabs model",
+       min=0.0, max=1.0, restart=False, words="loud quiet level"),
+    _i("replies.speed", "Voice", "Voice speed",
+       "1 is normal; 1.15 is a bit faster.", "float", min=0.5, max=2.0, restart=False,
+       words="fast slow rate"),
+    _i("replies.voice", "Voice", "Piper voice",
+       "Name of the Piper voice, for example en_GB-alan-medium. Download it once with "
+       "`jarvis voice download`.", "text", words="tts"),
+    _i("replies.voices.kokoro", "Voice", "Kokoro voice",
+       "Name of the Kokoro voice, for example bm_george. Empty uses the default.", "text",
+       optional=True, words="tts"),
+    _i("replies.voices.elevenlabs", "Online voices", "ElevenLabs voice",
+       "The voice id from `jarvis voice list elevenlabs`. Empty uses the default.", "text",
+       optional=True, words="tts cloud"),
+    _i("replies.voices.cartesia", "Online voices", "Cartesia voice",
+       "The voice id from `jarvis voice list cartesia`.", "text", optional=True, words="tts cloud"),
+    _i("replies.elevenlabs_model", "Online voices", "ElevenLabs model",
        "Which ElevenLabs model to use. Turbo is the default; Flash is quicker.", "choice",
-       choices=("eleven_v4_turbo", "eleven_flash_v2_5"), advanced=True),
-    _i("replies.cartesia_model", "Replies", "Cartesia model",
-       "Which Cartesia model to use.", "text", advanced=True),
-    _i("replies.cloud_timeout_s", "Replies", "How long to wait for an online voice (seconds)",
+       choices=("eleven_v4_turbo", "eleven_flash_v2_5"), labels=("Turbo v4", "Flash v2.5"),
+       advanced=True, words="tts cloud"),
+    _i("replies.cartesia_model", "Online voices", "Cartesia model",
+       "Which Cartesia model to use.", "text", advanced=True, words="tts cloud"),
+    _i("replies.cloud_timeout_s", "Online voices", "How long to wait for an online voice (seconds)",
        "After this long, Jarvis uses the offline voice instead.", "float", min=1.0, max=15.0,
-       advanced=True),
-    _i("replies.stream", "Replies", "Start speaking straight away",
+       advanced=True, words="timeout internet slow"),
+    _i("replies.stream", "Online voices", "Start speaking straight away",
        "Play an online voice's reply as it arrives instead of waiting for the whole sentence.",
-       "bool", advanced=True),
+       "bool", advanced=True, words="streaming latency fast"),
     # --- Hotkeys
     _i("hotkeys.mute_listening", "Hotkeys", "Mute listening",
        "Stops and starts Jarvis hearing the wake word. Works everywhere, even in a game. "
-       "Empty turns it off.", "hotkey"),
+       "Empty turns it off.", "hotkey", words="shortcut keyboard keybind"),
     _i("hotkeys.push_to_talk", "Hotkeys", "Talk now",
-       "Press, then say a command without the wake word. Empty turns it off.", "hotkey"),
+       "Press, then say a command without the wake word. Empty turns it off.", "hotkey",
+       words="push to talk ptt shortcut keyboard keybind"),
     _i("hotkeys.toggle_tile", "Hotkeys", "Show or hide the tile",
-       "Shows or hides this tile from anywhere, even in a game. Empty turns it off.", "hotkey"),
-    _i("tile.enabled", "General", "Open the tile when Jarvis starts",
-       "Off means Jarvis runs with only the tray icon.", "bool"),
-    # --- Discord
-    _i("discord.mute_mic_while_listening", "Discord", "Mute my mic while Jarvis listens",
-       "Mutes your microphone in the mixer while Jarvis records a command, so friends on a call "
-       "don't hear it. (The wake word itself still gets through.)", "bool", restart=False),
-    # --- Ducking
-    _i("ducking.enabled", "Volume ducking", "Lower the PC audio while I talk to Jarvis",
-       "Turns PC audio down while you speak and while Jarvis answers, then puts it back exactly.",
-       "bool", restart=False),
-    _i("ducking.targets", "Volume ducking", "Channels to lower",
-       "Which mixer channels get turned down.", "list", item_choices=CHANNELS, restart=False),
-    _i("ducking.db", "Volume ducking", "How much to lower while listening (dB)",
-       "10 is about half as loud.", "float", min=0.0, max=40.0, restart=False),
-    _i("ducking.reply_db", "Volume ducking", "How much to lower while Jarvis answers (dB)",
-       "Smaller, because Jarvis's voice plays through the same channel.", "float",
-       min=0.0, max=40.0, restart=False),
-    # --- Voicemeeter
-    _i("voicemeeter.mic", "Mixer", "Microphone channel",
-       "The mixer input that carries your microphone, written like Strip[0].", "text"),
-    _i("voicemeeter.pc_audio", "Mixer", "PC audio channel",
-       "The mixer input that carries all computer sound, written like Strip[3].", "text"),
-    _i("voicemeeter.music", "Mixer", "Music channel",
-       "The mixer input for music alone, written like Strip[4].", "text"),
-    _i("voicemeeter.speakers", "Mixer", "Speakers output",
-       "The mixer output for your speakers, written like Bus[0].", "text"),
-    _i("voicemeeter.headphones", "Mixer", "Headphones output",
-       "The mixer output for your headphones, written like Bus[1].", "text"),
-    # --- Apps
-    _i("apps.programs", "Apps", "Apps Jarvis may open and close",
-       "Name you say, and the program it starts. Only apps listed here can be opened or closed.",
-       "map", restart=False, path=("apps",)),
-    _i("apps.processes", "Apps", "Program to close",
-       "Only needed when the program that keeps running isn't the one that starts it. "
-       "App name, and the program name to close.", "map", restart=False, advanced=True,
-       path=("apps",)),
-    _i("apps.nicknames", "Apps", "App nicknames",
-       "Other names you can say for an app. Nickname, and the app it means.", "map",
-       restart=False, path=("apps",)),
-    # --- Games, Spotify, Steam
-    _i("games.aliases", "Games", "Game nicknames",
-       "Nickname, and the installed game's name.", "map", restart=False),
+       "Shows or hides this tile from anywhere, even in a game. Empty turns it off.", "hotkey",
+       words="widget shortcut keyboard keybind"),
+    # --- Music
+    _i("spotify.music_volume", "Spotify", "Music volume controls",
+       "What \"turn the music down\" changes: Spotify's own volume, or the music channel "
+       "in your audio mixer.", "choice", choices=("spotify", "mixer"),
+       labels=("Spotify's own volume", "Mixer music channel"), default="spotify",
+       words="volume louder quieter"),
     _i("spotify.playlists", "Spotify", "Playlist shortcuts",
        "Playlists you own or follow are found by name. Add one here to give it a nickname or "
        "to reach one Spotify hides from apps. Paste the share link or the id.", "map",
-       restart=False),
-    _i("spotify.music_volume", "Spotify", "Music volume controls",
-       "What \"turn the music down\" changes: Spotify's own volume, or the music channel "
-       "in your audio mixer.", "choice", choices=("spotify", "mixer")),
+       restart=False, words="discover weekly nickname"),
+    _i("music.browser", "Browser music", "Show music playing in a browser",
+       "Also show and control music from a browser (like YouTube) on the tile, through Windows' "
+       "media controls.", "bool", words="youtube web"),
+    _i("music.browser_label", "Browser music", "Name for browser music",
+       "What the music card calls browser music. Windows doesn't say which site it is.", "text",
+       advanced=True, words="youtube label"),
+    # --- Apps and games
+    _i("apps.programs", "Apps", "Apps Jarvis may open and close",
+       "Name you say, and the program it starts. Only apps listed here can be opened or closed.",
+       "map", restart=False, path=("apps",), words="programs open close launch whitelist"),
+    _i("apps.nicknames", "Apps", "App nicknames",
+       "Other names you can say for an app. Nickname, and the app it means.", "map",
+       restart=False, path=("apps",), words="alias also mishears"),
+    _i("apps.processes", "Apps", "Program to close",
+       "Only needed when the program that keeps running isn't the one that starts it. "
+       "App name, and the program name to close.", "map", restart=False, advanced=True,
+       path=("apps",), words="process exe quit"),
+    _i("games.aliases", "Games", "Game nicknames",
+       "Nickname, and the installed game's name.", "map", restart=False,
+       words="alias mishears steam"),
     _i("steam.path", "Steam", "Steam folder",
-       "Leave empty and Jarvis finds Steam itself.", "text", optional=True),
+       "Leave empty and Jarvis finds Steam itself.", "text", optional=True, default="",
+       words="games library install path"),
+    _i("pc.sensors_url", "Temperatures", "Temperature source",
+       "Where Jarvis reads CPU and GPU temperatures: a hardware monitor's web server on this PC "
+       "(LibreHardwareMonitor: Options > Remote Web Server).", "text", restart=False,
+       advanced=True, words="gpu cpu temps hardware monitor sensors"),
+    # --- Audio mixer
+    _i("ducking.enabled", "Ducking", "Lower the PC audio while I talk to Jarvis",
+       "Turns PC audio down while you speak and while Jarvis answers, then puts it back exactly.",
+       "bool", restart=False, words="duck quieter game music volume"),
+    _i("ducking.targets", "Ducking", "Channels to lower",
+       "Which mixer channels get turned down.", "list", item_choices=CHANNELS, restart=False,
+       words="duck"),
+    _i("ducking.db", "Ducking", "How much to lower while listening (dB)",
+       "10 is about half as loud.", "float", min=0.0, max=40.0, restart=False,
+       words="duck decibels depth"),
+    _i("ducking.reply_db", "Ducking", "How much to lower while Jarvis answers (dB)",
+       "Smaller, because Jarvis's voice plays through the same channel.", "float",
+       min=0.0, max=40.0, restart=False, words="duck decibels depth"),
+    _i("voicemeeter.mic", "Mixer channels", "Microphone channel",
+       "The mixer input that carries your microphone, written like Strip[0].", "text",
+       words="strip input mic"),
+    _i("voicemeeter.pc_audio", "Mixer channels", "PC audio channel",
+       "The mixer input that carries all computer sound, written like Strip[3].", "text",
+       words="strip input"),
+    _i("voicemeeter.music", "Mixer channels", "Music channel",
+       "The mixer input for music alone, written like Strip[4].", "text",
+       words="strip input"),
+    _i("voicemeeter.speakers", "Mixer channels", "Speakers output",
+       "The mixer output for your speakers, written like Bus[0].", "text",
+       words="bus output"),
+    _i("voicemeeter.headphones", "Mixer channels", "Headphones output",
+       "The mixer output for your headphones, written like Bus[1].", "text",
+       words="bus output headset"),
+    # --- Discord
+    _i("discord.mute_mic_while_listening", "Discord mic", "Mute my mic while Jarvis listens",
+       "Mutes your microphone in the mixer while Jarvis records a command, so friends on a call "
+       "don't hear it. (The wake word itself still gets through.)", "bool", restart=False,
+       words="call friends voice chat"),
+    _i("discord.enabled", "Discord link", "Connect to the Discord app",
+       "Lets Jarvis mute, deafen, join and leave calls, say who's talking and read your Discord "
+       "messages out. Needs a one-time setup first (docs/discord.md, then `jarvis discord login`).",
+       "bool", words="rpc link integration"),
+    _i("discord.read_messages", "Discord link", "Keep my Discord messages for Jarvis",
+       "Keeps the messages Discord pops up (in memory only, never saved) so \"read my Discord\" "
+       "and the briefing can use them.", "bool", restart=False, words="notifications dms"),
+    _i("discord.asks_to_reminders", "Discord link", "Turn invites into reminders",
+       "When a friend asks something like \"wanna game tonight?\", put it on the briefing as a "
+       "reminder.", "bool", restart=False, words="game tonight invite"),
+    _i("discord.watch_servers", "Call alerts", "Servers to watch",
+       "Server names whose voice channels Jarvis keeps an eye on. Discord allows the first 10 "
+       "voice channels found.", "list", words="guilds voice channels"),
+    _i("discord.watch_channels", "Call alerts", "Extra channels to watch",
+       "Voice channel ids (Discord: Settings > Advanced > Developer Mode, then right-click a "
+       "channel > Copy Channel ID).", "list", advanced=True, words="voice channel id"),
+    _i("discord.call_alert", "Call alerts", "Tell me when friends gather in a call",
+       "A quiet note on the tile when enough people are in a watched voice channel you're not in.",
+       "bool", restart=False, words="friends voice channel notify"),
+    _i("discord.call_alert_friends", "Call alerts", "How many people count",
+       "How many people must be in the channel before Jarvis tells you.", "int",
+       min=1, max=50, restart=False, words="friends"),
+    _i("discord.call_alert_cooldown_min", "Call alerts", "Quiet time after an alert (minutes)",
+       "Minutes before Jarvis tells you about the same channel again.", "int", min=1, max=1440,
+       restart=False, advanced=True, words="cooldown"),
     # --- Briefing (v1.6)
     _i("briefing.enabled", "Briefing", "Daily briefing",
        "A short spoken briefing plus a page with more: reminders, weather, your games' news and "
-       "sales, headlines and a recap. Say \"brief me\" any time.", "bool"),
+       "sales, headlines and a recap. Say \"brief me\" any time.", "bool",
+       words="morning news summary"),
     _i("briefing.offer", "Briefing", "Offer it each day",
        "The first time you're at the PC each day, Jarvis says \"Your briefing's ready\" and waits "
-       "for a yes.", "bool", restart=False),
+       "for a yes.", "bool", restart=False, words="morning"),
     _i("briefing.offer_from_hour", "Briefing", "Not before (hour)",
        "Don't offer the briefing before this hour, so a late night doesn't count as the next "
-       "morning. 0 to 23.", "int", min=0, max=23, restart=False, advanced=True),
+       "morning. 0 to 23.", "int", min=0, max=23, restart=False, advanced=True,
+       words="time morning"),
     _i("briefing.hold_in_game", "Briefing", "Wait while I'm in a game",
-       "Hold the offer while a Steam game is running; ask when it closes.", "bool", restart=False),
+       "Hold the offer while a Steam game is running; ask when it closes.", "bool", restart=False,
+       words="gaming"),
     _i("briefing.hold_in_call", "Briefing", "Wait while I'm in a call",
        "Hold the offer while Discord (or another call app) is using the microphone.", "bool",
-       restart=False),
+       restart=False, words="voice chat"),
     _i("briefing.weekly_day", "Briefing", "Weekly recap day",
-       "On this day the briefing is the bigger weekly recap.", "choice",
-       choices=("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "never"),
-       restart=False),
-    _i("briefing.location", "Briefing", "Weather location",
+       "On this day the briefing is the bigger weekly recap.", "choice", choices=DAYS,
+       labels=tuple(d.capitalize() for d in DAYS), restart=False, words="week summary stats"),
+    _i("briefing.location", "Weather", "Weather location",
        "Auto asks Windows where the PC is (Settings > Privacy > Location must allow desktop apps) "
        "and uses the city below if it can't. City always uses the city. Off leaves weather out.",
-       "choice", choices=("auto", "city", "off"), restart=False),
-    _i("briefing.city", "Briefing", "City",
+       "choice", choices=("auto", "city", "off"), labels=("Auto", "My city", "Off"),
+       restart=False, words="forecast gps where"),
+    _i("briefing.city", "Weather", "City",
        "Your town or city, for the weather when Windows location is off.", "text", optional=True,
-       restart=False),
-    _i("briefing.units", "Briefing", "Units",
+       restart=False, words="town forecast"),
+    _i("briefing.units", "Weather", "Units",
        "Auto uses Fahrenheit and a 12-hour clock in the US, Celsius and 24 hours elsewhere.",
-       "choice", choices=("auto", "metric", "imperial"), restart=False),
-    _i("briefing.topics", "Briefing", "News topics",
+       "choice", choices=("auto", "metric", "imperial"), labels=("Auto", "Metric", "Imperial"),
+       restart=False, words="celsius fahrenheit temperature clock"),
+    _i("briefing.topics", "News", "News topics",
        "Extra things to look for in the news, besides what you've asked Jarvis about lately.",
-       "list", restart=False),
-    _i("briefing.news_feeds", "Briefing", "News feeds",
+       "list", restart=False, words="interests headlines"),
+    _i("briefing.news_feeds", "News", "News feeds",
        "RSS feed addresses for the news section (https only).", "list", restart=False,
-       advanced=True),
-    _i("briefing.style", "Briefing", "Page look",
+       advanced=True, words="rss sites headlines"),
+    _i("briefing.style", "Briefing page", "Page look",
        "Redline is the default; cyan swaps the colours; ghost is lighter; banner has a red header.",
-       "choice", choices=("redline", "cyan", "ghost", "banner"), restart=False),
-    _i("briefing.screen", "Briefing", "Open the page on",
+       "choice", choices=("redline", "cyan", "ghost", "banner"),
+       labels=("Redline", "Cyan", "Ghost", "Banner"), restart=False, words="theme colour color"),
+    _i("briefing.screen", "Briefing page", "Open the page on",
        "Second opens it on your other screen (the main one if there's only one).", "choice",
-       choices=("second", "main"), restart=False),
-    # --- General
-    _i("startup.logon", "General", "Start Jarvis when I sign in",
-       "Starts Jarvis automatically when you sign in to Windows.", "bool", restart=False,
-       path=None),
+       choices=("second", "main"), labels=("Second screen", "Main screen"), restart=False,
+       words="monitor display"),
 )
 
 SCHEMA_BY_KEY: dict[str, Item] = {it.key: it for it in SCHEMA}
 assert len(SCHEMA_BY_KEY) == len(SCHEMA), "duplicate schema key"
+
+
+def _code_default(item: Item) -> Any:
+    """The value Jarvis uses when config.toml doesn't set this key (from jarvis/config.py)."""
+    if item.default is not NO_DEFAULT or item.type == "map" or item.path is None:
+        return item.default
+    from . import config as c
+
+    section, _, rest = item.key.partition(".")
+    cls = {f.name: f.type for f in dataclasses.fields(c.Config)}.get(section)
+    dc = getattr(c, cls, None) if isinstance(cls, str) else cls
+    if dc is None or not dataclasses.is_dataclass(dc):
+        return NO_DEFAULT
+    if section == "replies" and rest.startswith("voices."):
+        return ""
+    f = {f.name: f for f in dataclasses.fields(dc)}.get(rest)
+    if f is None:
+        return NO_DEFAULT
+    if f.default is not dataclasses.MISSING:
+        return "" if f.default is None else f.default
+    if f.default_factory is not dataclasses.MISSING:
+        return f.default_factory()
+    return NO_DEFAULT
+
+
+SCHEMA = tuple(dataclasses.replace(it, default=_code_default(it)) for it in SCHEMA)
+SCHEMA_BY_KEY = {it.key: it for it in SCHEMA}
 
 
 # ---------------------------------------------------------------------------
@@ -555,7 +709,13 @@ def get_settings(path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     return {
         "values": {it.key: _read(it, cfg) for it in SCHEMA},
         "schema": [it.describe() for it in SCHEMA],
+        "groups": list(GROUPS),
     }
+
+
+def schema_json() -> dict[str, Any]:
+    """The schema and page order, without anyone's values (safe to keep in the repo)."""
+    return {"groups": list(GROUPS), "schema": [it.describe() for it in SCHEMA]}
 
 
 def list_input_devices() -> list[str]:
@@ -734,6 +894,11 @@ def _validate_whole(path: Path) -> None:
     for target in cfg.ducking.targets:
         if target not in CHANNELS:
             raise RequestError(f"Channels to lower: {target!r} isn't one of {', '.join(CHANNELS)}")
+    if not re.fullmatch(r"https?://[^\s]+", cfg.pc.sensors_url):
+        raise RequestError("Temperature source should be a web address starting with http://")
+    for cid in cfg.discord.watch_channels:
+        if not str(cid).isdigit():
+            raise RequestError(f"Extra channels to watch: {cid!r} should be a channel id (only digits)")
 
 
 _write_lock = threading.Lock()
@@ -954,6 +1119,9 @@ class ConfigWatcher:
 
 def cli(action: str, key: str | None, value: str | None, path: Path | str) -> int:
     try:
+        if action == "schema":  # the tile's mock and tests use this (tile/ui/src/schema.json)
+            print(json.dumps(schema_json(), ensure_ascii=False, indent=1))
+            return 0
         if action == "list":
             data = get_settings(path)
             for it in SCHEMA:

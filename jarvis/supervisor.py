@@ -1,13 +1,15 @@
 """Keeps Jarvis running: starts `jarvis run --no-restart` and starts it again if it dies.
 
 Quitting from the tray menu exits with code 0, which is the only exit that is left alone.
-A crash (any other exit code, including a killed process) is retried after a short wait that
+"Restart Jarvis" (tray menu or the app's settings) exits with RESTART_EXIT and is started
+again straight away. A crash (any other exit code, including a killed process) is retried after a short wait that
 grows if it keeps failing quickly, so a broken install doesn't spin the CPU.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -17,6 +19,13 @@ log = logging.getLogger(__name__)
 
 HEALTHY_AFTER_S = 60.0  # ran this long: the next crash starts the back-off over
 MAX_DELAY_S = 60.0
+RESTART_EXIT = 75  # "please start me again" (a restart asked for, not a crash)
+SUPERVISED_ENV = "JARVIS_SUPERVISED"  # set for the child, so it knows a restart will come back
+
+
+def supervised() -> bool:
+    """True when this process was started by the watchdog, so exiting with RESTART_EXIT restarts it."""
+    return os.environ.get(SUPERVISED_ENV) == "1"
 
 
 def child_command(config_path: str) -> list[str]:
@@ -32,6 +41,7 @@ def supervise(
 ) -> int:
     """Run `command` until it exits with 0. Returns 0 on a clean quit, or 1 if max_restarts ran out."""
     start = start or _start
+    os.environ[SUPERVISED_ENV] = "1"  # inherited by the child
     delay = 2.0
     restarts = 0
     while True:
@@ -41,6 +51,11 @@ def supervise(
             log.info("Jarvis quit normally.")
             return 0
         ran = clock() - began
+        if code == RESTART_EXIT:
+            log.info("Restarting Jarvis, as asked.")
+            delay = 2.0
+            sleep(0.5)
+            continue
         if ran >= HEALTHY_AFTER_S:
             delay = 2.0
         log.warning("Jarvis stopped unexpectedly (exit %s) after %.0f s. Restarting in %.0f s.", code, ran, delay)

@@ -65,7 +65,7 @@ export type BusEvent =
   | (Base & { kind: 'steam' } & SteamInfo)
   | (Base & { kind: 'readout'; cpu_pct: number | null; gpu_c: number | null })
   | (Base & { kind: 'level'; bands: number[] })
-  | (Base & { kind: 'settings'; values: Record<string, unknown> })
+  | (Base & { kind: 'settings'; values: Record<string, unknown>; pending_restart?: string[] })
   /** Meant for the shell (show, hide, toggle, layout); `step` (dir -1 or 1) is done by the tile page. */
   | (Base & { kind: 'tile'; action: string; layout?: Layout; dir?: number });
 
@@ -93,13 +93,32 @@ export interface HistoryPage { items: HistoryItem[]; more: boolean }
 export type SettingType = 'bool' | 'int' | 'float' | 'choice' | 'text' | 'list' | 'map' | 'hotkey' | 'device';
 export interface SettingItem {
   key: string;
+  /** The page it's on (the list on the left). Older Jarvis versions leave it out: section is used. */
+  group?: string;
   section: string;
   label: string;
   help: string;
   type: SettingType;
   choices?: Array<string | { value: string; label: string }>;
+  /** list: the only entries allowed (shown as toggles). */
+  item_choices?: string[];
   min?: number;
   max?: number;
   restart?: boolean;
+  optional?: boolean;
+  /** Hidden until "Show advanced" is on; search always finds it. */
+  advanced?: boolean;
+  /** Extra words that find it in search ("mic", "timeout"...). */
+  keywords?: string[];
+  /** What Reset puts back. Absent: no Reset (your own lists). */
+  default?: unknown;
 }
-export interface SettingsPayload { values: Record<string, unknown>; schema: SettingItem[] }
+export interface SettingsPayload {
+  values: Record<string, unknown>;
+  schema: SettingItem[];
+  groups?: string[];
+  /** Saved settings that wait for a restart (this run of Jarvis). */
+  pending_restart?: string[];
+  /** True when Jarvis can restart itself (started by `jarvis run`). */
+  can_restart?: boolean;
+}
