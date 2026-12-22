@@ -247,9 +247,13 @@ class DiscordConfig:
     # Channel ids to watch as well (Discord: Settings > Advanced > Developer Mode, right-click a channel).
     watch_channels: list[str] = field(default_factory=list)
     watch_limit: int = 40
+    # Who counts as a friend for the call alert: Discord names or user ids. Discord doesn't let an app
+    # like this read your friends list, so say "add everyone in <call> as friends" while they're in it
+    # (saved in state/discord-friends.json), or list them here. With nobody listed, everyone counts.
+    friends: list[str] = field(default_factory=list)
     # Tell me (quietly, on the tile) when this many people are in a watched voice channel I'm not in.
     call_alert: bool = True
-    call_alert_friends: int = 3
+    call_alert_friends: int = 1
     call_alert_cooldown_min: int = 30
     # Keep the messages Discord pops up (in memory only) so "read my Discord" and the briefing can use them.
     read_messages: bool = True

@@ -1324,11 +1324,27 @@
    "default": []
   },
   {
+   "key": "discord.friends",
+   "group": "Discord",
+   "section": "Call alerts",
+   "label": "My Discord friends",
+   "help": "Discord names or ids that count as friends for the call alert. Discord won't let this app read your friends list, so you can also say \"add everyone in <call> as friends\" while they're in a call. With nobody listed, everyone counts.",
+   "type": "list",
+   "restart": true,
+   "keywords": [
+    "friends",
+    "list",
+    "people",
+    "names"
+   ],
+   "default": []
+  },
+  {
    "key": "discord.call_alert",
    "group": "Discord",
    "section": "Call alerts",
-   "label": "Tell me when friends gather in a call",
-   "help": "A quiet note on the tile when enough people are in a watched voice channel you're not in.",
+   "label": "Tell me when friends join a call",
+   "help": "A quiet note on the tile when enough friends are in a watched voice channel you're not in. It names who is there, friends first.",
    "type": "bool",
    "restart": false,
    "keywords": [
@@ -1343,8 +1359,8 @@
    "key": "discord.call_alert_friends",
    "group": "Discord",
    "section": "Call alerts",
-   "label": "How many people count",
-   "help": "How many people must be in the channel before Jarvis tells you.",
+   "label": "How many friends count",
+   "help": "How many friends must be in the channel before Jarvis tells you (1 = any friend).",
    "type": "int",
    "restart": false,
    "min": 1,
@@ -1352,7 +1368,7 @@
    "keywords": [
     "friends"
    ],
-   "default": 3
+   "default": 1
   },
   {
    "key": "discord.call_alert_cooldown_min",

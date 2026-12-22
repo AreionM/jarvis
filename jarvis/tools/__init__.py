@@ -645,11 +645,14 @@ class Toolbox:
                     "microphone and headset in Discord (not the Voicemeeter mic); leave: leave the voice call; "
                     "join: join a watched voice channel by name; who: who is in the call (or the watched calls); "
                     "messages: read out the latest Discord messages; friend_volume: set one person's volume in "
-                    "percent (0 to 200, 100 is normal) by name.",
+                    "percent (0 to 200, 100 is normal) by name. friend_add: add a person seen in a call, "
+                    "or everyone in a named call, to the Discord friends list the call alert counts (name = person or "
+                    "call); friend_remove: take one off; friends: say who is on the list.",
                     "input_schema": _schema(
                         {
                             "action": {"type": "string", "enum": ["mute", "unmute", "deafen", "undeafen", "leave",
-                                                                  "join", "who", "messages", "friend_volume"]},
+                                                                  "join", "who", "messages", "friend_volume",
+                                                                  "friend_add", "friend_remove", "friends"]},
                             "name": {"type": "string", "description": "channel name (join) or person (friend_volume)"},
                             "amount": {"type": "number", "description": "percent, for friend_volume"},
                         }

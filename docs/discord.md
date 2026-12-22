@@ -73,8 +73,25 @@ These are the unknowns. `jarvis discord watch` shows most of them (`voice_events
 | "mute / unmute me on Discord", "deafen myself" | Discord's own mute and deafen (not the Voicemeeter mic) |
 | "join Squad" | Joins a watched voice channel by name |
 | "turn Alex up to 150 on Discord" | One person's volume, 0 to 200 percent |
+| "add everyone in Book as Discord friends" | Adds the people in that call to the friends list for the call alert |
 
-A message that looks like an invite ("wanna game tonight?") also gets a quiet notice on the tile, an
-undated reminder ("Answer Sam on Discord: ...") and a line in the briefing. The call alert is a
-quiet tile notice (never spoken) when three or more people are in a watched call you aren't in, at
-most once per 30 minutes per channel. Change the numbers under `[discord]`.
+A message that looks like an invite ("wanna game tonight?") also gets a quiet tile notice, an
+undated reminder ("Answer Sam on Discord: ...") and a line in the briefing.
+
+## The call alert and your friends list
+
+When a friend is in a watched call you aren't in, you get one quiet note on the tile (never spoken):
+"1 friend in Book: Sam, plus 2 others: ...". It names who is there, friends first. If more friends
+join the same call the note is updated (at most every 30 seconds) instead of a new alert, and a
+call you leave and come back to stays quiet for `call_alert_cooldown_min` (30). A call that is
+already running when Jarvis starts doesn't alert. `call_alert_friends` (default 1) is how many
+friends it takes.
+
+**Discord does not let an app like this read your friends list** (the `relationships.read` scope
+needs Discord's approval), so Jarvis keeps its own list:
+- say "add everyone in Book as my Discord friends" while they are in that call (or "add Sam as a
+  friend"). It is saved on this PC in `state/discord-friends.json`; "remove Sam from my friends" and
+  "who are my Discord friends" work too;
+- or list names or ids under `friends` in `[discord]` (also in the app's settings).
+
+With nobody on the list, everyone in a watched call counts. No new sign-in is needed.
