@@ -12,6 +12,8 @@ export const pickSource = (source: 'auto' | 'spotify' | 'youtube') => request('m
 export const setLayout = (layout: Layout) => command('set_layout', { layout });
 /** Open today's briefing page without reading it out. Answers what went wrong when it can't. */
 export const openBriefing = () => request<{ ok?: boolean; message?: string }>('open_briefing');
+/** Cut Jarvis off while it speaks. */
+export const stopTalking = () => request<{ stopped?: boolean }>('stop_talking');
 export const openConsole = (tab?: string) => command('open_console', tab ? { tab } : {});
 // ---- sizes: the forms in order, and the one-step moves between them ----
 export const FORM_LADDER: Layout[] = ['mini_pill', 'pill', 'compact', 'full'];

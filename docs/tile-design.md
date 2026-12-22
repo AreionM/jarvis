@@ -309,9 +309,9 @@ testing.
 
 ## Changes since v1.3 (kept in step with the mockup canvas)
 
-The mockup canvas has a page "v1.4 and next" with eight boards: the music card that follows Spotify
+The mockup canvas has a page "v1.4 and next" with nine boards: the music card that follows Spotify
 or the browser, side docking, v1.4 on the tile, follow-up listening, v1.6 briefings on the tile, the
-console settings revamp, Discord call alerts, and the briefing button. Each item there is tagged built, in review or
+console settings revamp, Discord call alerts, the briefing button, and the stop button. Each item there is tagged built, in review or
 planned. Every change that touches the tile updates the canvas and this section.
 
 - **Side docking (built, PR 48; made slim in PR 62).** Layouts `side_left` and `side_right`. After
@@ -436,6 +436,13 @@ planned. Every change that touches the tile updates the canvas and this section.
   If the page can't open, the button flashes red for 4 s and its tooltip gives the reason. Only on
   the full tile: the smaller sizes keep "open my briefing" by voice. On a narrow full tile the
   header tightens, and under 380 px the GPU readout gives way so the buttons stay whole.
+- **Stop button while Jarvis speaks (built).** A red-outlined STOP chip with a filled square, shown
+  only in the speaking state; a click cuts the reply off (tile request `stop_talking`, answers
+  {stopped}) and hides the chip until the next reply. Full tile: right of the big SPEAKING word (on a
+  full tile under 420 px wide it moves up beside JARVIS // STATUS, in place of the SYS tag). Compact:
+  before the size buttons. Side strip: a full-width chip under the word. Banner and pill: a square
+  icon button (top-right of the banner's status cell; before the pill's size buttons). Mini pill: none
+  (too small); use voice or the hotkey there.
 
 ## Build plan after Aaron picks a look
 

@@ -187,6 +187,23 @@ function briefingButton() {
   };
 }
 
+/** A STOP chip that shows only while Jarvis speaks; a click cuts the reply off (request `stop_talking`).
+ * It hides at once on click, and comes back only with the next spoken reply. */
+function stopButton(extra = '') {
+  let speaking = false; let clicked = false;
+  const el = h('button', { class: `stopb ${extra}`.trim(), attrs: { type: 'button', 'aria-label': 'Stop talking', title: 'Stop talking' },
+    on: { click: () => { clicked = true; el.hidden = true; void A.stopTalking().catch(() => undefined); } } }, icon('stop', 10), h('span', { text: 'STOP' }));
+  el.hidden = true;
+  return {
+    el,
+    update(s: AppState) {
+      const now = viewState(s) === 'speaking';
+      if (!now) clicked = false;
+      if (now !== speaking || el.hidden !== (!now || clicked)) { speaking = now; el.hidden = !now || clicked; }
+    },
+  };
+}
+
 function viewStateOf(s: AppState) { return viewState(s); }
 
 // ---------- layouts ----------
@@ -200,7 +217,8 @@ const mkFull: Mk = (app) => {
   const word = h('div', { class: 'word' }); const line = h('div', { class: 'sline' });
   const turnTag = h('div', { text: 'SYS.01' }); const fu = drainBar();
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
-  const status = h('div', { class: 'status dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'top' }, h('div', { class: 'sp', text: 'JARVIS // STATUS' }), turnTag), word, line, vizEl, fu.el);
+  const stop = stopButton();
+  const status = h('div', { class: 'status dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'top' }, h('div', { class: 'sp', text: 'JARVIS // STATUS' }), turnTag), stop.el, word, line, vizEl, fu.el);
   const viz = new Viz(vizEl, 40);
 
   const wait = h('div', { class: 'k' });
@@ -238,6 +256,7 @@ const mkFull: Mk = (app) => {
       const v = viewStateOf(s);
       const t = statusText(s);
       setText(word, t.word); setText(line, t.line);
+      stop.update(s);
       setText(turnTag, turnText(s) || 'SYS.01'); turnTag.classList.toggle('fu-tag', !!turnText(s)); fu.update(s);
       const c = readoutCells(s);
       link.set(c.link[0], c.link[1]); cpu.set(c.cpu[0], c.cpu[1]); gpu.set(c.gpu[0], c.gpu[1]);
@@ -276,7 +295,8 @@ const mkFull: Mk = (app) => {
 
 const mkCompact: Mk = (app) => {
   const word = h('div', { class: 'word' }); const line = h('div', { class: 'sline' });
-  const top = h('div', { class: 'c-top dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'grow' }, word, line), ...sizeBtns('compact', 'down', 'up'));
+  const stop = stopButton();
+  const top = h('div', { class: 'c-top dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'grow' }, word, line), stop.el, ...sizeBtns('compact', 'down', 'up'));
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
   const viz = new Viz(vizEl, 28);
   const a = art('s44', app.bridge.mock);
@@ -286,7 +306,7 @@ const mkCompact: Mk = (app) => {
   return {
     el, viz,
     update(s) {
-      const x = statusText(s); setText(word, x.word); setText(line, x.line);
+      stop.update(s); const x = statusText(s); setText(word, x.word); setText(line, x.line);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
       fu.update(s); stampSource(el, s); setText(srcWord, s.now ? (s.now.source_label || 'SPOTIFY') : '');
@@ -302,7 +322,8 @@ const mkCompact: Mk = (app) => {
 
 const mkBanner: Mk = (app) => {
   const word = h('div', { class: 'word' }); const line = h('div', { class: 'sline' });
-  const status = h('div', { class: 'b-cell b-status dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'kicker', text: 'JARVIS // STATUS' }), word, line);
+  const stop = stopButton('icon');
+  const status = h('div', { class: 'b-cell b-status dragzone', attrs: { 'data-drag': '' } }, h('div', { class: 'kicker', text: 'JARVIS // STATUS' }), stop.el, word, line);
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
   const viz = new Viz(vizEl, 28);
   const a = art('s64', app.bridge.mock);
@@ -318,7 +339,7 @@ const mkBanner: Mk = (app) => {
   return {
     el, viz,
     update(s) {
-      const x = statusText(s); setText(word, x.word); setText(line, x.line);
+      stop.update(s); const x = statusText(s); setText(word, x.word); setText(line, x.line);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
       fu.update(s); stampSource(el, s); srcBtn.set(s, m.has ? ` ${m.cur}` : '');
@@ -340,7 +361,8 @@ const mkBanner: Mk = (app) => {
 // its controls, the game, and the CPU / GPU readout, stacked.
 const mkSide: Mk = (app) => {
   const word = h('div', { class: 'word' });
-  const status = h('div', { class: 's-cell s-status dragzone', attrs: { 'data-drag': '' } }, word);
+  const stop = stopButton('wide');
+  const status = h('div', { class: 's-cell s-status dragzone', attrs: { 'data-drag': '' } }, word, stop.el);
   const vizEl = h('div', { class: 'viz', attrs: { 'aria-hidden': 'true' } });
   const viz = new Viz(vizEl, 12);
   const a = art('s64', app.bridge.mock);
@@ -360,6 +382,7 @@ const mkSide: Mk = (app) => {
   return {
     el, viz,
     update(s) {
+      stop.update(s);
       const x = statusText(s); setText(word, viewState(s) === 'followup' ? 'Follow-up' : x.word);
       const m = songModel(s, nowMs());
       a.update(m.url, m.has);
@@ -380,10 +403,12 @@ const mkSide: Mk = (app) => {
 
 const mkPill: Mk = () => {
   const word = h('div', { class: 'pword' }); const song = h('div', { class: 'pill-song' }); const fu = drainBar('edge');
-  const el = h('div', { class: 'tile layout-pill dragzone', attrs: { 'data-drag': '' } }, word, song, ...sizeBtns('pill', 'down', 'up'), fu.el);
+  const stop = stopButton('icon');
+  const el = h('div', { class: 'tile layout-pill dragzone', attrs: { 'data-drag': '' } }, word, song, stop.el, ...sizeBtns('pill', 'down', 'up'), fu.el);
   return {
     el,
     update(s) {
+      stop.update(s);
       setText(word, wordFor(s));
       const n = s.now;
       stampSource(el, s); fu.update(s);
