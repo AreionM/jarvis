@@ -180,6 +180,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="build: make today's issue now; open: show the page; say: read it out; sample: the page with made-up data")
     p.add_argument("--weekly", action="store_true", help="the weekly recap instead of the daily one")
     p.add_argument("--style", choices=["redline", "cyan", "ghost", "banner"], help="sample: try another look")
+    p = sub.add_parser("discord", help="the Discord link: sign in once, or check what it can see (docs/discord.md)")
+    p.add_argument("action", choices=["login", "status", "watch"],
+                   help="login: allow Jarvis in the Discord app (once); status: setup and what was seen; "
+                   "watch: listen for 60 s and print what Discord reports (names only, no message text)")
     from .tools.cli import add_parser as add_tool_parser
 
     add_tool_parser(sub)
@@ -196,6 +200,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import tilesettings
 
         return tilesettings.cli(args.action, args.key, args.value, args.config)
+
+    if args.command == "discord":
+        from .discordcli import run as discord_cli
+
+        return discord_cli(load_config(args.config), args.action)
 
     if args.command == "briefing":
         from .briefing.cli import run as briefing_cli

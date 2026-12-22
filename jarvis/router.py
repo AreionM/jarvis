@@ -283,6 +283,24 @@ def _briefing_weekly(m):
     return Call("briefing", {"action": "weekly"})
 
 
+_CALL = r"(?:the |this |my )?(?:discord |voice )?(?:call|chat|voice chat|vc|voice channel)"
+
+
+@rule(rf"leave {_CALL}", rf"(?:hang up|disconnect from) {_CALL}", r"leave discord")
+def _discord_leave(m):
+    return Call("discord", {"action": "leave"})
+
+
+@rule(r"(?:who(?:'s| is)|who else is) (?:in|on) (?:the |this |my )?(?:discord |voice )?(?:call|chat|voice chat|vc|voice channel|discord)")
+def _discord_who(m):
+    return Call("discord", {"action": "who"})
+
+
+@rule(r"(?:read|check) (?:me )?(?:my |the )?(?:new )?discord (?:messages|notifications)", r"any (?:new )?discord messages")
+def _discord_messages(m):
+    return Call("discord", {"action": "messages"})
+
+
 @rule(r"(?:what are |list |read |show )?(?:my |the )?reminders",
       r"(?:do i have |have i got )?any reminders(?: today)?", r"what do i (?:need|have) to (?:do|remember)(?: today)?")
 def _reminders_list(m):

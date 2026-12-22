@@ -23,11 +23,14 @@ OPTIONAL = {
     "elevenlabs_api_key": "ElevenLabs API key (optional, for the ElevenLabs voice)",
     "cartesia_api_key": "Cartesia API key (optional, for the Cartesia voice)",
     "todoist_api_token": "Todoist API token (optional, for 'feature idea' by voice)",
+    "discord_client_id": "Discord app Application ID (optional, for the Discord link)",
+    "discord_client_secret": "Discord app Client Secret (optional, for the Discord link)",
 }
 
 # Written by Jarvis itself (not asked for by `jarvis keys`).
 INTERNAL = {
     "spotify_refresh_token": "Spotify sign-in, saved by `jarvis tool spotify login`",
+    "discord_refresh_token": "Discord sign-in, saved by `jarvis discord login`",
 }
 
 

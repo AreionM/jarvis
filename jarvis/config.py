@@ -228,6 +228,30 @@ class BriefingConfig:
 @dataclass
 class DiscordConfig:
     mute_mic_while_listening: bool = False
+    # The deeper link (v1.7) talks to the Discord app on this PC through its local connection, using
+    # a Discord app you register yourself (docs/discord.md). Off until that is set up.
+    enabled: bool = False
+    # Servers (by name) whose voice channels Jarvis keeps an eye on. Discord limits an app that isn't
+    # approved to 10 channels, so the first 10 voice channels found are used.
+    watch_servers: list[str] = field(default_factory=list)
+    # Channel ids to watch as well (Discord: Settings > Advanced > Developer Mode, right-click a channel).
+    watch_channels: list[str] = field(default_factory=list)
+    # Tell me (quietly, on the tile) when this many people are in a watched voice channel I'm not in.
+    call_alert: bool = True
+    call_alert_friends: int = 3
+    call_alert_cooldown_min: int = 30
+    # Keep the messages Discord pops up (in memory only) so "read my Discord" and the briefing can use them.
+    read_messages: bool = True
+    # Turn "wanna game tonight?" style messages into a reminder on the briefing.
+    asks_to_reminders: bool = True
+    # Where Discord sends you back after you allow Jarvis. Add the same address under OAuth2 > Redirects.
+    redirect_uri: str = "http://127.0.0.1"
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.call_alert_friends <= 50:
+            raise ValueError("discord.call_alert_friends should be 1 to 50")
+        if not 1 <= self.call_alert_cooldown_min <= 1440:
+            raise ValueError("discord.call_alert_cooldown_min should be 1 to 1440 minutes")
 
 
 @dataclass

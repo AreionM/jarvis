@@ -45,6 +45,7 @@ class Sources:
     steam: Any = None  # tools.steam.Steam
     reminders: Reminders | None = None
     stats: Stats | None = None
+    discord: Any = None  # discordlink.DiscordLink (None when the link is off)
     log_dir: Path = LOG_DIR
     http: httpx.Client | None = None
     # Each section's builder, replaceable in tests: name -> fn(now) -> section or None.
@@ -122,8 +123,9 @@ def _build(cfg: BriefingConfig, src: Sources, now: datetime, kind: str, weekly: 
         "weather": lambda t: weather.section(cfg, t, client) if cfg.location != "off" else None,
         "games": steam_part,
         "news": lambda t: news_mod.section(cfg, client, t, src.log_dir / "commands.jsonl", days=7 if weekly else 2),
+        "discord": lambda t: src.discord.briefing_section(t) if src.discord is not None else None,
     }
-    pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="briefing")
+    pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="briefing")
     futures = {name: pool.submit(run, name, fn) for name, fn in jobs.items()}
     done, _ = wait(futures.values(), timeout=DEADLINE_S)
     parts: dict[str, Any] = {}
@@ -151,7 +153,7 @@ def _build(cfg: BriefingConfig, src: Sources, now: datetime, kind: str, weekly: 
         "weather": parts["weather"],
         "reminders": run("reminders", lambda t: _reminders(src.reminders, t, clock24)),
         "games": parts["games"], "news": parts["news"],
-        "discord": {"connected": False},
+        "discord": parts["discord"] or {"connected": False},
         "recap": rec, "errors": errors,
     }
     issue["lead"] = lead_story(issue)
@@ -252,6 +254,11 @@ def spoken(issue: dict[str, Any], now: datetime) -> str:
     elif rem.get("upcoming"):
         r = rem["upcoming"][0]
         parts.append(f"Nothing due today. Next up: {r['text']}.")
+    asks = (issue.get("discord") or {}).get("asks") or []
+    if asks:
+        n = len({a["who"] for a in asks})
+        parts.append(f"{asks[0]['who']} asked about playing on Discord." if n == 1
+                     else f"{count(n).capitalize()} friends asked about playing on Discord.")
     w = issue.get("weather")
     if w:
         text = weather.spoken(w)
