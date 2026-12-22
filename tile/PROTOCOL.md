@@ -28,12 +28,12 @@ Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
   - `steam`: `game` (name or null), `app_id`, `started_at` (ISO), `download` (`{name, pct}` for a Steam download in progress, pct null until it starts; or null).
   - `readout`: `cpu_pct`, `gpu_c` (null if unknown) — sent by Jarvis every 2 s while the tile wants it.
   - `level`: `bands` (12 floats 0..1), 12.5 per second, only while wanted. Not kept in the backlog.
-  - `settings`: `values` (full settings object, see section 3) after any change.
+  - `settings`: `values` (full settings object, see section 3) after any change, and `pending_restart` (keys saved this run that wait for a restart).
 - Requests (`{"type":"request","id":n,"name":...,"args":{...}}` -> `response`):
   `ping`, `mute_listening` {on}, `talk_now`, `media` {action: play|pause|next|previous},
   `typed_command` {text}, `confirm_answer` {yes: bool}, `history` {before?, limit?},
   `want_levels` {on}, `want_now_playing` {on}, `want_readout` {on},
-  `get_settings`, `set_setting` {key, value}.
+  `get_settings`, `set_setting` {key, value}, `restart_jarvis` (see section 3).
 
 ## 2. Shell <-> UI (inside the app)
 
@@ -51,10 +51,19 @@ Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
 
 ## 3. Settings
 
-`get_settings` returns `{"values": {...}, "schema": [...]}` where each schema
-item is `{key, section, label, help, type: bool|int|float|choice|text|list|map|hotkey|device, choices?, min?, max?, restart?: bool}`.
+`get_settings` returns `{"values": {...}, "schema": [...], "groups": [...], "pending_restart": [...], "can_restart": bool}` where each schema
+item is `{key, group, section, label, help, type: bool|int|float|choice|text|list|map|hotkey|device, choices?, item_choices?, min?, max?, restart: bool, optional?, advanced?, keywords?, default?}`.
 `set_setting` validates with the typed config and answers `{"ok": true, "restart": bool}` or a plain-words error.
 Keys and tokens are never part of either.
+
+Settings page (2026-12-22, `ui/src/settingsview.ts`):
+- `group` is the page (the list on the left), `groups` their order; the UI puts its own "Tile" page (shell settings) after General. `section` is a heading inside a page.
+- `choices` may be plain strings or `{value, label}`. For `audio.input_device` Jarvis fills `choices` with the microphones Windows reports (`""` = the computer's default).
+- `keywords` are extra words search matches ("mic", "timeout"); search also matches label, section, page, choice names, help and the key, every typed word must match, and the best matches come first.
+- `default` is what Reset puts back (absent for your own lists such as apps, and for mixer channels). A value that differs from it marks the setting as changed (the "Changed" filter, the gold mark, the dot on the page).
+- `advanced` settings are hidden until "Show advanced" (remembered per PC) unless changed; search always finds them.
+- `restart_jarvis` works only under the watchdog (`jarvis run`): Jarvis quits with exit code 75 and the watchdog starts it again at once. `can_restart` says whether it is available; otherwise the page says to quit from the tray and start again.
+- `src/schema.json` is the schema as `jarvis settings schema` prints it, used by the mock and the UI tests; a Python test fails when it is out of date.
 
 ## 4. Product decisions (Aaron, 2026-12-18)
 
@@ -82,3 +91,12 @@ Additions agreed after the first build, binding from now on:
 - Levels (v1.3.1, `jarvis/levels.py`): while the tile wants them, Jarvis sends `level` bands from the microphone while you give a command (one per 80 ms mic frame) and from its own voice while it answers (`LevelFeed` follows the playback clock, so bars move with the words; it sends all zeros when the reply ends). 12 log-spaced bands, 80 Hz to 8 kHz, -60 to -12 dB mapped to 0..1.
 - GPU temperature in `readout.gpu_c` comes from LibreHardwareMonitor or HWiNFO (see `jarvis/tools/pc.py`); null when neither runs.
 - Briefings (v1.6): the daily offer sends `state` `confirm` with `prompt` "Your briefing's ready. Want to hear it?" and the usual sticky `notice` `id: "confirm"`; a `confirm_answer` from the tile answers it like any confirmation. In quiet mode, and after a "no", a non-sticky `notice` `id: "briefing"` (level `quiet`, title "Briefing ready" or "Briefing"). A reminder coming due sends a `notice` `cmd-<n>`, level `quiet`, title "Reminder". The briefing page itself is not drawn by the tile (`docs/briefing.md`).
+
+### Briefing window (v1.6 follow-up, 2026-12-22)
+
+- A tile that can show pages announces it in its hello: `{"type":"hello","token":"...","can":["open_page"]}`. Older tiles send no `can` and are never asked.
+- Jarvis then sends the `tile` event `{"action":"open_page","url":"http://127.0.0.1:<port>/<token>/","screen":"second"|"main","title":"Jarvis briefing"}` instead of starting a browser (Edge isn't on every PC, and Opera ignores `--app`).
+- The shell opens (or, if already open, navigates, shows and focuses) one WebView2 window labelled `briefing`: normal frame, no address bar, title from `title`, only that `url`: parse it and require scheme `http`, host exactly `127.0.0.1`, an explicit port and no user info (`http://127.0.0.1:1@evil.example/` must be refused); apply the same check to every navigation and redirect in that window and open nothing else (new-window requests denied), no Tauri IPC or capabilities for that window.
+- Placement, in the shell's own (physical) monitor list: `second` = a non-primary monitor, preferring a portrait one, else the largest; none = the primary. Full work-area height; on a landscape monitor the width is `min(w, max(720, h * 0.5625))`, at the monitor's left edge.
+- The page calls `window.close()` on Esc; the shell should close the briefing window then.
+- There is no answer to `open_page`: Jarvis assumes the window opened. A shell that can't open it should log why.

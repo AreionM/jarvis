@@ -25,6 +25,8 @@ export interface AppState {
   settingsValues: Record<string, unknown>;
   /** Bumped when a `settings` event arrives, so the settings view knows to refresh. */
   settingsRev: number;
+  /** Saved settings waiting for a restart, as Jarvis last said (null until it says). */
+  pendingRestart: string[] | null;
   /** Last confirm prompt time, for the "waiting N s" counter. */
   confirmAt: number | null;
   /** An open follow-up window: when it opened (page clock), how long it lasts, and which turn of how many. */
@@ -52,6 +54,7 @@ export function initialState(): AppState {
     paused: false,
     settingsValues: {},
     settingsRev: 0,
+    pendingRestart: null,
     confirmAt: null,
     followup: null,
   };
@@ -155,7 +158,7 @@ function reduceBus(s: AppState, m: BusMessage, now: number): AppState {
     case 'readout':
       return s.cpu === m.cpu_pct && s.gpu === m.gpu_c ? s : { ...s, cpu: m.cpu_pct, gpu: m.gpu_c };
     case 'settings':
-      return { ...s, settingsValues: m.values, settingsRev: s.settingsRev + 1 };
+      return { ...s, settingsValues: m.values, settingsRev: s.settingsRev + 1, pendingRestart: m.pending_restart ?? s.pendingRestart };
     case 'level':
       return s;
     // Kinds meant for the shell (`tile`: show, hide, toggle, layout) and any a newer Jarvis adds. Returning

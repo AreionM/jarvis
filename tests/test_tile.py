@@ -298,3 +298,39 @@ def test_tile_tool_waits_for_a_starting_tile(link, monkeypatch):
     link._control_when_up("compact", timeout_s=1, settle_s=0)
     assert sent == [("tile", {"action": "layout", "layout": "compact"})]
     link.proc = None
+
+
+def test_restart_needs_a_watchdog_and_pending_settings_are_listed(link):
+    data = call(link, "get_settings")
+    assert data["can_restart"] is False and data["pending_restart"] == []
+    with pytest.raises(RequestError):
+        call(link, "restart_jarvis")
+    call(link, "set_setting", {"key": "stt.model", "value": "base.en"})
+    call(link, "set_setting", {"key": "ducking.db", "value": 20.0})  # applies now
+    assert call(link, "get_settings")["pending_restart"] == ["stt.model"]
+    call(link, "set_setting", {"key": "stt.model", "value": "small.en"})  # put back
+    assert call(link, "get_settings")["pending_restart"] == []
+    call(link, "set_setting", {"key": "stt.model", "value": "base.en"})
+    done = []
+    link.restart = lambda: done.append(True)
+    assert call(link, "get_settings")["can_restart"] is True
+    assert call(link, "restart_jarvis") == {"ok": True}
+    import time
+    time.sleep(0.5)
+    assert done == [True]
+
+
+def test_temperature_source_applies_live(link):
+    call(link, "set_setting", {"key": "pc.sensors_url", "value": "http://127.0.0.1:9000/data.json"})
+    assert link.cfg.pc.sensors_url == "http://127.0.0.1:9000/data.json"
+
+
+def test_microphone_choices_come_from_the_pc(link, monkeypatch):
+    from jarvis import tilesettings
+    call(link, "set_setting", {"key": "audio.input_device", "value": "usb microphone"})  # part of a name
+    monkeypatch.setattr(tilesettings, "list_input_devices", lambda: ["USB Microphone (2- USB Audio)", "Headset Mic"])
+    item = next(d for d in call(link, "get_settings")["schema"] if d["key"] == "audio.input_device")
+    assert [c["value"] for c in item["choices"]] == ["", "USB Microphone (2- USB Audio)", "Headset Mic"]
+    monkeypatch.setattr(tilesettings, "list_input_devices", lambda: ["Headset Mic"])
+    item = next(d for d in call(link, "get_settings")["schema"] if d["key"] == "audio.input_device")
+    assert item["choices"][-1]["label"].endswith("(not found now)")

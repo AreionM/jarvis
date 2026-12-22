@@ -1,0 +1,1643 @@
+{
+ "groups": [
+  "General",
+  "Wake word",
+  "Listening",
+  "Speech recognition",
+  "Voice",
+  "Hotkeys",
+  "Music",
+  "Apps and games",
+  "Audio mixer",
+  "Discord",
+  "Briefing"
+ ],
+ "schema": [
+  {
+   "key": "startup.logon",
+   "group": "General",
+   "section": "Startup",
+   "label": "Start Jarvis when I sign in",
+   "help": "Starts Jarvis automatically when you sign in to Windows.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "logon",
+    "boot",
+    "autostart",
+    "windows",
+    "login",
+    "launch"
+   ]
+  },
+  {
+   "key": "tile.enabled",
+   "group": "General",
+   "section": "Startup",
+   "label": "Open the tile when Jarvis starts",
+   "help": "Off means Jarvis runs with only the tray icon.",
+   "type": "bool",
+   "restart": true,
+   "keywords": [
+    "widget",
+    "window",
+    "tray",
+    "show"
+   ],
+   "default": true
+  },
+  {
+   "key": "tile.log",
+   "group": "General",
+   "section": "For testing",
+   "label": "Record the tile's messages",
+   "help": "Writes every message between Jarvis and the tile to logs/tile.jsonl, for finding problems. Leave it off normally.",
+   "type": "bool",
+   "restart": true,
+   "advanced": true,
+   "keywords": [
+    "debug",
+    "log",
+    "troubleshoot"
+   ],
+   "default": false
+  },
+  {
+   "key": "wake.threshold",
+   "group": "Wake word",
+   "section": "Wake word",
+   "label": "Wake sensitivity",
+   "help": "How sure Jarvis must be before it wakes. Lower hears you more easily but may wake by itself; higher wakes less often but may miss you.",
+   "type": "float",
+   "restart": true,
+   "min": 0.1,
+   "max": 0.9,
+   "keywords": [
+    "threshold",
+    "hotword",
+    "false",
+    "wakes",
+    "trigger",
+    "misses",
+    "sensitive"
+   ],
+   "default": 0.5
+  },
+  {
+   "key": "wake.bare_jarvis",
+   "group": "Wake word",
+   "section": "Wake word",
+   "label": "Wake on just \"Jarvis\"",
+   "help": "Also wake when you say plain \"Jarvis\" without \"hey\". Turn it off if Jarvis wakes too often.",
+   "type": "bool",
+   "restart": true,
+   "keywords": [
+    "hey",
+    "hotword",
+    "plain"
+   ],
+   "default": false
+  },
+  {
+   "key": "wake.bare_threshold",
+   "group": "Wake word",
+   "section": "Wake word",
+   "label": "Sensitivity for just \"Jarvis\"",
+   "help": "Same idea as wake sensitivity, for the plain \"Jarvis\" wake. Lower hears you more easily.",
+   "type": "float",
+   "restart": true,
+   "min": 0.1,
+   "max": 0.9,
+   "advanced": true,
+   "keywords": [
+    "threshold",
+    "hotword"
+   ],
+   "default": 0.5
+  },
+  {
+   "key": "wake.chime",
+   "group": "Wake word",
+   "section": "Wake word",
+   "label": "Chime when it hears the wake word",
+   "help": "Play a short sound when Jarvis wakes, so you know it is listening.",
+   "type": "bool",
+   "restart": true,
+   "keywords": [
+    "sound",
+    "beep",
+    "ding"
+   ],
+   "default": true
+  },
+  {
+   "key": "wake.cooldown_s",
+   "group": "Wake word",
+   "section": "Wake word",
+   "label": "Pause after a command (seconds)",
+   "help": "Seconds to ignore the wake word after a command, so one \"hey Jarvis\" can't count twice.",
+   "type": "float",
+   "restart": true,
+   "min": 0.0,
+   "max": 10.0,
+   "keywords": [
+    "cooldown",
+    "double",
+    "twice"
+   ],
+   "default": 1.5
+  },
+  {
+   "key": "wake.peak_frames",
+   "group": "Wake word",
+   "section": "Wake word",
+   "label": "Wake settling time",
+   "help": "How many 80 ms steps Jarvis waits for the wake score to peak before it decides.",
+   "type": "int",
+   "restart": true,
+   "min": 0,
+   "max": 5,
+   "advanced": true,
+   "keywords": [
+    "peak",
+    "frames",
+    "delay"
+   ],
+   "default": 2
+  },
+  {
+   "key": "wake.check",
+   "group": "Wake word",
+   "section": "Wake check",
+   "label": "Confirm the wake word was spoken",
+   "help": "After a wake, the speech model listens to the last moment and drops the wake unless it hears \"Jarvis\". Stops whistles and noises from waking Jarvis or muting your mic, for about a tenth of a second more delay.",
+   "type": "bool",
+   "restart": true,
+   "keywords": [
+    "false",
+    "wakes",
+    "whistle",
+    "noise",
+    "verify",
+    "double",
+    "check"
+   ],
+   "default": true
+  },
+  {
+   "key": "wake.check_window_s",
+   "group": "Wake word",
+   "section": "Wake check",
+   "label": "How much to listen back (seconds)",
+   "help": "How many seconds before the wake the check listens to for \"Jarvis\".",
+   "type": "float",
+   "restart": true,
+   "min": 0.3,
+   "max": 3.0,
+   "advanced": true,
+   "keywords": [
+    "window",
+    "false",
+    "wakes"
+   ],
+   "default": 1.3
+  },
+  {
+   "key": "wake.check_match",
+   "group": "Wake word",
+   "section": "Wake check",
+   "label": "How close to \"Jarvis\" it must sound",
+   "help": "From 0.05 (anything close) to 1 (exactly \"Jarvis\"). Higher drops more false wakes but may drop real ones.",
+   "type": "float",
+   "restart": true,
+   "min": 0.05,
+   "max": 1.0,
+   "advanced": true,
+   "keywords": [
+    "match",
+    "strict",
+    "false",
+    "wakes"
+   ],
+   "default": 0.6
+  },
+  {
+   "key": "wake.verifier",
+   "group": "Wake word",
+   "section": "Only my voice",
+   "label": "Only wake for my voice",
+   "help": "After you have trained Jarvis on your own voice clips, a wake must also sound like you. Does nothing until you have trained it.",
+   "type": "bool",
+   "restart": true,
+   "keywords": [
+    "verifier",
+    "speaker",
+    "personal",
+    "trained"
+   ],
+   "default": false
+  },
+  {
+   "key": "wake.verifier_threshold",
+   "group": "Wake word",
+   "section": "Only my voice",
+   "label": "Voice check strictness",
+   "help": "How closely a wake must sound like you. Higher is stricter.",
+   "type": "float",
+   "restart": true,
+   "min": 0.0,
+   "max": 0.95,
+   "advanced": true,
+   "keywords": [
+    "verifier",
+    "speaker"
+   ],
+   "default": 0.5
+  },
+  {
+   "key": "audio.input_device",
+   "group": "Listening",
+   "section": "Microphone",
+   "label": "Microphone",
+   "help": "Which microphone Jarvis listens to. Pick one from the list, or leave empty to use the computer's default.",
+   "type": "device",
+   "restart": true,
+   "optional": true,
+   "keywords": [
+    "mic",
+    "input",
+    "device",
+    "headset"
+   ],
+   "default": ""
+  },
+  {
+   "key": "record.start_timeout_s",
+   "group": "Listening",
+   "section": "When you talk",
+   "label": "How long to wait for you to start (seconds)",
+   "help": "Jarvis gives up if you haven't started talking this many seconds after the wake word.",
+   "type": "float",
+   "restart": false,
+   "min": 1.0,
+   "max": 15.0,
+   "keywords": [
+    "timeout",
+    "no",
+    "command",
+    "heard",
+    "wait"
+   ],
+   "default": 7.0
+  },
+  {
+   "key": "record.end_silence_s",
+   "group": "Listening",
+   "section": "When you talk",
+   "label": "Pause that ends a command (seconds)",
+   "help": "How long you must be quiet before Jarvis decides you're done. Shorter feels faster; if it cuts you off mid-sentence, make this longer.",
+   "type": "float",
+   "restart": false,
+   "min": 0.2,
+   "max": 2.0,
+   "keywords": [
+    "silence",
+    "cut",
+    "off",
+    "speed",
+    "fast",
+    "slow",
+    "endpoint",
+    "delay"
+   ],
+   "default": 0.5
+  },
+  {
+   "key": "record.max_s",
+   "group": "Listening",
+   "section": "When you talk",
+   "label": "Longest command (seconds)",
+   "help": "Jarvis stops listening after this long, however much you are still saying.",
+   "type": "float",
+   "restart": false,
+   "min": 3.0,
+   "max": 30.0,
+   "keywords": [
+    "maximum",
+    "length",
+    "limit"
+   ],
+   "default": 10.0
+  },
+  {
+   "key": "record.vad_threshold",
+   "group": "Listening",
+   "section": "When you talk",
+   "label": "Speech detection level",
+   "help": "How much a sound must look like speech to count as you talking. Raise it in a noisy room.",
+   "type": "float",
+   "restart": true,
+   "min": 0.1,
+   "max": 0.9,
+   "advanced": true,
+   "keywords": [
+    "vad",
+    "noise",
+    "voice",
+    "activity"
+   ],
+   "default": 0.5
+  },
+  {
+   "key": "record.short_end_silence_s",
+   "group": "Listening",
+   "section": "When you talk",
+   "label": "Pause allowed after a short start (seconds)",
+   "help": "While you've only said a word or two, Jarvis waits this long before deciding you're done, so a pause after \"Jarvis\" doesn't cut you off.",
+   "type": "float",
+   "restart": false,
+   "min": 0.2,
+   "max": 2.5,
+   "advanced": true,
+   "keywords": [
+    "silence",
+    "cut",
+    "off"
+   ],
+   "default": 0.75
+  },
+  {
+   "key": "record.short_speech_s",
+   "group": "Listening",
+   "section": "When you talk",
+   "label": "What counts as a short start (seconds)",
+   "help": "How much speech Jarvis needs before it uses the normal pause.",
+   "type": "float",
+   "restart": false,
+   "min": 0.0,
+   "max": 2.0,
+   "advanced": true,
+   "default": 0.6
+  },
+  {
+   "key": "followup.enabled",
+   "group": "Listening",
+   "section": "Follow-ups",
+   "label": "Listen for a follow-up",
+   "help": "After Jarvis answers a question out loud, it listens a few seconds more so you can ask another without saying \"Jarvis\" again.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "conversation",
+    "follow",
+    "up",
+    "again",
+    "ask",
+    "more"
+   ],
+   "default": true
+  },
+  {
+   "key": "followup.window_s",
+   "group": "Listening",
+   "section": "Follow-ups",
+   "label": "How long to wait for a follow-up (seconds)",
+   "help": "How long Jarvis waits for you to start talking after an answer.",
+   "type": "float",
+   "restart": false,
+   "min": 1.0,
+   "max": 15.0,
+   "keywords": [
+    "conversation",
+    "window"
+   ],
+   "default": 6.0
+  },
+  {
+   "key": "followup.max_turns",
+   "group": "Listening",
+   "section": "Follow-ups",
+   "label": "Follow-ups in a row",
+   "help": "How many follow-ups Jarvis takes before you need the wake word again.",
+   "type": "int",
+   "restart": false,
+   "min": 1,
+   "max": 10,
+   "keywords": [
+    "conversation",
+    "turns"
+   ],
+   "default": 3
+  },
+  {
+   "key": "followup.memory_s",
+   "group": "Listening",
+   "section": "Follow-ups",
+   "label": "How long Jarvis remembers the conversation (seconds)",
+   "help": "The last few exchanges stay in Claude's context this long, so \"and tomorrow?\" makes sense.",
+   "type": "float",
+   "restart": false,
+   "min": 10.0,
+   "max": 600.0,
+   "advanced": true,
+   "keywords": [
+    "context",
+    "memory"
+   ],
+   "default": 60.0
+  },
+  {
+   "key": "stt.engine",
+   "group": "Speech recognition",
+   "section": "Speech recognition",
+   "label": "Speech recognizer",
+   "help": "Parakeet is fast (about a fifth of a second per command). Whisper is the older, slower choice. Parakeet needs a one-time download: uv run jarvis stt download.",
+   "type": "choice",
+   "restart": true,
+   "choices": [
+    {
+     "value": "parakeet",
+     "label": "Parakeet (fast)"
+    },
+    {
+     "value": "whisper",
+     "label": "Whisper"
+    }
+   ],
+   "keywords": [
+    "stt",
+    "transcribe",
+    "transcription",
+    "model",
+    "engine"
+   ],
+   "default": "parakeet"
+  },
+  {
+   "key": "stt.cpu_threads",
+   "group": "Speech recognition",
+   "section": "Speech recognition",
+   "label": "Processor threads",
+   "help": "How many processor threads recognition may use. Fewer leaves more for games.",
+   "type": "int",
+   "restart": true,
+   "min": 1,
+   "max": 16,
+   "keywords": [
+    "cpu",
+    "cores",
+    "performance"
+   ],
+   "default": 4
+  },
+  {
+   "key": "stt.vocabulary",
+   "group": "Speech recognition",
+   "section": "Speech recognition",
+   "label": "Words to expect",
+   "help": "Names and words Jarvis should listen for, such as app or game names it mishears.",
+   "type": "list",
+   "restart": true,
+   "keywords": [
+    "mishears",
+    "hints",
+    "names",
+    "words",
+    "vocabulary"
+   ],
+   "default": []
+  },
+  {
+   "key": "stt.add_game_names",
+   "group": "Speech recognition",
+   "section": "Speech recognition",
+   "label": "Expect my installed game names",
+   "help": "Also give the recognizer the names of your installed games, most recently played first.",
+   "type": "bool",
+   "restart": true,
+   "keywords": [
+    "steam",
+    "games",
+    "hints"
+   ],
+   "default": true
+  },
+  {
+   "key": "stt.max_game_names",
+   "group": "Speech recognition",
+   "section": "Speech recognition",
+   "label": "How many game names",
+   "help": "The most game names to add. The recognizer only reads about 200 words of hints.",
+   "type": "int",
+   "restart": true,
+   "min": 0,
+   "max": 100,
+   "advanced": true,
+   "default": 30
+  },
+  {
+   "key": "stt.model",
+   "group": "Speech recognition",
+   "section": "Whisper",
+   "label": "Whisper model",
+   "help": "Only used when the recognizer is Whisper. Bigger models understand you better but take longer. \"small.en\" is a good balance; \"base.en\" is faster.",
+   "type": "choice",
+   "restart": true,
+   "choices": [
+    "tiny.en",
+    "base.en",
+    "small.en",
+    "medium.en"
+   ],
+   "keywords": [
+    "stt",
+    "size"
+   ],
+   "default": "small.en"
+  },
+  {
+   "key": "stt.compute_type",
+   "group": "Speech recognition",
+   "section": "Whisper",
+   "label": "Number format",
+   "help": "How the recognition model does its sums. Leave this unless you know you need to change it.",
+   "type": "choice",
+   "restart": true,
+   "choices": [
+    "int8",
+    "float32"
+   ],
+   "advanced": true,
+   "default": "int8"
+  },
+  {
+   "key": "stt.beam_size",
+   "group": "Speech recognition",
+   "section": "Whisper",
+   "label": "Search width",
+   "help": "Higher is a little more accurate and a little slower.",
+   "type": "int",
+   "restart": true,
+   "min": 1,
+   "max": 5,
+   "advanced": true,
+   "keywords": [
+    "beam"
+   ],
+   "default": 1
+  },
+  {
+   "key": "replies.mode",
+   "group": "Voice",
+   "section": "Replies",
+   "label": "How much Jarvis talks",
+   "help": "Smart: a chime for routine things, speech only when there is news. Quiet: chimes only. Talkative: speaks every reply.",
+   "type": "choice",
+   "restart": false,
+   "choices": [
+    {
+     "value": "smart",
+     "label": "Smart"
+    },
+    {
+     "value": "quiet",
+     "label": "Quiet"
+    },
+    {
+     "value": "talkative",
+     "label": "Talkative"
+    }
+   ],
+   "keywords": [
+    "quiet",
+    "mode",
+    "talk",
+    "speak",
+    "chime",
+    "silent"
+   ],
+   "default": "smart"
+  },
+  {
+   "key": "replies.thinking_tick",
+   "group": "Voice",
+   "section": "Replies",
+   "label": "Tick while thinking",
+   "help": "A soft tick when a command needs a few seconds, so you know Jarvis heard you.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "sound",
+    "working",
+    "on",
+    "it"
+   ],
+   "default": true
+  },
+  {
+   "key": "replies.engine",
+   "group": "Voice",
+   "section": "Voice",
+   "label": "Voice engine",
+   "help": "Who speaks. Piper and Kokoro run on this computer; ElevenLabs and Cartesia are online voices that need a key (set with `jarvis keys`).",
+   "type": "choice",
+   "restart": true,
+   "choices": [
+    {
+     "value": "piper",
+     "label": "Piper"
+    },
+    {
+     "value": "kokoro",
+     "label": "Kokoro"
+    },
+    {
+     "value": "elevenlabs",
+     "label": "ElevenLabs"
+    },
+    {
+     "value": "cartesia",
+     "label": "Cartesia"
+    }
+   ],
+   "keywords": [
+    "tts",
+    "speech",
+    "text",
+    "to",
+    "speech"
+   ],
+   "default": "piper"
+  },
+  {
+   "key": "replies.fallback",
+   "group": "Voice",
+   "section": "Voice",
+   "label": "Voice when offline",
+   "help": "What speaks when an online voice can't be reached. It must work without internet.",
+   "type": "choice",
+   "restart": true,
+   "choices": [
+    {
+     "value": "piper",
+     "label": "Piper"
+    },
+    {
+     "value": "kokoro",
+     "label": "Kokoro"
+    },
+    {
+     "value": "none",
+     "label": "None (chimes only)"
+    }
+   ],
+   "keywords": [
+    "offline",
+    "internet",
+    "backup",
+    "tts"
+   ],
+   "default": "piper"
+  },
+  {
+   "key": "replies.volume",
+   "group": "Voice",
+   "section": "Voice",
+   "label": "Voice volume",
+   "help": "How loud Jarvis speaks, from 0 to 1, on top of the mixer's own volume.",
+   "type": "float",
+   "restart": false,
+   "min": 0.0,
+   "max": 1.0,
+   "keywords": [
+    "loud",
+    "quiet",
+    "level"
+   ],
+   "default": 0.8
+  },
+  {
+   "key": "replies.speed",
+   "group": "Voice",
+   "section": "Voice",
+   "label": "Voice speed",
+   "help": "1 is normal; 1.15 is a bit faster.",
+   "type": "float",
+   "restart": false,
+   "min": 0.5,
+   "max": 2.0,
+   "keywords": [
+    "fast",
+    "slow",
+    "rate"
+   ],
+   "default": 1.0
+  },
+  {
+   "key": "replies.voice",
+   "group": "Voice",
+   "section": "Voice",
+   "label": "Piper voice",
+   "help": "Name of the Piper voice, for example en_GB-alan-medium. Download it once with `jarvis voice download`.",
+   "type": "text",
+   "restart": true,
+   "keywords": [
+    "tts"
+   ],
+   "default": "en_GB-alan-medium"
+  },
+  {
+   "key": "replies.voices.kokoro",
+   "group": "Voice",
+   "section": "Voice",
+   "label": "Kokoro voice",
+   "help": "Name of the Kokoro voice, for example bm_george. Empty uses the default.",
+   "type": "text",
+   "restart": true,
+   "optional": true,
+   "keywords": [
+    "tts"
+   ],
+   "default": ""
+  },
+  {
+   "key": "replies.voices.elevenlabs",
+   "group": "Voice",
+   "section": "Online voices",
+   "label": "ElevenLabs voice",
+   "help": "The voice id from `jarvis voice list elevenlabs`. Empty uses the default.",
+   "type": "text",
+   "restart": true,
+   "optional": true,
+   "keywords": [
+    "tts",
+    "cloud"
+   ],
+   "default": ""
+  },
+  {
+   "key": "replies.voices.cartesia",
+   "group": "Voice",
+   "section": "Online voices",
+   "label": "Cartesia voice",
+   "help": "The voice id from `jarvis voice list cartesia`.",
+   "type": "text",
+   "restart": true,
+   "optional": true,
+   "keywords": [
+    "tts",
+    "cloud"
+   ],
+   "default": ""
+  },
+  {
+   "key": "replies.elevenlabs_model",
+   "group": "Voice",
+   "section": "Online voices",
+   "label": "ElevenLabs model",
+   "help": "Which ElevenLabs model to use. Turbo is the default; Flash is quicker.",
+   "type": "choice",
+   "restart": true,
+   "choices": [
+    {
+     "value": "eleven_v4_turbo",
+     "label": "Turbo v4"
+    },
+    {
+     "value": "eleven_flash_v2_5",
+     "label": "Flash v2.5"
+    }
+   ],
+   "advanced": true,
+   "keywords": [
+    "tts",
+    "cloud"
+   ],
+   "default": "eleven_v4_turbo"
+  },
+  {
+   "key": "replies.cartesia_model",
+   "group": "Voice",
+   "section": "Online voices",
+   "label": "Cartesia model",
+   "help": "Which Cartesia model to use.",
+   "type": "text",
+   "restart": true,
+   "advanced": true,
+   "keywords": [
+    "tts",
+    "cloud"
+   ],
+   "default": "sonic-3.6"
+  },
+  {
+   "key": "replies.cloud_timeout_s",
+   "group": "Voice",
+   "section": "Online voices",
+   "label": "How long to wait for an online voice (seconds)",
+   "help": "After this long, Jarvis uses the offline voice instead.",
+   "type": "float",
+   "restart": true,
+   "min": 1.0,
+   "max": 15.0,
+   "advanced": true,
+   "keywords": [
+    "timeout",
+    "internet",
+    "slow"
+   ],
+   "default": 4.0
+  },
+  {
+   "key": "replies.stream",
+   "group": "Voice",
+   "section": "Online voices",
+   "label": "Start speaking straight away",
+   "help": "Play an online voice's reply as it arrives instead of waiting for the whole sentence.",
+   "type": "bool",
+   "restart": true,
+   "advanced": true,
+   "keywords": [
+    "streaming",
+    "latency",
+    "fast"
+   ],
+   "default": true
+  },
+  {
+   "key": "hotkeys.mute_listening",
+   "group": "Hotkeys",
+   "section": "Hotkeys",
+   "label": "Mute listening",
+   "help": "Stops and starts Jarvis hearing the wake word. Works everywhere, even in a game. Empty turns it off.",
+   "type": "hotkey",
+   "restart": true,
+   "keywords": [
+    "shortcut",
+    "keyboard",
+    "keybind"
+   ],
+   "default": "<ctrl>+<alt>+m"
+  },
+  {
+   "key": "hotkeys.push_to_talk",
+   "group": "Hotkeys",
+   "section": "Hotkeys",
+   "label": "Talk now",
+   "help": "Press, then say a command without the wake word. Empty turns it off.",
+   "type": "hotkey",
+   "restart": true,
+   "keywords": [
+    "push",
+    "to",
+    "talk",
+    "ptt",
+    "shortcut",
+    "keyboard",
+    "keybind"
+   ],
+   "default": "<ctrl>+<alt>+j"
+  },
+  {
+   "key": "hotkeys.toggle_tile",
+   "group": "Hotkeys",
+   "section": "Hotkeys",
+   "label": "Show or hide the tile",
+   "help": "Shows or hides this tile from anywhere, even in a game. Empty turns it off.",
+   "type": "hotkey",
+   "restart": true,
+   "keywords": [
+    "widget",
+    "shortcut",
+    "keyboard",
+    "keybind"
+   ],
+   "default": "<ctrl>+<alt>+t"
+  },
+  {
+   "key": "spotify.music_volume",
+   "group": "Music",
+   "section": "Spotify",
+   "label": "Music volume controls",
+   "help": "What \"turn the music down\" changes: Spotify's own volume, or the music channel in your audio mixer.",
+   "type": "choice",
+   "restart": true,
+   "choices": [
+    {
+     "value": "spotify",
+     "label": "Spotify's own volume"
+    },
+    {
+     "value": "mixer",
+     "label": "Mixer music channel"
+    }
+   ],
+   "keywords": [
+    "volume",
+    "louder",
+    "quieter"
+   ],
+   "default": "spotify"
+  },
+  {
+   "key": "spotify.playlists",
+   "group": "Music",
+   "section": "Spotify",
+   "label": "Playlist shortcuts",
+   "help": "Playlists you own or follow are found by name. Add one here to give it a nickname or to reach one Spotify hides from apps. Paste the share link or the id.",
+   "type": "map",
+   "restart": false,
+   "keywords": [
+    "discover",
+    "weekly",
+    "nickname"
+   ]
+  },
+  {
+   "key": "music.browser",
+   "group": "Music",
+   "section": "Browser music",
+   "label": "Show music playing in a browser",
+   "help": "Also show and control music from a browser (like YouTube) on the tile, through Windows' media controls.",
+   "type": "bool",
+   "restart": true,
+   "keywords": [
+    "youtube",
+    "web"
+   ],
+   "default": true
+  },
+  {
+   "key": "music.browser_label",
+   "group": "Music",
+   "section": "Browser music",
+   "label": "Name for browser music",
+   "help": "What the music card calls browser music. Windows doesn't say which site it is.",
+   "type": "text",
+   "restart": true,
+   "advanced": true,
+   "keywords": [
+    "youtube",
+    "label"
+   ],
+   "default": "YouTube"
+  },
+  {
+   "key": "apps.programs",
+   "group": "Apps and games",
+   "section": "Apps",
+   "label": "Apps Jarvis may open and close",
+   "help": "Name you say, and the program it starts. Only apps listed here can be opened or closed.",
+   "type": "map",
+   "restart": false,
+   "keywords": [
+    "programs",
+    "open",
+    "close",
+    "launch",
+    "whitelist"
+   ]
+  },
+  {
+   "key": "apps.nicknames",
+   "group": "Apps and games",
+   "section": "Apps",
+   "label": "App nicknames",
+   "help": "Other names you can say for an app. Nickname, and the app it means.",
+   "type": "map",
+   "restart": false,
+   "keywords": [
+    "alias",
+    "also",
+    "mishears"
+   ]
+  },
+  {
+   "key": "apps.processes",
+   "group": "Apps and games",
+   "section": "Apps",
+   "label": "Program to close",
+   "help": "Only needed when the program that keeps running isn't the one that starts it. App name, and the program name to close.",
+   "type": "map",
+   "restart": false,
+   "advanced": true,
+   "keywords": [
+    "process",
+    "exe",
+    "quit"
+   ]
+  },
+  {
+   "key": "games.aliases",
+   "group": "Apps and games",
+   "section": "Games",
+   "label": "Game nicknames",
+   "help": "Nickname, and the installed game's name.",
+   "type": "map",
+   "restart": false,
+   "keywords": [
+    "alias",
+    "mishears",
+    "steam"
+   ]
+  },
+  {
+   "key": "steam.path",
+   "group": "Apps and games",
+   "section": "Steam",
+   "label": "Steam folder",
+   "help": "Leave empty and Jarvis finds Steam itself.",
+   "type": "text",
+   "restart": true,
+   "optional": true,
+   "keywords": [
+    "games",
+    "library",
+    "install",
+    "path"
+   ],
+   "default": ""
+  },
+  {
+   "key": "pc.sensors_url",
+   "group": "Apps and games",
+   "section": "Temperatures",
+   "label": "Temperature source",
+   "help": "Where Jarvis reads CPU and GPU temperatures: a hardware monitor's web server on this PC (LibreHardwareMonitor: Options > Remote Web Server).",
+   "type": "text",
+   "restart": false,
+   "advanced": true,
+   "keywords": [
+    "gpu",
+    "cpu",
+    "temps",
+    "hardware",
+    "monitor",
+    "sensors"
+   ],
+   "default": "http://localhost:8085/data.json"
+  },
+  {
+   "key": "ducking.enabled",
+   "group": "Audio mixer",
+   "section": "Ducking",
+   "label": "Lower the PC audio while I talk to Jarvis",
+   "help": "Turns PC audio down while you speak and while Jarvis answers, then puts it back exactly.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "duck",
+    "quieter",
+    "game",
+    "music",
+    "volume"
+   ],
+   "default": true
+  },
+  {
+   "key": "ducking.targets",
+   "group": "Audio mixer",
+   "section": "Ducking",
+   "label": "Channels to lower",
+   "help": "Which mixer channels get turned down.",
+   "type": "list",
+   "restart": false,
+   "item_choices": [
+    "mic",
+    "pc_audio",
+    "music"
+   ],
+   "keywords": [
+    "duck"
+   ],
+   "default": [
+    "pc_audio"
+   ]
+  },
+  {
+   "key": "ducking.db",
+   "group": "Audio mixer",
+   "section": "Ducking",
+   "label": "How much to lower while listening (dB)",
+   "help": "10 is about half as loud.",
+   "type": "float",
+   "restart": false,
+   "min": 0.0,
+   "max": 40.0,
+   "keywords": [
+    "duck",
+    "decibels",
+    "depth"
+   ],
+   "default": 12.0
+  },
+  {
+   "key": "ducking.reply_db",
+   "group": "Audio mixer",
+   "section": "Ducking",
+   "label": "How much to lower while Jarvis answers (dB)",
+   "help": "Smaller, because Jarvis's voice plays through the same channel.",
+   "type": "float",
+   "restart": false,
+   "min": 0.0,
+   "max": 40.0,
+   "keywords": [
+    "duck",
+    "decibels",
+    "depth"
+   ],
+   "default": 6.0
+  },
+  {
+   "key": "voicemeeter.mic",
+   "group": "Audio mixer",
+   "section": "Mixer channels",
+   "label": "Microphone channel",
+   "help": "The mixer input that carries your microphone, written like Strip[0].",
+   "type": "text",
+   "restart": true,
+   "keywords": [
+    "strip",
+    "input",
+    "mic"
+   ]
+  },
+  {
+   "key": "voicemeeter.pc_audio",
+   "group": "Audio mixer",
+   "section": "Mixer channels",
+   "label": "PC audio channel",
+   "help": "The mixer input that carries all computer sound, written like Strip[3].",
+   "type": "text",
+   "restart": true,
+   "keywords": [
+    "strip",
+    "input"
+   ]
+  },
+  {
+   "key": "voicemeeter.music",
+   "group": "Audio mixer",
+   "section": "Mixer channels",
+   "label": "Music channel",
+   "help": "The mixer input for music alone, written like Strip[4].",
+   "type": "text",
+   "restart": true,
+   "keywords": [
+    "strip",
+    "input"
+   ]
+  },
+  {
+   "key": "voicemeeter.speakers",
+   "group": "Audio mixer",
+   "section": "Mixer channels",
+   "label": "Speakers output",
+   "help": "The mixer output for your speakers, written like Bus[0].",
+   "type": "text",
+   "restart": true,
+   "keywords": [
+    "bus",
+    "output"
+   ]
+  },
+  {
+   "key": "voicemeeter.headphones",
+   "group": "Audio mixer",
+   "section": "Mixer channels",
+   "label": "Headphones output",
+   "help": "The mixer output for your headphones, written like Bus[1].",
+   "type": "text",
+   "restart": true,
+   "keywords": [
+    "bus",
+    "output",
+    "headset"
+   ]
+  },
+  {
+   "key": "discord.mute_mic_while_listening",
+   "group": "Discord",
+   "section": "Discord mic",
+   "label": "Mute my mic while Jarvis listens",
+   "help": "Mutes your microphone in the mixer while Jarvis records a command, so friends on a call don't hear it. (The wake word itself still gets through.)",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "call",
+    "friends",
+    "voice",
+    "chat"
+   ],
+   "default": false
+  },
+  {
+   "key": "discord.enabled",
+   "group": "Discord",
+   "section": "Discord link",
+   "label": "Connect to the Discord app",
+   "help": "Lets Jarvis mute, deafen, join and leave calls, say who's talking and read your Discord messages out. Needs a one-time setup first (docs/discord.md, then `jarvis discord login`).",
+   "type": "bool",
+   "restart": true,
+   "keywords": [
+    "rpc",
+    "link",
+    "integration"
+   ],
+   "default": false
+  },
+  {
+   "key": "discord.read_messages",
+   "group": "Discord",
+   "section": "Discord link",
+   "label": "Keep my Discord messages for Jarvis",
+   "help": "Keeps the messages Discord pops up (in memory only, never saved) so \"read my Discord\" and the briefing can use them.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "notifications",
+    "dms"
+   ],
+   "default": true
+  },
+  {
+   "key": "discord.asks_to_reminders",
+   "group": "Discord",
+   "section": "Discord link",
+   "label": "Turn invites into reminders",
+   "help": "When a friend asks something like \"wanna game tonight?\", put it on the briefing as a reminder.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "game",
+    "tonight",
+    "invite"
+   ],
+   "default": true
+  },
+  {
+   "key": "discord.watch_servers",
+   "group": "Discord",
+   "section": "Call alerts",
+   "label": "Servers to watch",
+   "help": "Server names whose voice channels Jarvis keeps an eye on. Discord allows the first 10 voice channels found.",
+   "type": "list",
+   "restart": true,
+   "keywords": [
+    "guilds",
+    "voice",
+    "channels"
+   ],
+   "default": []
+  },
+  {
+   "key": "discord.watch_channels",
+   "group": "Discord",
+   "section": "Call alerts",
+   "label": "Extra channels to watch",
+   "help": "Voice channel ids (Discord: Settings > Advanced > Developer Mode, then right-click a channel > Copy Channel ID).",
+   "type": "list",
+   "restart": true,
+   "advanced": true,
+   "keywords": [
+    "voice",
+    "channel",
+    "id"
+   ],
+   "default": []
+  },
+  {
+   "key": "discord.call_alert",
+   "group": "Discord",
+   "section": "Call alerts",
+   "label": "Tell me when friends gather in a call",
+   "help": "A quiet note on the tile when enough people are in a watched voice channel you're not in.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "friends",
+    "voice",
+    "channel",
+    "notify"
+   ],
+   "default": true
+  },
+  {
+   "key": "discord.call_alert_friends",
+   "group": "Discord",
+   "section": "Call alerts",
+   "label": "How many people count",
+   "help": "How many people must be in the channel before Jarvis tells you.",
+   "type": "int",
+   "restart": false,
+   "min": 1,
+   "max": 50,
+   "keywords": [
+    "friends"
+   ],
+   "default": 3
+  },
+  {
+   "key": "discord.call_alert_cooldown_min",
+   "group": "Discord",
+   "section": "Call alerts",
+   "label": "Quiet time after an alert (minutes)",
+   "help": "Minutes before Jarvis tells you about the same channel again.",
+   "type": "int",
+   "restart": false,
+   "min": 1,
+   "max": 1440,
+   "advanced": true,
+   "keywords": [
+    "cooldown"
+   ],
+   "default": 30
+  },
+  {
+   "key": "briefing.enabled",
+   "group": "Briefing",
+   "section": "Briefing",
+   "label": "Daily briefing",
+   "help": "A short spoken briefing plus a page with more: reminders, weather, your games' news and sales, headlines and a recap. Say \"brief me\" any time.",
+   "type": "bool",
+   "restart": true,
+   "keywords": [
+    "morning",
+    "news",
+    "summary"
+   ],
+   "default": true
+  },
+  {
+   "key": "briefing.offer",
+   "group": "Briefing",
+   "section": "Briefing",
+   "label": "Offer it each day",
+   "help": "The first time you're at the PC each day, Jarvis says \"Your briefing's ready\" and waits for a yes.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "morning"
+   ],
+   "default": true
+  },
+  {
+   "key": "briefing.offer_from_hour",
+   "group": "Briefing",
+   "section": "Briefing",
+   "label": "Not before (hour)",
+   "help": "Don't offer the briefing before this hour, so a late night doesn't count as the next morning. 0 to 23.",
+   "type": "int",
+   "restart": false,
+   "min": 0,
+   "max": 23,
+   "advanced": true,
+   "keywords": [
+    "time",
+    "morning"
+   ],
+   "default": 5
+  },
+  {
+   "key": "briefing.hold_in_game",
+   "group": "Briefing",
+   "section": "Briefing",
+   "label": "Wait while I'm in a game",
+   "help": "Hold the offer while a Steam game is running; ask when it closes.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "gaming"
+   ],
+   "default": true
+  },
+  {
+   "key": "briefing.hold_in_call",
+   "group": "Briefing",
+   "section": "Briefing",
+   "label": "Wait while I'm in a call",
+   "help": "Hold the offer while Discord (or another call app) is using the microphone.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "voice",
+    "chat"
+   ],
+   "default": true
+  },
+  {
+   "key": "briefing.weekly_day",
+   "group": "Briefing",
+   "section": "Briefing",
+   "label": "Weekly recap day",
+   "help": "On this day the briefing is the bigger weekly recap.",
+   "type": "choice",
+   "restart": false,
+   "choices": [
+    {
+     "value": "monday",
+     "label": "Monday"
+    },
+    {
+     "value": "tuesday",
+     "label": "Tuesday"
+    },
+    {
+     "value": "wednesday",
+     "label": "Wednesday"
+    },
+    {
+     "value": "thursday",
+     "label": "Thursday"
+    },
+    {
+     "value": "friday",
+     "label": "Friday"
+    },
+    {
+     "value": "saturday",
+     "label": "Saturday"
+    },
+    {
+     "value": "sunday",
+     "label": "Sunday"
+    },
+    {
+     "value": "never",
+     "label": "Never"
+    }
+   ],
+   "keywords": [
+    "week",
+    "summary",
+    "stats"
+   ],
+   "default": "sunday"
+  },
+  {
+   "key": "briefing.location",
+   "group": "Briefing",
+   "section": "Weather",
+   "label": "Weather location",
+   "help": "Auto asks Windows where the PC is (Settings > Privacy > Location must allow desktop apps) and uses the city below if it can't. City always uses the city. Off leaves weather out.",
+   "type": "choice",
+   "restart": false,
+   "choices": [
+    {
+     "value": "auto",
+     "label": "Auto"
+    },
+    {
+     "value": "city",
+     "label": "My city"
+    },
+    {
+     "value": "off",
+     "label": "Off"
+    }
+   ],
+   "keywords": [
+    "forecast",
+    "gps",
+    "where"
+   ],
+   "default": "auto"
+  },
+  {
+   "key": "briefing.city",
+   "group": "Briefing",
+   "section": "Weather",
+   "label": "City",
+   "help": "Your town or city, for the weather when Windows location is off.",
+   "type": "text",
+   "restart": false,
+   "optional": true,
+   "keywords": [
+    "town",
+    "forecast"
+   ],
+   "default": ""
+  },
+  {
+   "key": "briefing.units",
+   "group": "Briefing",
+   "section": "Weather",
+   "label": "Units",
+   "help": "Auto uses Fahrenheit and a 12-hour clock in the US, Celsius and 24 hours elsewhere.",
+   "type": "choice",
+   "restart": false,
+   "choices": [
+    {
+     "value": "auto",
+     "label": "Auto"
+    },
+    {
+     "value": "metric",
+     "label": "Metric"
+    },
+    {
+     "value": "imperial",
+     "label": "Imperial"
+    }
+   ],
+   "keywords": [
+    "celsius",
+    "fahrenheit",
+    "temperature",
+    "clock"
+   ],
+   "default": "auto"
+  },
+  {
+   "key": "briefing.topics",
+   "group": "Briefing",
+   "section": "News",
+   "label": "News topics",
+   "help": "Extra things to look for in the news, besides what you've asked Jarvis about lately.",
+   "type": "list",
+   "restart": false,
+   "keywords": [
+    "interests",
+    "headlines"
+   ],
+   "default": []
+  },
+  {
+   "key": "briefing.news_feeds",
+   "group": "Briefing",
+   "section": "News",
+   "label": "News feeds",
+   "help": "RSS feed addresses for the news section (https only).",
+   "type": "list",
+   "restart": false,
+   "advanced": true,
+   "keywords": [
+    "rss",
+    "sites",
+    "headlines"
+   ],
+   "default": [
+    "https://www.pcgamer.com/rss/",
+    "https://www.rockpapershotgun.com/feed",
+    "https://www.eurogamer.net/feed"
+   ]
+  },
+  {
+   "key": "briefing.style",
+   "group": "Briefing",
+   "section": "Briefing page",
+   "label": "Page look",
+   "help": "Redline is the default; cyan swaps the colours; ghost is lighter; banner has a red header.",
+   "type": "choice",
+   "restart": false,
+   "choices": [
+    {
+     "value": "redline",
+     "label": "Redline"
+    },
+    {
+     "value": "cyan",
+     "label": "Cyan"
+    },
+    {
+     "value": "ghost",
+     "label": "Ghost"
+    },
+    {
+     "value": "banner",
+     "label": "Banner"
+    }
+   ],
+   "keywords": [
+    "theme",
+    "colour",
+    "color"
+   ],
+   "default": "redline"
+  },
+  {
+   "key": "briefing.screen",
+   "group": "Briefing",
+   "section": "Briefing page",
+   "label": "Open the page on",
+   "help": "Second opens it on your other screen (the main one if there's only one).",
+   "type": "choice",
+   "restart": false,
+   "choices": [
+    {
+     "value": "second",
+     "label": "Second screen"
+    },
+    {
+     "value": "main",
+     "label": "Main screen"
+    }
+   ],
+   "keywords": [
+    "monitor",
+    "display"
+   ],
+   "default": "second"
+  }
+ ]
+}

@@ -62,6 +62,7 @@ class _Client:
     def __init__(self, sock: socket.socket):
         self.sock = sock
         self.alive = True
+        self.can: set[str] = set()  # what this tile says it can do (hello's "can" list)
         self.queue: queue.Queue[bytes | None] = queue.Queue(maxsize=SEND_QUEUE)
         threading.Thread(target=self._write, name="tilebus-writer", daemon=True).start()
 
@@ -209,6 +210,7 @@ class TileBus:
             if not self._hello_ok(first):
                 log.warning("Tile link: refused a connection without the right token")
                 return
+            client.can = self._hello_can(first)
             sock.settimeout(None)
             with self._lock:
                 if len(self._clients) >= MAX_CLIENTS:
@@ -244,6 +246,20 @@ class TileBus:
             return False
         token = msg.get("token")
         return isinstance(token, str) and hmac.compare_digest(token.encode(), self.token.encode())
+
+    @staticmethod
+    def _hello_can(line: bytes) -> set[str]:
+        """Optional features a newer tile announces in its hello: {"can": ["open_page"]}."""
+        try:
+            can = json.loads(line).get("can")
+        except (ValueError, AttributeError):
+            return set()
+        return {c for c in can if isinstance(c, str) and len(c) < 40} if isinstance(can, list) else set()
+
+    def can(self, feature: str) -> bool:
+        """True if a connected tile announced `feature` in its hello."""
+        with self._lock:
+            return any(feature in c.can for c in self._clients)
 
     def _request(self, client: _Client, line: bytes) -> None:
         try:

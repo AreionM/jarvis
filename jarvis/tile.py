@@ -32,7 +32,7 @@ READOUT_S = 2.0
 STEAM_S = 10.0
 ART_MAX_BYTES = 200_000
 # Tools built from a config section, rebuilt when a setting in it changes live.
-REBUILD = {"apps": ("apps",), "games": ("steam",), "steam": ("steam",), "spotify": ("spotify",)}
+REBUILD = {"apps": ("apps",), "games": ("steam",), "steam": ("steam",), "spotify": ("spotify",), "pc": ("pc",)}
 
 
 class TileLink:
@@ -53,10 +53,20 @@ class TileLink:
         self._art_url: str | None = None
         self._art_data: str | None = None
         self._log_lock = threading.Lock()
+        # Set by the tray when a watchdog will start Jarvis again (`jarvis run`): quits for a restart.
+        self.restart: Any = None
+        self._pending_restart: set[str] = set()  # saved settings that wait for a restart
+        try:  # what this run started with: a setting put back to it no longer waits for a restart
+            self._started_with: dict[str, Any] = tilesettings.get_settings(self.config_path)["values"]
+        except Exception:
+            self._started_with = {}
         self._register()
         set_tile = getattr(getattr(loop, "toolbox", None), "set_tile", None)
         if set_tile is not None:
             set_tile(self.control)  # "make the tile smaller", "hide the widget"
+        from .briefing.page import set_window_host
+
+        set_window_host(self.open_page)  # the briefing opens in a tile window when the tile can
 
     # -- requests from the tile -------------------------------------------------
 
@@ -73,7 +83,8 @@ class TileLink:
         b.handle("music_source", self._music_source)
         b.handle("want_now_playing", lambda a: self._want("now_playing", a))
         b.handle("want_readout", lambda a: self._want("readout", a))
-        b.handle("get_settings", lambda a: tilesettings.get_settings(self.config_path))
+        b.handle("get_settings", self._get_settings)
+        b.handle("restart_jarvis", self._restart)
         b.handle("set_setting", self._set_setting)
         b.handle("teach_alias", self._teach)
 
@@ -146,15 +157,45 @@ class TileLink:
         self.loop.tile_answer = yes
         return {"ok": True}
 
+    def _get_settings(self, args: dict) -> dict:
+        data = tilesettings.get_settings(self.config_path)
+        mics = tilesettings.list_input_devices()
+        current = data["values"].get("audio.input_device") or ""
+        choices = [{"value": "", "label": "Computer's default"}] + [{"value": n, "label": n} for n in mics]
+        if current and not any(current.lower() in n.lower() for n in mics):
+            choices.append({"value": current, "label": f"{current} (not found now)"})
+        for d in data["schema"]:
+            if d["key"] == "audio.input_device":
+                d["choices"] = choices
+        data["pending_restart"] = sorted(self._pending_restart)
+        data["can_restart"] = self.restart is not None
+        return data
+
+    def _restart(self, args: dict) -> dict:
+        if self.restart is None:
+            raise RequestError("Jarvis can't restart itself when it was started this way. "
+                               "Quit it from the tray icon and start it again")
+        # Answer first: the link closes as Jarvis quits.
+        threading.Timer(0.3, self.restart).start()
+        return {"ok": True}
+
     def _set_setting(self, args: dict) -> dict:
         key = args.get("key", "")
         if key in PROGRAM_KEYS:
             current = tilesettings.get_settings(self.config_path)["values"].get(key)
             _check_programs(key, args.get("value"), current)
         result = tilesettings.set_setting(args.get("key", ""), args.get("value"), self.config_path)
+        item = tilesettings.SCHEMA_BY_KEY.get(key)
+        if item is not None and item.restart:
+            now = tilesettings.get_settings(self.config_path)["values"].get(key)
+            if key in self._started_with and now == self._started_with[key]:
+                self._pending_restart.discard(key)
+            elif result.get("restart"):
+                self._pending_restart.add(key)
         if not result.get("restart"):
             self._apply_live(key)
-        self.bus.publish("settings", values=tilesettings.get_settings(self.config_path)["values"])
+        self.bus.publish("settings", values=tilesettings.get_settings(self.config_path)["values"],
+                         pending_restart=sorted(self._pending_restart))
         return result
 
     def _apply_live(self, key: str) -> None:
@@ -247,6 +288,15 @@ class TileLink:
             self.bus.publish("tile", action="step", dir=1 if action == "larger" else -1)
         else:
             self.bus.publish("tile", action="layout", layout=action)
+
+    def open_page(self, url: str, screen: str) -> bool:
+        """Show a page (the briefing) in a window of the tile's own (WebView2, no browser needed).
+        False when no connected tile can do that; the caller then uses a browser. The tile doesn't
+        answer, so a window that fails to open on the tile's side isn't noticed here."""
+        if not self.bus.can("open_page"):
+            return False
+        self.bus.publish("tile", action="open_page", url=url, screen=screen, title="Jarvis briefing")
+        return True
 
     # -- pollers ----------------------------------------------------------------
 
@@ -376,6 +426,8 @@ class TileLink:
         args = entry.get("args")
         if entry.get("name") == "set_setting" and isinstance(args, dict):
             entry["args"] = {"key": args.get("key")}  # values can be long
+        if entry.get("kind") == "tile" and entry.get("action") == "open_page":
+            entry["url"] = "(page address left out: it holds the page's token)"
         line = json.dumps({"ts": commandlog.now(), "dir": direction, **entry}, ensure_ascii=False)
         with self._log_lock, (LOG_DIR / "tile.jsonl").open("a", encoding="utf-8") as f:
             f.write(line + "\n")
@@ -401,6 +453,9 @@ class TileLink:
         set_tile = getattr(getattr(self.loop, "toolbox", None), "set_tile", None)
         if set_tile is not None:
             set_tile(None)
+        from .briefing.page import set_window_host
+
+        set_window_host(None)
         if self.proc and self.proc.stdin:
             try:
                 self.proc.stdin.close()
