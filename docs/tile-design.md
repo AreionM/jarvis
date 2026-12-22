@@ -309,9 +309,9 @@ testing.
 
 ## Changes since v1.3 (kept in step with the mockup canvas)
 
-The mockup canvas has a page "v1.4 and next" with six boards: the music card that follows Spotify
-or the browser, side docking, v1.4 on the tile, follow-up listening, v1.6 briefings on the tile, and
-the console settings revamp. Each item there is tagged built, in review or
+The mockup canvas has a page "v1.4 and next" with seven boards: the music card that follows Spotify
+or the browser, side docking, v1.4 on the tile, follow-up listening, v1.6 briefings on the tile, the
+console settings revamp, and Discord call alerts. Each item there is tagged built, in review or
 planned. Every change that touches the tile updates the canvas and this section.
 
 - **Side docking (built, PR 48; made slim in PR 62).** Layouts `side_left` and `side_right`. After
@@ -410,6 +410,15 @@ planned. Every change that touches the tile updates the canvas and this section.
     waiting ones with "Restart Jarvis" (Jarvis exits with code 75 and the watchdog starts it again).
     The tray menu has Restart too.
   - The Tile page gains "Screen for alerts", and screen pickers include Automatic.
+  - General starts with "What Jarvis calls you" (`user.name`, PR 74, for shared copies).
+
+- **Discord call alerts and lists (built, PRs 80-83).** On the tile, a friend joining a watched
+  Discord voice channel you're not in shows one quiet notice, "Discord call", that names who is
+  there, friends first. One friend is enough by default; as more join, the same notice updates (at
+  most every 30 s) instead of stacking new ones. Never spoken. In Settings > Discord, "Servers to
+  watch" and "My Discord friends" are tick lists filled when the page opens (the servers you're in;
+  the people Jarvis has seen), with a plain list as fallback. "Most channels to watch" (advanced,
+  0 = no limit) is new, and the watch settings apply at once, without a restart.
 
 ## Build plan after Aaron picks a look
 
