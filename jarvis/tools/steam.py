@@ -235,8 +235,9 @@ class Steam:
                     busy.append((name, min(done, total) * 100 // total if total else None))
         return busy
 
-    def playtime_minutes(self) -> dict[str, int]:
-        """Minutes played per app id, from Steam's local settings (most played account wins)."""
+    def playtime_minutes(self, key: str = "Playtime") -> dict[str, int]:
+        """Minutes played per app id, from Steam's local settings (most played account wins).
+        key "Playtime" is all time; "Playtime2wks" is Steam's own last-two-weeks figure."""
         best: dict[str, int] = {}
         for cfg in sorted((self.steam_dir / "userdata").glob("*/config/localconfig.vdf")):
             try:
@@ -244,11 +245,11 @@ class Steam:
             except (OSError, ValueError):
                 continue
             apps = root
-            for key in ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps"):
-                apps = _get(apps, key) or {}
+            for part in ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps"):
+                apps = _get(apps, part) or {}
             for app_id, info in apps.items():
                 try:
-                    minutes = int(_get(info, "Playtime") or 0) if isinstance(info, dict) else 0
+                    minutes = int(_get(info, key) or 0) if isinstance(info, dict) else 0
                 except ValueError:
                     continue
                 best[app_id] = max(best.get(app_id, 0), minutes)

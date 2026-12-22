@@ -21,7 +21,7 @@ from ..config import LOG_DIR, BriefingConfig
 from ..reminders import Reminders, say_clock
 from . import news as news_mod
 from . import steamfeed, weather
-from .stats import Stats, recap
+from .stats import Stats, played_last, recap
 from .store import BRIEFING_DIR, prune_issues, write_json
 
 log = logging.getLogger(__name__)
@@ -144,9 +144,16 @@ def _build(cfg: BriefingConfig, src: Sources, now: datetime, kind: str, weekly: 
     games = parts["games"] or {}
     names = {str(g["app_id"]): g["name"] for g in games.get("recent") or []}
     rec = _safe("recap", lambda: recap(src.stats.snapshot() if src.stats else {}, start, midnight, src.log_dir, names), errors)
+    stats_src = src.stats
+    if stats_src is not None and games.get("recent"):
+        # Jarvis's own count for the last 30 days (Steam only knows two weeks and all time).
+        month, since = _safe("month", lambda: played_last(stats_src.snapshot(), now.date() + timedelta(days=1), 30),
+                             errors) or ({}, "")
+        games["month"] = {"minutes": month, "since": since}
     if rec is not None and games.get("recent"):
         # Without play-time snapshots yet, at least say which games were played in the period.
-        rec["played_games"] = [g["name"] for g in games["recent"] if start.timestamp() <= g["last_played"] < midnight.timestamp()]
+        # Steam's last-played time moves on if a game is opened again today, so "since" the start.
+        rec["played_games"] = [g["name"] for g in games["recent"] if g["last_played"] >= start.timestamp()]
     issue: dict[str, Any] = {
         "v": VERSION, "kind": kind, "date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"),
         "style": cfg.style, "clock24": clock24,
@@ -339,7 +346,7 @@ def spoken(issue: dict[str, Any], now: datetime) -> str:
         parts.append(line)
     elif rec.get("played_games"):
         played = ", and ".join(speakable(g) for g in rec["played_games"][:2])
-        parts.append(f"You played {played} {'this week' if weekly else 'yesterday'}.")
+        parts.append(f"You've played {played} {'this week' if weekly else 'since yesterday'}.")
     if weekly and rec.get("top_songs"):
         s = rec["top_songs"][0]
         parts.append(f"{rec['songs_n']} songs this week; most played, {s['track']}.")

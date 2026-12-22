@@ -11,7 +11,9 @@ import asyncio
 import locale
 import logging
 import sys
-from datetime import datetime
+import threading
+import time
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -184,13 +186,32 @@ def summarize(raw: dict[str, Any], now: datetime, imperial: bool, place: str = "
     unit = "F" if imperial else "C"
     return {
         "place": place, "unit": unit, "wind_unit": "mph" if imperial else "km/h",
+        "as_of": str(cur.get("time") or ""),  # when Open-Meteo last updated "current" (every 15 min)
         "temp": round(cur["temperature_2m"]) if cur.get("temperature_2m") is not None else None,
         "sky": describe(cur.get("weather_code")),
         "wind": round(cur["wind_speed_10m"]) if cur.get("wind_speed_10m") is not None else None,
         "hi": days[0]["hi"] if days else None, "lo": days[0]["lo"] if days else None,
         "sunset": sunset[11:16] if len(sunset) >= 16 else "",
-        "rain_from": rain_from, "hours": hours[:6], "days": days,
+        "rain_from": rain_from, "hours": hours[:6], "days": days, "next": _next_hours(hourly, now),
     }
+
+
+def _next_hours(hourly: dict[str, Any], now: datetime, span: int = 36) -> list[dict[str, Any]]:
+    """Every hour from now for `span` hours (for "tonight" and "will it rain"): {t, temp, wet, pp, sky}."""
+    times = hourly.get("time") or []
+    start = now.strftime("%Y-%m-%dT%H:00")
+    temps = hourly.get("temperature_2m") or [None] * len(times)
+    codes = hourly.get("weather_code") or [None] * len(times)
+    pps = hourly.get("precipitation_probability") or [None] * len(times)
+    out = []
+    for i, t in enumerate(times):
+        if t < start or temps[i] is None:
+            continue
+        out.append({"t": t, "temp": round(temps[i]), "pp": pps[i], "sky": describe(codes[i]),
+                    "wet": codes[i] in WET or (pps[i] or 0) >= 50})
+        if len(out) >= span:
+            break
+    return out
 
 
 def spoken(w: dict[str, Any]) -> str:
@@ -207,6 +228,92 @@ def spoken(w: dict[str, Any]) -> str:
     return text + "."
 
 
+def _clock(hour: int) -> str:
+    return "midnight" if hour == 0 else "noon" if hour == 12 else f"{hour % 12} {'AM' if hour < 12 else 'PM'}"
+
+
+_WET_WORDS = ("rain", "drizzle", "shower", "snow", "thunder")
+
+
+def answer(w: dict[str, Any], when: str, now: datetime, focus: str = "general") -> str:
+    """One or two spoken sentences for a weather question, not the briefing.
+    when: now | today | tonight | tomorrow | week. focus: general | rain | temperature | wind."""
+    if w.get("temp") is None:
+        return "I couldn't get the weather."
+    days = w.get("days") or []
+    nxt = w.get("next") or []
+    today = now.strftime("%Y-%m-%d")
+    tomorrow = (now + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    def hours_between(a: str, b: str) -> list[dict[str, Any]]:
+        return [h for h in nxt if a <= h["t"] < b]
+
+    def first_wet(hs: list[dict[str, Any]]) -> dict[str, Any] | None:
+        return next((h for h in hs if h["wet"]), None)
+
+    if when == "tonight":
+        if now.hour < 6:  # after midnight "tonight" is the rest of this night
+            hs = hours_between(now.strftime("%Y-%m-%dT%H:00"), f"{today}T06:00")
+        else:
+            evening = max(now.hour, 18)
+            hs = hours_between(f"{today}T{evening:02d}:00", f"{tomorrow}T06:00")
+        if not hs:
+            return "I don't have tonight's forecast."
+        low = min(h["temp"] for h in hs)
+        wet = first_wet(hs)
+        rain = (f"rain likely from {_clock(int(wet['t'][11:13]))}" if wet else "dry")
+        if focus == "rain":
+            return (f"Yes, {rain} tonight." if wet else "No rain expected tonight.")
+        return f"Tonight: down to {low} degrees, {rain}."
+    if when == "tomorrow":
+        d = next((x for x in days if x["date"] == tomorrow), None)
+        if d is None:
+            return "I don't have tomorrow's forecast."
+        pct = d.get("rain_pct")
+        if focus == "rain":
+            if pct is None:
+                return f"Tomorrow looks {d['sky']}."
+            return (f"Probably, a {pct} percent chance of rain tomorrow." if pct >= 50
+                    else f"Probably not, a {pct} percent chance of rain tomorrow.")
+        rain = f", {pct} percent chance of rain" if pct else ""
+        return f"Tomorrow: {d['sky']}, high {d['hi']}, low {d['lo']}{rain}."
+    if when == "week":
+        week = days[:7]
+        if not week:
+            return "I don't have the week's forecast."
+        wet_days = [datetime.strptime(x["date"], "%Y-%m-%d").strftime("%A") for x in week if (x.get("rain_pct") or 0) >= 50]
+        his = [x["hi"] for x in week]
+        rain = ("rain likely " + (", ".join(wet_days[:-1]) + " and " + wet_days[-1] if len(wet_days) > 1 else wet_days[0])
+                if wet_days else "no rain likely")
+        if focus == "rain":
+            return rain[0].upper() + rain[1:] + " this week."
+        return f"This week: highs {min(his)} to {max(his)}, {rain}."
+    if when == "today":
+        hs = hours_between(now.strftime("%Y-%m-%dT%H:00"), f"{tomorrow}T00:00")
+        wet = first_wet(hs)
+        if focus == "rain":
+            if any(x in w["sky"] for x in _WET_WORDS):
+                return f"Yes, it's {w['sky']} now."
+            return (f"Yes, rain likely from {_clock(int(wet['t'][11:13]))}." if wet else "No rain expected today.")
+        wet_now = any(x in w["sky"] for x in _WET_WORDS)
+        rain = ("" if wet_now else f", rain from {_clock(int(wet['t'][11:13]))}" if wet else ", staying dry")
+        return f"Today: {w['sky']}, high {w['hi']}, low {w['lo']}{rain}."
+    # now
+    if focus == "rain":
+        if any(x in w["sky"] for x in _WET_WORDS):
+            return f"Yes, it's {w['sky']} right now."
+        wet = first_wet(nxt[:6])
+        return (f"Not right now; rain likely from {_clock(int(wet['t'][11:13]))}." if wet else "No, it's dry out.")
+    if focus == "wind" and w.get("wind") is not None:
+        return f"Wind is {w['wind']} {w['wind_unit']} right now."
+    text = f"It's {w['temp']} degrees and {w['sky']}"
+    if focus != "temperature":
+        wet = first_wet(nxt[1:6])
+        if wet and not any(x in w["sky"] for x in _WET_WORDS):
+            text += f", rain from {_clock(int(wet['t'][11:13]))}"
+    return text + "."
+
+
 def section(cfg, now: datetime, client: httpx.Client) -> dict[str, Any] | None:
     imperial = cfg.units == "imperial" or (cfg.units == "auto" and imperial_by_default())
     loc = resolve_location(cfg.location, cfg.city, client, now)
@@ -216,3 +323,56 @@ def section(cfg, now: datetime, client: httpx.Client) -> dict[str, Any] | None:
     w = summarize(raw, now, imperial, loc.get("name") or "")
     w["located"] = "auto location" if loc.get("source") == "windows" else (loc.get("name") or cfg.city)
     return w
+
+
+class WeatherNow:
+    """The `weather` tool: answers one weather question from the briefing's source, without the
+    rest of the briefing. Every question fetches the forecast fresh (Open-Meteo's "current" values
+    are refreshed every 15 minutes); the last good one is only used, with its age said, when the
+    service can't be reached."""
+
+    def __init__(self, cfg, client: httpx.Client | None = None, now=datetime.now, clock=time.monotonic):
+        self.cfg = cfg  # BriefingConfig
+        self._client = client
+        self._now = now
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._last: tuple[datetime, dict[str, Any]] | None = None
+
+    def fetch(self) -> dict[str, Any] | None:
+        client = self._client or httpx.Client(timeout=8.0, follow_redirects=True)
+        try:
+            w = section(self.cfg, self._now(), client)
+        finally:
+            if self._client is None:
+                client.close()
+        if w is not None:
+            with self._lock:
+                self._last = (self._now(), w)
+        return w
+
+    def __call__(self, when: str = "now", focus: str = "general"):
+        from ..tools.base import Result, ToolError
+
+        if when not in ("now", "today", "tonight", "tomorrow", "week"):
+            when = "now"
+        if focus not in ("general", "rain", "temperature", "wind"):
+            focus = "general"
+        if self.cfg.location == "off":
+            raise ToolError("Weather is off: set a location in the briefing settings.")
+        try:
+            w = self.fetch()
+        except (httpx.HTTPError, ValueError, KeyError) as e:
+            log.info("Weather failed: %s", e)
+            with self._lock:
+                last = self._last
+            if last is None:
+                raise ToolError("I can't reach the weather service right now.") from e
+            mins = max(1, round((self._now() - last[0]).total_seconds() / 60))
+            age = f"{mins} minutes" if mins < 90 else f"{round(mins / 60)} hours"
+            return Result.done(f"I can't reach the weather service. As of {age} ago: "
+                               + answer(last[1], when, last[0] if when == "now" else self._now(), focus),
+                               news=True)
+        if w is None:
+            raise ToolError("I don't know where you are. Set a city in the briefing settings.")
+        return Result.done(answer(w, when, self._now(), focus), news=True)

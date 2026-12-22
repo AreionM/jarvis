@@ -97,6 +97,41 @@ your normal browser. It only opens `https://` links that are in a saved issue. W
 **Past issues** are `state/briefing/issues/<date>.json` and `.html`, kept `keep_days` (30) days, on
 this PC only (git ignores `state/`).
 
+## Asking about one thing (2026-12-22)
+
+A question about one topic gets a short answer on just that topic, never the whole briefing.
+"Brief me" (or asking for the daily briefing or weekly recap) is the only way to hear all of it.
+
+- **Weather** has its own `weather` tool (`jarvis/briefing/weather.py`, `WeatherNow`), with
+  `when` now | today | tonight | tomorrow | week and `focus` general | rain | temperature | wind.
+  Common phrasings ("what's the weather like outside", "will it rain tonight", "do I need an umbrella",
+  "forecast for tomorrow") skip Claude through router rules. Every question fetches Open-Meteo fresh
+  (its `current` block is the latest 15-minute reading, `as_of` in the result); the briefing's saved copy
+  is never used. If the fetch fails Jarvis says so and gives the last reading with its age:
+  "I can't reach the weather service. As of 12 minutes ago: ...".
+- **Game news, sales, headlines** are `briefing` actions `game_news` (with `game`), `sales`, `headlines`.
+  They read today's issue; for a game that isn't in it, Steam news for the last 14 days is fetched live.
+- **Reminders** stay on the `reminder` tool.
+
+## Play time
+
+- Steam gives two figures per game in `localconfig.vdf`: all time (`Playtime`) and its own last two
+  weeks (`Playtime2wks`). The Games table shows the two-week figure as the main number and bar, with all
+  time as a small dim column. All time is never shown as recent.
+- While Jarvis runs, the stats sampler records play sessions of the running Steam game
+  (`sessions` in `state/briefing/stats.json`, gaps under 3 minutes join a session). This gives
+  "played yesterday" and a 30-day count. A switch on the Games table picks 14 days (Steam) or 30 days
+  (Jarvis's own count, labelled "hours since <date>" until tracking is a month old).
+- When hours aren't known yet, "Played" names the games Steam saw since yesterday instead of a dash.
+- Non-Steam games aren't detected yet.
+
+## Briefing button on the tile
+
+The full tile has a briefing button (tile side: PR 93). It sends `open_briefing`; Jarvis opens the page
+(not read aloud) and answers `{ok, message}`. A `briefing` event `{ready, seen}` lights a dot while
+today's issue is ready and unopened; it is replayed to a tile that joins later. Contract:
+`tile/PROTOCOL.md`, "Briefing button".
+
 ## Settings
 
 All in `[briefing]` (see `BriefingConfig` in `jarvis/config.py`), and in the tile's console under

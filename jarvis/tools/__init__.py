@@ -183,6 +183,12 @@ class Toolbox:
         return self._get("reminders", lambda: Reminders())
 
     @property
+    def weather(self):
+        from ..briefing.weather import WeatherNow
+
+        return self._get("weather", lambda: WeatherNow(self.cfg.briefing))
+
+    @property
     def briefing(self):
         """The running briefing service (the voice loop sets one up), else a file-only one."""
         from ..briefing.service import BriefingService
@@ -395,8 +401,11 @@ class Toolbox:
     def _do_reminder(self, action: str, text: str = "", when: str = "") -> Result:
         return self.reminders(action, text, when)
 
-    def _do_briefing(self, action: str) -> Result:
-        return self.briefing(action)
+    def _do_briefing(self, action: str, game: str = "") -> Result:
+        return self.briefing(action, game)
+
+    def _do_weather(self, when: str = "now", focus: str = "general") -> Result:
+        return self.weather(when, focus)
 
     def _do_discord(self, action: str, name: str = "", amount: float | None = None, nickname: str = "") -> Result:
         link = self.discord_link
@@ -713,15 +722,32 @@ class Toolbox:
             tools.append(
                 {
                     "name": "briefing",
-                    "description": "The daily briefing (weather, reminders, game news and sales, headlines, a "
-                    "recap of yesterday). read: say it ('brief me', 'what's my briefing'); open: show the page "
-                    "('show my briefing'); both: say it and show it; weekly: the weekly recap; refresh: build it "
-                    "again with the latest news.",
+                    "description": "The daily briefing, only when the whole briefing is asked for. read: say it "
+                    "('brief me', 'what's my briefing'); open: show the page ('show my briefing'); both: say it and "
+                    "show it; weekly: the weekly recap; refresh: build it again with the latest news. One part only "
+                    "gets a short answer: game_news ('any news on Helldivers?', 'any game updates?'; game = the "
+                    "game's name if one was named), sales ('anything on sale?', wishlist sales), headlines ('what's "
+                    "in the news?'). Weather questions use the weather tool, reminders the reminder tool.",
                     "input_schema": _schema(
-                        {"action": {"type": "string", "enum": ["read", "open", "both", "weekly", "refresh"]}}
+                        {"action": {"type": "string", "enum": ["read", "open", "both", "weekly", "refresh",
+                                                               "game_news", "sales", "headlines"]},
+                         "game": {"type": "string", "description": "game name for game_news, else empty"}}
                     ),
                 }
             )
+            if self.cfg.briefing.location != "off":
+                tools.append(
+                    {
+                        "name": "weather",
+                        "description": "Answer a weather question in a sentence, for this PC's location. when: now "
+                        "(default, 'what's the weather', 'is it cold out'), today, tonight, tomorrow, week. focus: "
+                        "rain ('will it rain tonight?', 'do I need an umbrella'), temperature, wind, else general.",
+                        "input_schema": _schema(
+                            {"when": {"type": "string", "enum": ["now", "today", "tonight", "tomorrow", "week"]},
+                             "focus": {"type": "string", "enum": ["general", "rain", "temperature", "wind"]}}
+                        ),
+                    }
+                )
         if self.cfg.discord.enabled:
             tools.append(
                 {

@@ -102,3 +102,8 @@ Additions agreed after the first build, binding from now on:
 - Placement, in the shell's own (physical) monitor list: `second` = a non-primary monitor, preferring a portrait one, else the largest; none = the primary. Full work-area height; on a landscape monitor the width is `min(w, max(720, h * 0.5625))`, at the monitor's left edge.
 - The page calls `window.close()` on Esc; the shell should close the briefing window then.
 - There is no answer to `open_page`: Jarvis assumes the window opened. A shell that can't open it should log why.
+
+### Briefing button (2026-12-22)
+
+- Request `open_briefing` (no args) -> `{ok, message}`: Jarvis opens today's briefing page (built first if there's none yet; through `open_page` when the tile can, else a browser). Not read out. `ok: false` means briefings are off; show `message` as a quiet notice. A failure after `ok: true` arrives as a `notice` with id `briefing`.
+- Event `briefing`: `ready` (today's issue exists), `seen` (opened or read today). Sent when an issue is built, when it is opened or read, and at start; the latest one is replayed to a tile that joins. A dot on the button for `ready && !seen`.

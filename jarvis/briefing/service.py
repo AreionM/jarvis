@@ -99,6 +99,8 @@ class BriefingService:
         self.serve = serve
         self.server: PageServer | None = None
         self.on_read: Callable[[], None] = lambda: None  # the voice loop reads it out
+        # The tile's briefing button: on_status(ready, seen) when today's issue appears or is seen.
+        self.on_status: Callable[[bool, bool], None] = lambda ready, seen: None
         self._build_lock = threading.Lock()
         self._building = False
         self._last_build_failed = 0.0
@@ -131,8 +133,13 @@ class BriefingService:
             sp = tb.spotify
             return sp.recently_played(50) if sp.is_connected() else []
 
-        self.sampler = Sampler(self.stats, temps=temps, playtime=playtime, plays=plays, now=self._now)
+        def game() -> tuple[str, str] | None:
+            g = tb.steam.running()
+            return (str(g.app_id), g.name) if g else None
+
+        self.sampler = Sampler(self.stats, temps=temps, playtime=playtime, plays=plays, game=game, now=self._now)
         self.sampler.start()
+        self.publish_status()
 
     def stop(self) -> None:
         if self.sampler:
@@ -188,6 +195,7 @@ class BriefingService:
                 log.warning("Couldn't write the briefing page: %s", e)
             log.info("Briefing (%s) built in %.1f s; %s offline", kind, time.monotonic() - started,
                      ", ".join(issue["errors"]) or "nothing")
+            self.publish_status()
             return issue
 
     def prepare(self, kind: str | None = None) -> None:
@@ -216,7 +224,32 @@ class BriefingService:
 
     def mark_offered(self, answer: str = "") -> None:
         self._offered_day = self._now().date().isoformat()
-        write_json(self.offer_file, {"offered": self._offered_day, "answer": answer})
+        rec = read_json(self.offer_file, {})
+        rec = rec if isinstance(rec, dict) else {}
+        write_json(self.offer_file, {**rec, "offered": self._offered_day, "answer": answer})
+
+    # -- the tile's button: is there one today, and has it been seen ---------------------------------
+
+    def status(self) -> tuple[bool, bool]:
+        today = self._now().date()
+        ready = any(self._issue_path(today, k).exists() for k in ("daily", "weekly"))
+        rec = read_json(self.offer_file, {})
+        seen = isinstance(rec, dict) and rec.get("seen") == today.isoformat()
+        return ready, seen
+
+    def mark_seen(self) -> None:
+        rec = read_json(self.offer_file, {})
+        rec = rec if isinstance(rec, dict) else {}
+        today = self._now().date().isoformat()
+        if rec.get("seen") != today:
+            write_json(self.offer_file, {**rec, "seen": today})
+        self.publish_status()
+
+    def publish_status(self) -> None:
+        try:
+            self.on_status(*self.status())
+        except Exception as e:  # the tile is extra
+            log.debug("Briefing status: %s", e)
 
     def held(self) -> bool:
         """In a game or a call? Checked at most every 20 s (it reads the registry)."""
@@ -241,6 +274,10 @@ class BriefingService:
 
     def should_offer(self) -> bool:
         """Cheap; called about once a second by the voice loop while it's idle."""
+        day = self._now().date()
+        if day != getattr(self, "_status_day", day):  # new day: yesterday's tile dot goes out
+            self.publish_status()
+        self._status_day = day
         if not (self.b.enabled and self.b.offer):
             return False
         now = self._now()
@@ -266,15 +303,90 @@ class BriefingService:
 
     def open_page(self, issue: dict[str, Any] | None = None, wait: bool = False) -> str:
         issue = issue or self.current()
+        if issue.get("date") == self._now().date().isoformat():
+            self.mark_seen()
         if wait:  # the command line: place the window before the process ends
             return self._open(self.page_url(issue), self.b.screen, wait=True)
         return self._open(self.page_url(issue), self.b.screen)
 
     # -- the tool ----------------------------------------------------------------------------------------
 
-    def __call__(self, action: str) -> Result:
+    # -- one part only ("any news on Helldivers?", "anything on sale?") ------------------------------
+
+    def answer(self, topic: str, game: str = "") -> Result:
+        """A short answer about one part of the briefing, from today's issue (or the live source)."""
+        from .build import _clean_title, profane, speakable
+
+        issue = self.current()
+        games = issue.get("games") or {}
+        if topic == "sales":
+            wl = games.get("wishlist")
+            if wl is None:
+                return Result.done("I can't see your Steam wishlist. Its game details need to be public.", news=True)
+            sales = wl.get("sales") or []
+            if not sales:
+                return Result.done("Nothing on your wishlist is on sale.", news=True)
+            first = ", ".join(f"{speakable(x['name'])} at {x['pct']} percent off" for x in sales[:2])
+            more = f", and {len(sales) - 2} more" if len(sales) > 2 else ""
+            return Result.done(f"On sale from your wishlist: {first}{more}.", news=True)
+        if topic == "headlines":
+            stories = [x for x in ((issue.get("news") or {}).get("stories") or []) if not profane(x["title"])]
+            if not stories:
+                return Result.done("No fresh headlines.", news=True)
+            return Result.done("Top headlines: " + "; ".join(_clean_title(x["title"], 70) for x in stories[:3]) + ".",
+                               news=True)
+        # game_news
+        items = games.get("news") or []
+        if game:
+            name = self._match_game(game, [n["game"] for n in items])
+            items = [n for n in items if n["game"] == name] if name else []
+            if not items:
+                items = self._live_game_news(game)
+                if items is None:
+                    return Result.done(f"I couldn't find {game} in your Steam library.", news=True)
+        if not items:
+            return Result.done(f"No new posts for {speakable(game)} lately." if game else "No news for your games lately.",
+                               news=True)
+        n = items[0]
+        title = "" if profane(n["title"]) else ": " + _clean_title(n["title"], 80)
+        kind = "patch notes" if n.get("patch") else "news"
+        others = sorted({speakable(x["game"]) for x in items} - {speakable(n["game"])})
+        more = f" Also news for {' and '.join(others[:2])}." if not game and others else ""
+        return Result.done(f"{speakable(n['game'])} has {kind}{title}.{more}", news=True)
+
+    @staticmethod
+    def _match_game(query: str, names: list[str]) -> str | None:
+        from ..fuzzy import best_match
+
+        hit = best_match(query, sorted(set(names)), min_score=0.6) if names else None
+        return hit[0] if hit else None
+
+    def _live_game_news(self, query: str) -> list[dict[str, Any]] | None:
+        """News for an installed game that isn't in today's issue (not played lately). None: not installed."""
+        import httpx
+
+        from . import steamfeed
+
+        try:
+            steam = self.toolbox.steam
+            g = steam.find(query)
+        except ToolError:
+            return None
+        except Exception as e:
+            log.info("No Steam for game news: %s", e)
+            return None
+        with httpx.Client(timeout=8.0, follow_redirects=True) as client:
+            try:
+                news = steamfeed.game_news(int(g.app_id), client, self._now().timestamp() - 14 * 86400)
+            except (httpx.HTTPError, ValueError) as e:
+                raise ToolError("I can't reach Steam's news right now.") from e
+        return [{**n, "game": g.name} for n in news]
+
+    def __call__(self, action: str, game: str = "") -> Result:
         if not self.b.enabled:
             raise ToolError("Briefings are turned off in the settings.")
+        if action in ("game_news", "sales", "headlines"):
+            return self.answer(action, game)
         if action not in ("read", "open", "both", "weekly", "refresh"):
             raise ToolError(f"Unknown briefing action {action!r}.")
         kind = "weekly" if action == "weekly" else None
@@ -288,4 +400,5 @@ class BriefingService:
             text += " " + ON_SCREEN
         if issue["date"] == self._now().date().isoformat():
             self.mark_offered("asked")  # asked for it, so no need to offer it today
+            self.mark_seen()
         return Result.done(text, news=True, always_speak=True)

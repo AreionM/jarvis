@@ -278,6 +278,32 @@ def _briefing_open(m):
     return Call("briefing", {"action": "open"})
 
 
+_OUT = r"(?: (?:like|outside|out there|out|right|now))*"
+
+
+@rule(r"(?:what's|what is|whats|how's|how is|hows) the weather" + _OUT, r"(?:the )?weather(?: report| check)?",
+      r"(?:what's|what is|whats) it like outside", r"(?:what's|what is|whats) the temperature" + _OUT,
+      r"how (?:cold|hot|warm) is it" + _OUT)
+def _weather_now(m):
+    return Call("weather", {"when": "now", "focus": "general"})
+
+
+@rule(r"(?:will|is) it (?:going to |gonna )?rain(?P<when> today| tonight| tomorrow| this week)?",
+      r"(?:do i|will i) need an umbrella(?P<when> today| tonight| tomorrow)?", r"is it raining(?: outside| out)?")
+def _weather_rain(m):
+    when = (_group(m, "when") or "").strip().replace("this week", "week")
+    return Call("weather", {"when": when or ("now" if "raining" in m.group(0) else "today"), "focus": "rain"})
+
+
+@rule(r"(?:what's|what is|whats|how's|how is|hows) the (?:weather|forecast)(?: like)?(?: outside)?(?: for)? (?P<when>today|tonight|tomorrow|this week)",
+      r"(?:what's|what is|whats) the temperature(?: like)? (?P<when>today|tonight|tomorrow)",
+      r"how (?:cold|hot|warm) (?:is it|will it be)(?: going to be)? (?P<when>today|tonight|tomorrow)",
+      r"(?:what's|what is|whats) the weather (?:going to be|gonna be) like (?P<when>today|tonight|tomorrow|this week)",
+      r"(?:the )?(?:weather|forecast) (?:for )?(?P<when>today|tonight|tomorrow|this week)")
+def _weather_when(m):
+    return Call("weather", {"when": m.group("when").replace("this week", "week"), "focus": "general"})
+
+
 @rule(r"(?:(?:give me|show me|read|open) )?(?:my |the )?(?:weekly (?:recap|briefing|brief|summary)|week in review)")
 def _briefing_weekly(m):
     return Call("briefing", {"action": "weekly"})

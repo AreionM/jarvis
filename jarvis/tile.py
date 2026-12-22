@@ -95,6 +95,25 @@ class TileLink:
         b.handle("restart_jarvis", self._restart)
         b.handle("set_setting", self._set_setting)
         b.handle("teach_alias", self._teach)
+        b.handle("open_briefing", self._open_briefing)
+
+    def _open_briefing(self, args: dict) -> dict:
+        """The tile's briefing button: show today's page (not read out)."""
+        tb = getattr(self.loop, "toolbox", None)
+        if tb is None or not self.cfg.briefing.enabled:
+            return {"ok": False, "message": "Briefings are off in the settings."}
+
+        def show() -> None:
+            try:
+                tb.briefing("open")
+            except Exception as e:
+                log.info("Briefing button: %s", e)
+                self.bus.publish("notice", id="briefing", level="quiet", title="Briefing",
+                                 text=str(e) or "The briefing couldn't open.", sticky=False)
+
+        # Building today's issue can take a few seconds the first time: don't hold the request.
+        threading.Thread(target=show, name="briefing-button", daemon=True).start()
+        return {"ok": True, "message": "Opening your briefing."}
 
     def _history(self, args: dict) -> dict:
         before, limit = args.get("before"), args.get("limit", 50)

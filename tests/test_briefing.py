@@ -806,3 +806,108 @@ def test_page_server_ignores_a_closed_window(caplog):
         with caplog.at_level("WARNING"):
             srv.handle_error(None, ("127.0.0.1", 1))
     assert not caplog.records
+
+
+# -- single-topic answers (not the whole briefing) ------------------------------------------------------
+
+def _forecast(now):
+    hours = [(now.replace(minute=0) + timedelta(hours=i)) for i in range(40)]
+    rain_at = {now.replace(minute=0, hour=21)}
+    raw = {
+        "current": {"temperature_2m": 20.4, "weather_code": 2, "wind_speed_10m": 12, "time": now.strftime("%Y-%m-%dT%H:00")},
+        "hourly": {"time": [h.strftime("%Y-%m-%dT%H:00") for h in hours],
+                   "temperature_2m": [20 - i * 0.3 for i in range(40)],
+                   "weather_code": [63 if h in rain_at else 2 for h in hours],
+                   "precipitation_probability": [80 if h in rain_at else 5 for h in hours]},
+        "daily": {"time": [(now + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)],
+                  "weather_code": [2, 61, 3, 3, 0, 0, 1], "temperature_2m_max": [23, 18, 19, 20, 21, 22, 22],
+                  "temperature_2m_min": [12, 11, 10, 9, 9, 10, 11], "sunset": ["2026-12-22T16:30"] * 7,
+                  "precipitation_probability_max": [80, 70, 10, 5, 0, 0, 55]},
+    }
+    return weather.summarize(raw, now, imperial=False)
+
+
+def test_weather_answers_only_the_question():
+    w = _forecast(NOW)
+    assert weather.answer(w, "now", NOW) == "It's 20 degrees and partly cloudy."
+    assert weather.answer(w, "tonight", NOW, "rain") == "Yes, rain likely from 9 PM tonight."
+    assert weather.answer(w, "tonight", NOW).startswith("Tonight: down to ")
+    assert weather.answer(w, "tomorrow", NOW) == "Tomorrow: light rain, high 18, low 11, 70 percent chance of rain."
+    assert weather.answer(w, "tomorrow", NOW, "rain").startswith("Probably, a 70 percent")
+    assert weather.answer(w, "week", NOW, "rain") == "Rain likely Tuesday, Wednesday and Monday this week."
+    assert weather.answer(w, "now", NOW, "rain") == "No, it's dry out."
+    assert w["as_of"] == NOW.strftime("%Y-%m-%dT%H:00")
+
+
+def test_weather_tool_fetches_fresh_and_says_how_old_a_fallback_is(monkeypatch):
+    calls = []
+    clock = {"now": NOW}
+
+    def section(cfg, now, client):
+        calls.append(now)
+        if len(calls) > 2:
+            raise httpx.ConnectError("down")
+        return _forecast(now)
+
+    monkeypatch.setattr(weather, "section", section)
+    tool = weather.WeatherNow(BriefingConfig(), client=httpx.Client(), now=lambda: clock["now"])
+    assert tool().message.startswith("It's 20 degrees")
+    clock["now"] = NOW + timedelta(minutes=5)
+    tool()
+    assert len(calls) == 2  # asked twice, fetched twice: never an old copy while the service answers
+    clock["now"] = NOW + timedelta(minutes=12)
+    msg = tool().message
+    assert msg.startswith("I can't reach the weather service. As of 7 minutes ago: It's 20 degrees")
+
+
+def test_weather_questions_skip_claude():
+    assert fast_path("What's the weather like outside right now?").name == "weather"
+    assert fast_path("will it rain tonight").args == {"when": "tonight", "focus": "rain"}
+    assert fast_path("what's the forecast for tomorrow").args == {"when": "tomorrow", "focus": "general"}
+    assert fast_path("brief me").name == "briefing"
+
+
+def test_briefing_parts_answer_on_their_own(service):
+    _ready(service)
+    assert service("sales").message.startswith("On sale from your wishlist: ")
+    news_msg = service("game_news").message
+    assert " has " in news_msg and "Good morning" not in news_msg
+    assert service("headlines").message.startswith("Top headlines: ")
+    service.toolbox.steam.find = lambda name: (_ for _ in ()).throw(ToolError("no"))
+    assert "couldn't find" in service("game_news", "Not A Game").message
+
+
+def test_game_sessions_give_play_time(tmp_path):
+    st = stats.Stats(tmp_path / "s.json")
+    day = NOW.date() - timedelta(days=1)
+    t = datetime.combine(day, datetime.min.time()) + timedelta(hours=20)
+    for i in range(0, 91, 1):  # seen every minute from 20:00 to 21:30
+        st.record_game(t + timedelta(minutes=i), "553850", "HELLDIVERS 2")
+    st.record_game(t + timedelta(hours=3), "553850")  # after a long gap: a new session
+    st.record_game(t + timedelta(hours=3, minutes=30), "553850")
+    rec = stats.recap(st.snapshot(), datetime.combine(day, datetime.min.time()),
+                      datetime.combine(NOW.date(), datetime.min.time()), tmp_path)
+    assert rec["played_min"] == 90 and rec["games"][0]["name"] == "HELLDIVERS 2"
+    assert stats.session_minutes({"sessions": []}, day) is None  # not tracked: unknown, not zero
+
+
+def test_briefing_button_status(service):
+    seen = []
+    service.on_status = lambda ready, s: seen.append((ready, s))
+    service.publish_status()
+    _ready(service)
+    service.open_page()
+    assert seen[0] == (False, False) and seen[-1] == (True, True)
+
+
+def test_hours_over_14_and_30_days(tmp_path):
+    games = [SimpleNamespace(app_id=1, name="Rivals", last_played=NOW.timestamp() - 86400)]
+    out = steamfeed.recent_games(games, {"1": 252 * 60}, NOW, two_weeks={"1": 240})
+    assert out[0]["recent_min"] == 240 and out[0]["total_min"] == 252 * 60
+    assert steamfeed.recent_games(games, {}, NOW)[0]["recent_min"] is None  # Steam gave no figure
+    st = stats.Stats(tmp_path / "s.json")
+    t = NOW - timedelta(days=2)
+    st.record_game(t, "1", "Rivals")
+    st.record_game(t + timedelta(minutes=2), "1")
+    month, since = stats.played_last(st.snapshot(), NOW.date() + timedelta(days=1))
+    assert month == {"1": 2} and since == t.date().isoformat()
