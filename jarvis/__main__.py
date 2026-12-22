@@ -175,6 +175,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["list", "get", "set", "teach"])
     p.add_argument("key", nargs="?", help="the setting (teach: what Jarvis heard)")
     p.add_argument("value", nargs="?", help="the new value (teach: what you meant)")
+    p = sub.add_parser("briefing", help="the daily briefing: build it, open the page, hear it, or try the look")
+    p.add_argument("action", choices=["build", "open", "say", "sample"],
+                   help="build: make today's issue now; open: show the page; say: read it out; sample: the page with made-up data")
+    p.add_argument("--weekly", action="store_true", help="the weekly recap instead of the daily one")
+    p.add_argument("--style", choices=["redline", "cyan", "ghost", "banner"], help="sample: try another look")
     from .tools.cli import add_parser as add_tool_parser
 
     add_tool_parser(sub)
@@ -191,6 +196,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import tilesettings
 
         return tilesettings.cli(args.action, args.key, args.value, args.config)
+
+    if args.command == "briefing":
+        from .briefing.cli import run as briefing_cli
+
+        return briefing_cli(load_config(args.config), args.action, args.weekly, args.style)
 
     if args.command == "keys":
         from .creds import setup_interactive

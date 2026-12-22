@@ -8,8 +8,10 @@ from __future__ import annotations
 import dataclasses
 import logging
 import queue
+import re
 import threading
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from . import commandlog
 from .audio import (
@@ -35,6 +37,9 @@ from .timing import Stopwatch
 from .tools import Toolbox
 from .wake import Detection, from_config
 from .wakecheck import WakeChecker
+
+if TYPE_CHECKING:
+    from .briefing.service import BriefingService
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +82,8 @@ class VoiceLoop:
         self._in_followup = False  # the command being handled is a follow-up (the log and tile mark it)
         self._followup_ok = False  # the last command was a spoken answer: listen again without the wake word
         self.checker: WakeChecker | None = None  # "did you say Jarvis?" after a wake (needs the fast recognizer)
+        self.briefing: BriefingService | None = None  # once loaded (v1.6), if [briefing] enabled
+        self._frames_idle = 0  # frames since the last check for due reminders and the briefing offer
 
     @property
     def mixworker(self) -> MixerWorker:
@@ -146,9 +153,24 @@ class VoiceLoop:
         self.stt = load_transcriber(self._stt_config(), out=self.out)
         self.checker = self._build_checker()
         self.handler.warm_brain()  # connect to Claude now, not on the first command
+        self._start_briefing()
         self.speaker.prewarm()  # common replies made ahead of time, in the background
         if not self.speaker.available():
             self.out("No voice ready yet, so replies are chimes. Run: uv run jarvis voice download")
+
+    def _start_briefing(self) -> None:
+        if not self.cfg.briefing.enabled:
+            return
+        try:
+            from .briefing.service import BriefingService
+
+            self.briefing = BriefingService(self.cfg, self.toolbox)
+            self.briefing.on_read = self._read_briefing_from_page
+            self.toolbox.set_briefing(self.briefing)
+            self.briefing.start()
+        except Exception:  # the briefing is extra: never stop Jarvis over it
+            log.exception("Briefing service failed to start")
+            self.briefing = None
 
     def _build_checker(self) -> WakeChecker | None:
         w = self.cfg.wake
@@ -219,6 +241,8 @@ class VoiceLoop:
             delay = min(delay * 2, 30.0)
         if self._mixworker is not None:
             self._mixworker.close()  # puts mic and sound back first
+        if self.briefing is not None:
+            self.briefing.stop()
         self._set_state("stopped")
 
     def _say_problem(self, text: str) -> None:
@@ -261,6 +285,8 @@ class VoiceLoop:
                 self.wake.reset()  # drop any half-decided wake from before the mute
                 self._undo_early_mute()
                 continue
+            elif self._idle_check(mic):
+                continue  # a reminder or the briefing offer was handled
             else:
                 if self.checker is not None:
                     self.checker.feed(frame)
@@ -301,6 +327,114 @@ class VoiceLoop:
                 self._idle_state()
             if mic.dropped_frames:
                 log.debug("Dropped %d mic frames so far", mic.dropped_frames)
+
+    # -- reminders and the briefing (v1.6) ------------------------------------------------------------
+
+    IDLE_CHECK_FRAMES = 12  # about once a second
+
+    def _idle_check(self, mic: MicStream) -> bool:
+        """Between wake words, about once a second: say reminders that came due, and offer the day's
+        briefing. True when something was handled (the frame is then not used for the wake word)."""
+        self._frames_idle += 1
+        if self._frames_idle < self.IDLE_CHECK_FRAMES or self.wake.deciding:
+            return False
+        self._frames_idle = 0
+        if self.toolbox.assistant.asleep:
+            return False
+        try:
+            due = self.toolbox.reminders.coming_due()
+            if due:
+                self._announce_reminders(due)
+                self._after_idle_task(mic)
+                return True
+            if self.briefing is not None and self.briefing.should_offer():
+                self._offer_briefing(mic)
+                self._after_idle_task(mic)
+                return True
+        except Exception:
+            log.exception("Reminder or briefing check failed")
+        return False
+
+    def _after_idle_task(self, mic: MicStream) -> None:
+        self.mixworker.restore()
+        mic.clear()  # not our own voice
+        self.wake.start_cooldown()
+        if self.checker is not None:
+            self.checker.clear()
+        self._idle_state()
+
+    def _announce_reminders(self, due: list) -> None:
+        texts = [r.text for r in due]
+        line = f"Reminder: {texts[0]}." if len(texts) == 1 else f"{len(texts)} reminders: " + ", and ".join(texts[:3]) + "."
+        self.toolbox.reminders.mark_said([r.id for r in due])
+        self.out(f"[reminder] {line}")
+        self.commands.write(outcome="reminder", reminders=texts)
+        self._notices += 1
+        self.on_event("notice", id=f"cmd-{self._notices}", level="quiet", title="Reminder", text=line, sticky=False)
+        with self.busy:
+            if self.toolbox.assistant.mode == "quiet" or not self._say(line):
+                play_chime("ok")
+
+    def _say(self, text: str) -> bool:
+        self.mixworker.duck(self.cfg.ducking.reply_db)
+        self._set_state("speaking")
+        try:
+            return self.speaker.say(text)
+        finally:
+            self.mixworker.restore()
+
+    def _offer_briefing(self, mic: MicStream) -> None:
+        """ "Your briefing's ready." and a yes/no, like closing an app. Asked once a day."""
+        assert self.briefing is not None
+        self.briefing.mark_offered("offered")
+        quiet = self.toolbox.assistant.mode == "quiet"
+        prompt = "Your briefing's ready. Want to hear it?"
+        self.out(f"[briefing] {prompt}")
+        if quiet:  # chimes only: the tile says it instead
+            self.on_event("notice", id="briefing", level="quiet", title="Briefing ready",
+                          text="Say \"brief me\" to hear it, or \"show my briefing\".", sticky=False)
+            return
+        with self.busy:
+            self._set_state("confirm", prompt=prompt)
+            self.tile_answer = None
+            self.on_event("notice", id="confirm", level="confirm", title="Your briefing's ready", text=prompt, sticky=True)
+            if not self._say(prompt):
+                play_chime("ok")
+            mic.clear()
+            self.mixworker.duck()
+            rec = self._record(mic, start_timeout_s=6.0, short_wait=False)
+            if self.tile_answer is not None:
+                answer = "yes" if self.tile_answer else "no"
+            else:
+                answer = "" if rec.status is Status.NO_SPEECH else self.stt.transcribe(rec.audio)[0]
+            self.on_event("notice", id="confirm", level="confirm", title="", text="", sticky=False)
+            self.mixworker.restore()
+            self.out(f"  answer: {answer or '(nothing)'}")
+            yes = is_yes(answer) or bool(re.search(r"\b(go on|hit me|let's hear it|read it|brief me)\b", answer.lower()))
+            self.commands.write(outcome="briefing_offer", answer=answer, ok=yes)
+            self.briefing.mark_offered("yes" if yes else "no" if answer else "no answer")
+            if yes:
+                result = self.toolbox.run("briefing", {"action": "both"})
+                self.out(f"  -> briefing: {result.message}")
+                if not self._say(result.message):
+                    play_chime("ok" if result.ok else "fail")
+            else:
+                self.on_event("notice", id="briefing", level="quiet", title="Briefing",
+                              text="Say \"brief me\" whenever you want it.", sticky=False)
+                if answer and not self._say("Whenever you're ready."):
+                    play_chime("ok")
+
+    def _read_briefing_from_page(self) -> None:
+        """The page's HEAR IT button (from the page server's thread)."""
+        if not self.busy.acquire(timeout=30):
+            return
+        try:
+            result = self.toolbox.run("briefing", {"action": "read"})
+            if not self._say(result.message):
+                play_chime("ok" if result.ok else "fail")
+        finally:
+            self.busy.release()
+            self._idle_state()
 
     def _emit_level(self, values: list[float]) -> None:
         self.on_event("level", bands=values)

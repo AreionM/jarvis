@@ -161,6 +161,23 @@ class Toolbox:
         return self._get("sleep_timer", lambda: SleepTimer(lambda: self.media("pause")))
 
     @property
+    def reminders(self):
+        from ..reminders import Reminders
+
+        return self._get("reminders", lambda: Reminders())
+
+    @property
+    def briefing(self):
+        """The running briefing service (the voice loop sets one up), else a file-only one."""
+        from ..briefing.service import BriefingService
+
+        return self._get("briefing", lambda: BriefingService(self.cfg, self, serve=False))
+
+    def set_briefing(self, service: Any) -> None:
+        with self._lock:
+            self._made["briefing"] = service
+
+    @property
     def ideas(self):
         from .ideas import Ideas
 
@@ -319,6 +336,12 @@ class Toolbox:
 
     def _do_pc(self, action: str, confirmed: bool = False) -> Result:
         return self.pc(action, confirmed)
+
+    def _do_reminder(self, action: str, text: str = "", when: str = "") -> Result:
+        return self.reminders(action, text, when)
+
+    def _do_briefing(self, action: str) -> Result:
+        return self.briefing(action)
 
     def _do_feature_idea(self, idea: str) -> Result:
         return self.ideas.add(idea)
@@ -564,6 +587,36 @@ class Toolbox:
                 "input_schema": _schema({"action": {"type": "string", "enum": list(PC_ACTIONS)}}),
             }
         )
+        tools.append(
+            {
+                "name": "reminder",
+                "description": "Reminders. add: remember to tell the user something ('remind me to call the bank at "
+                "ten', 'remind me tomorrow to return the mic stand'); text is what to remind, without 'remind me "
+                "to'; when is the local time as YYYY-MM-DDTHH:MM, a day as YYYY-MM-DD, or empty if no time was "
+                "given (work it out from the current date and time; 'tonight' with no hour is 20:00, 'in the "
+                "morning' 09:00). list: say what's open. done: tick one off by its words ('I called the bank').",
+                "input_schema": _schema(
+                    {
+                        "action": {"type": "string", "enum": ["add", "list", "done"]},
+                        "text": {"type": "string"},
+                        "when": {"type": "string"},
+                    }
+                ),
+            }
+        )
+        if self.cfg.briefing.enabled:
+            tools.append(
+                {
+                    "name": "briefing",
+                    "description": "The daily briefing (weather, reminders, game news and sales, headlines, a "
+                    "recap of yesterday). read: say it ('brief me', 'what's my briefing'); open: show the page "
+                    "('show my briefing'); both: say it and show it; weekly: the weekly recap; refresh: build it "
+                    "again with the latest news.",
+                    "input_schema": _schema(
+                        {"action": {"type": "string", "enum": ["read", "open", "both", "weekly", "refresh"]}}
+                    ),
+                }
+            )
         tools.append(
             {
                 "name": "feature_idea",

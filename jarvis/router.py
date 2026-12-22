@@ -259,6 +259,36 @@ def _last_game(m):
     return Call("habit", {"action": "launch_last"})
 
 
+_BRIEF = r"(?:(?:daily|morning|today's|todays) )?(?:briefing|brief|news briefing)"
+
+
+@rule(r"brief me|(?:give me|run|start|do) (?:my |the |a )?" + _BRIEF + r"|(?:what's|what is|whats) (?:in )?(?:my |the )?" + _BRIEF,
+      r"(?:my |the )?" + _BRIEF)
+def _briefing_both(m):
+    return Call("briefing", {"action": "both"})
+
+
+@rule(r"(?:read|say|tell me) (?:me )?(?:my |the )?" + _BRIEF + r"(?: (?:out|out loud|again))?")
+def _briefing_read(m):
+    return Call("briefing", {"action": "read"})
+
+
+@rule(r"(?:open|show|show me|bring up|pull up|display) (?:my |the )?" + _BRIEF + r"(?: page)?")
+def _briefing_open(m):
+    return Call("briefing", {"action": "open"})
+
+
+@rule(r"(?:(?:give me|show me|read|open) )?(?:my |the )?(?:weekly (?:recap|briefing|brief|summary)|week in review)")
+def _briefing_weekly(m):
+    return Call("briefing", {"action": "weekly"})
+
+
+@rule(r"(?:what are |list |read |show )?(?:my |the )?reminders",
+      r"(?:do i have |have i got )?any reminders(?: today)?", r"what do i (?:need|have) to (?:do|remember)(?: today)?")
+def _reminders_list(m):
+    return Call("reminder", {"action": "list", "text": "", "when": ""})
+
+
 @rule(r"what do you (?:remember|know about me)|what(?:'s| is) in your memory|list (?:your |my )?memories")
 def _memories(m):
     return Call("remember", {"action": "list", "text": ""})

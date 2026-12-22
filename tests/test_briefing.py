@@ -1,0 +1,579 @@
+"""v1.6: reminders, the briefing's sources, the spoken version, the page and the daily offer."""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from jarvis.briefing import news, stats, steamfeed, weather
+from jarvis.briefing.build import ON_SCREEN, Sources, build, is_weekly, save_issue, speakable
+from jarvis.briefing.page import PageServer, issue_names, nav_for, pick_screen, render, window_command, write_html
+from jarvis.briefing.sample import sample_issue
+from jarvis.briefing.service import BriefingService
+from jarvis.commands import Outcome
+from jarvis.config import DEFAULT_CONFIG_PATH, BriefingConfig, load_config
+from jarvis.reminders import Reminders, parse_when, say_clock
+from jarvis.replies import plan
+from jarvis.router import fast_path
+from jarvis.tools.base import ToolError
+
+NOW = datetime(2026, 12, 22, 8, 14)
+
+
+# -- reminders ------------------------------------------------------------------------------------
+
+@pytest.fixture
+def rem(tmp_path):
+    clock = {"now": NOW}
+    r = Reminders(tmp_path / "reminders.json", now=lambda: clock["now"])
+    r.clock = clock  # type: ignore[attr-defined]
+    return r
+
+
+def test_parse_when_handles_times_days_and_nothing():
+    assert parse_when("2026-12-22T10:00", NOW) == "2026-12-22T10:00"
+    assert parse_when("2026-12-22T10:00:00Z", NOW) == "2026-12-22T10:00"
+    assert parse_when("2026-12-24", NOW) == "2026-12-24"
+    assert parse_when("", NOW) == ""
+    assert parse_when("18:30", NOW) == "2026-12-22T18:30"
+    assert parse_when("07:00", NOW) == "2026-12-23T07:00"  # already past today: tomorrow
+    with pytest.raises(ToolError):
+        parse_when("next blue moon", NOW)
+
+
+def test_say_clock_is_easy_to_speak():
+    assert say_clock(datetime(2026, 1, 1, 10, 0)) == "10 AM"
+    assert say_clock(datetime(2026, 1, 1, 18, 30)) == "6:30 PM"
+    assert say_clock(datetime(2026, 1, 1, 0, 5)) == "12:05 AM"
+
+
+def test_reminders_add_list_and_done(rem):
+    assert rem.add("to call the bank back", "2026-12-22T10:00").message == "I'll remind you at 10 AM."
+    assert rem.add("return the mic stand", "2026-12-24").message == "I'll remind you on Thursday."
+    assert "briefing" in rem.add("look at chairs").message
+    assert [r.text for r in rem.open()] == ["call the bank back", "return the mic stand", "look at chairs"]
+    assert "call the bank back at 10 AM" in rem.describe().message
+    assert rem.finish("I called the bank").message == "Done: call the bank back."
+    assert [r.text for r in rem.open()] == ["return the mic stand", "look at chairs"]
+    with pytest.raises(ToolError):
+        rem.finish("walk the dog")
+    # Saved and read back by a fresh copy.
+    again = Reminders(rem.path, now=lambda: NOW)
+    assert len(again.open()) == 2 and len(again.done_since(NOW - timedelta(days=1))) == 1
+
+
+def test_timed_reminders_come_due_once(rem):
+    rem.add("call the bank", "2026-12-22T10:00")
+    rem.add("a day, not a time", "2026-12-22")
+    assert rem.coming_due() == []
+    rem.clock["now"] = NOW.replace(hour=10, minute=1)
+    due = rem.coming_due()
+    assert [r.text for r in due] == ["call the bank"]  # day-only reminders are never "said"
+    rem.mark_said([r.id for r in due])
+    assert rem.coming_due() == []
+
+
+def test_reminder_tool_and_fast_path():
+    assert fast_path("what are my reminders") == fast_path("any reminders today")
+    assert fast_path("what are my reminders").name == "reminder"
+    assert fast_path("brief me").args == {"action": "both"}
+    assert fast_path("read my briefing").args == {"action": "read"}
+    assert fast_path("show me my briefing").args == {"action": "open"}
+    assert fast_path("weekly recap").args == {"action": "weekly"}
+    assert fast_path("remind me to call the bank at ten") is None  # needs Claude for the time
+
+
+def test_claude_gets_reminder_and_briefing_tools():
+    from jarvis.tools import Toolbox
+
+    names = [t["name"] for t in Toolbox(load_config(DEFAULT_CONFIG_PATH)).definitions()]
+    assert "reminder" in names and "briefing" in names
+
+
+# -- weather --------------------------------------------------------------------------------------
+
+def forecast(now=NOW):
+    day = now.strftime("%Y-%m-%d")
+    hours = [f"{day}T{h:02d}:00" for h in range(24)]
+    codes = [0] * 18 + [61] * 6  # rain from 18:00
+    return {
+        "current": {"temperature_2m": 4.2, "weather_code": 0, "wind_speed_10m": 12.4},
+        "hourly": {"time": hours, "temperature_2m": [3 + h / 6 for h in range(24)], "weather_code": codes,
+                   "precipitation_probability": [0] * 18 + [80] * 6},
+        "daily": {"time": [day], "weather_code": [61], "temperature_2m_max": [7.4], "temperature_2m_min": [0.6],
+                  "sunset": [f"{day}T16:41"], "precipitation_probability_max": [80]},
+    }
+
+
+def test_weather_summary_and_spoken_line():
+    w = weather.summarize(forecast(), NOW, imperial=False)
+    assert (w["temp"], w["sky"], w["hi"], w["lo"], w["rain_from"], w["sunset"]) == (4, "clear", 7, 1, 18, "16:41")
+    assert [h["hour"] for h in w["hours"]] == [9, 12, 15, 18, 21]
+    assert w["hours"][3]["wet"] is True
+    assert weather.spoken(w) == "4 degrees and clear, rain from 6 PM."
+
+
+def test_location_uses_windows_then_city_then_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(weather, "LOCATION_FILE", tmp_path / "loc.json")
+    asked = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        asked.append(req.url.params.get("name"))
+        return httpx.Response(200, json={"results": [{"latitude": 53.8, "longitude": -1.55, "name": "Leeds"}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    loc = weather.resolve_location("auto", "Leeds", client, NOW, ask_windows=lambda: (51.5, -0.1))
+    assert loc["source"] == "windows" and asked == []
+    monkeypatch.setattr(weather, "LOCATION_FILE", tmp_path / "loc2.json")
+    loc = weather.resolve_location("auto", "Leeds", client, NOW, ask_windows=lambda: None)
+    assert loc["name"] == "Leeds" and asked == ["Leeds"]
+    loc = weather.resolve_location("auto", "Leeds", client, NOW + timedelta(minutes=5), ask_windows=lambda: None)
+    assert asked == ["Leeds"]  # cached
+    assert weather.resolve_location("off", "Leeds", client, NOW) is None
+
+
+# -- Steam ----------------------------------------------------------------------------------------
+
+def test_plain_strips_bbcode_and_html():
+    text = "[h1]Patch 1.004[/h1][p]Fixes the <b>extraction</b> bug.[/p] {STEAM_CLAN_IMAGE}/x.png https://x.y &amp; more"
+    assert steamfeed.plain(text) == "Patch 1.004 Fixes the extraction bug. & more"
+    assert steamfeed.plain("word " * 100, 40).endswith("…")
+
+
+def test_steam_id_from_loginusers(tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "loginusers.vdf").write_text(
+        '"users"\n{\n "76561198000000001"\n {\n  "AccountName" "a"\n  "MostRecent" "0"\n }\n'
+        ' "76561198000000002"\n {\n  "AccountName" "b"\n  "MostRecent" "1"\n }\n}\n', encoding="utf-8")
+    assert steamfeed.steam_id(tmp_path) == "76561198000000002"
+    assert steamfeed.steam_id(tmp_path / "nope") is None
+
+
+def steam_api(wishlist_status=200):
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        if path.startswith("/ISteamNews"):
+            return httpx.Response(200, json={"appnews": {"newsitems": [
+                {"title": "Patch 1.004", "url": "https://store.steampowered.com/news/1", "contents": "[p]Fixes.[/p]",
+                 "date": int(NOW.timestamp()) - 3600, "feedname": "steam_community_announcements", "tags": ["patchnotes"]},
+                {"title": "A blog wrote about it", "url": "https://press.example/1", "contents": "x",
+                 "date": int(NOW.timestamp()) - 3600, "feedname": "pcgamer", "feed_type": 0},
+                {"title": "Old news", "url": "https://store.steampowered.com/news/0", "contents": "x",
+                 "date": int(NOW.timestamp()) - 30 * 86400, "feedname": "steam_community_announcements"},
+            ]}})
+        if path.startswith("/IWishlistService"):
+            if wishlist_status != 200:
+                return httpx.Response(wishlist_status)
+            return httpx.Response(200, json={"response": {"items": [{"appid": 1}, {"appid": 2}, {"appid": 3}]}})
+        if path.startswith("/IStoreBrowseService"):
+            ids = [i["appid"] for i in json.loads(req.url.params["input_json"])["ids"]]
+            assert ids == [1, 2, 3]
+            return httpx.Response(200, json={"response": {"store_items": [
+                {"appid": 1, "name": "Deep Rock Galactic", "best_purchase_option": {
+                    "discount_pct": 60, "formatted_final_price": "$11.99", "active_discounts": [{"discount_end_date": 1767000000}]}},
+                {"appid": 2, "name": "Full Price", "best_purchase_option": {"formatted_final_price": "$20"}},
+                {"appid": 3, "name": "Hades II", "best_purchase_option": {"discount_pct": 25, "formatted_final_price": "$22.49"}},
+            ]}})
+        return httpx.Response(404)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_game_news_keeps_recent_official_posts_only():
+    items = steamfeed.game_news(553850, steam_api(), NOW.timestamp() - 3 * 86400)
+    assert [n["title"] for n in items] == ["Patch 1.004"] and items[0]["patch"] and items[0]["summary"] == "Fixes."
+
+
+def test_wishlist_sales_and_a_private_wishlist():
+    out = steamfeed.wishlist_sales("765", steam_api())
+    assert out["count"] == 3 and [s["name"] for s in out["sales"]] == ["Deep Rock Galactic", "Hades II"]
+    assert out["sales"][0]["url"] == "https://store.steampowered.com/app/1/"
+    assert steamfeed.wishlist_sales("765", steam_api(wishlist_status=403)) is None
+
+
+def test_recent_games_window():
+    games = [SimpleNamespace(app_id=1, name="New", last_played=NOW.timestamp() - 86400),
+             SimpleNamespace(app_id=2, name="Old", last_played=NOW.timestamp() - 40 * 86400)]
+    out = steamfeed.recent_games(games, {"1": 90}, NOW)
+    assert [(g["name"], g["total_min"]) for g in out] == [("New", 90)]
+
+
+# -- news -----------------------------------------------------------------------------------------
+
+RSS = b"""<?xml version="1.0"?><rss xmlns:media="http://search.yahoo.com/mrss/"><channel><title>PC News</title>
+<item><title>New Steam Deck confirmed &lt;b&gt;today&lt;/b&gt;</title><link>https://news.example/deck</link>
+<description>&lt;p&gt;Valve says so.&lt;/p&gt;</description><pubDate>Tue, 22 Dec 2026 06:00:00 +0000</pubDate>
+<media:thumbnail url="https://img.example/deck.jpg"/></item>
+<item><title>Not https</title><link>http://news.example/x</link></item>
+<item><title>&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt; Patch day</title><link>https://news.example/p</link>
+<pubDate>Tue, 22 Dec 2026 05:00:00 +0000</pubDate></item>
+</channel></rss>"""
+
+ATOM = b"""<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Atom site</title>
+<entry><title>AMD driver update</title><link rel="alternate" href="https://atom.example/amd"/>
+<updated>2026-12-22T04:00:00Z</updated><summary>Frame pacing fixes.</summary></entry></feed>"""
+
+
+def test_parse_rss_and_atom():
+    rss = news.parse_feed(RSS)
+    assert [s["title"] for s in rss][0] == "New Steam Deck confirmed today"
+    assert rss[0]["image"] == "https://img.example/deck.jpg" and rss[0]["summary"] == "Valve says so."
+    assert all(s["url"].startswith("https://") for s in rss) and len(rss) == 2
+    atom = news.parse_feed(ATOM)
+    assert atom[0]["url"] == "https://atom.example/amd" and atom[0]["source"] == "Atom site"
+
+
+def test_because_you_asked_matches_your_questions(tmp_path):
+    log = tmp_path / "commands.jsonl"
+    rows = [
+        {"ts": (NOW - timedelta(days=2)).isoformat(), "text": "is there a new steam deck coming", "route": "claude",
+         "tools": [], "outcome": "ok"},
+        {"ts": (NOW - timedelta(days=1)).isoformat(), "text": "skip", "route": "fast",
+         "tools": [{"tool": "media"}], "outcome": "ok"},
+        {"ts": (NOW - timedelta(days=20)).isoformat(), "text": "tell me about amd drivers", "route": "claude",
+         "tools": [], "outcome": "ok"},
+    ]
+    log.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    asked = news.recent_questions(log, NOW)
+    assert [a["text"] for a in asked] == ["is there a new steam deck coming"]
+    stories = news.parse_feed(RSS) + news.parse_feed(ATOM)
+    picks = news.because_you_asked(stories, asked, topics=[])
+    assert [p["url"] for p in picks] == ["https://news.example/deck"] and picks[0]["why"].startswith("is there")
+    by_topic = news.because_you_asked(stories, [], topics=["AMD drivers"])
+    assert by_topic[0]["url"] == "https://atom.example/amd" and by_topic[0]["topic"]
+
+
+# -- stats and the recap --------------------------------------------------------------------------
+
+def test_play_time_per_day_comes_from_daily_snapshots(tmp_path):
+    st = stats.Stats(tmp_path / "s.json")
+    st.snapshot_playtime(NOW - timedelta(days=2), {"1": 100, "2": 50}, {"1": "Helldivers 2", "2": "Hades"})
+    st.snapshot_playtime(NOW - timedelta(days=1), {"1": 250, "2": 50}, {})
+    st.record_temps(NOW - timedelta(days=1, hours=-11), gpu=71.4, cpu=None)
+    st.record_temps(NOW - timedelta(days=1, hours=-12), gpu=66, cpu=999)  # nonsense values are dropped
+    st.save(NOW.date())
+    data = stats.Stats(tmp_path / "s.json").data()
+    midnight = datetime.combine(NOW.date(), datetime.min.time())
+    rec = stats.recap(data, midnight - timedelta(days=1), midnight, tmp_path)
+    assert rec["played_min"] == 150 and rec["games"][0]["name"] == "Helldivers 2"
+    assert rec["gpu_peak"] == 71 and rec["cpu_peak"] is None and rec["gpu_hours"][19] == 71
+    two = stats.recap(data, midnight - timedelta(days=2), midnight, tmp_path)
+    assert [d["minutes"] for d in two["daily"]] == [None, 150]  # no snapshot before the first day
+
+
+def test_spotify_plays_are_merged_once(tmp_path):
+    st = stats.Stats(tmp_path / "s.json")
+    item = {"played_at": "2026-12-21T20:00:00Z", "track": {"name": "Nightcall", "artists": [{"name": "Kavinsky"}],
+                                                           "duration_ms": 258000}}
+    assert st.record_plays([item, item]) == 1
+    assert st.record_plays([item]) == 0
+
+
+def test_commands_and_restarts_for_the_recap(tmp_path):
+    rows = [
+        {"ts": "2026-12-21T20:00:00", "text": "Skip.", "route": "fast", "outcome": "ok"},
+        {"ts": "2026-12-21T20:01:00", "text": "skip", "route": "fast", "outcome": "ok"},
+        {"ts": "2026-12-21T20:02:00", "text": "open the pod bay", "route": "claude", "outcome": "failed"},
+        {"ts": "2026-12-21T20:03:00", "outcome": "no_speech"},
+        {"ts": "2026-12-21T20:04:00", "outcome": "wake_rejected"},
+        {"ts": "2026-12-20T20:00:00", "text": "too early", "route": "fast", "outcome": "ok"},
+    ]
+    (tmp_path / "commands.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    (tmp_path / "jarvis.log").write_text(
+        "2026-12-21 21:00:00,123 WARNING jarvis.supervisor: Jarvis stopped unexpectedly (exit 1) after 50 s.\n"
+        "2026-12-19 21:00:00,123 WARNING jarvis.supervisor: Jarvis stopped unexpectedly (exit 1) after 50 s.\n",
+        encoding="utf-8")
+    c = stats.commands_between(tmp_path / "commands.jsonl", datetime(2026, 12, 21), datetime(2026, 12, 22))
+    assert c == {"total": 3, "failed": 1, "misfires": 1, "top": [{"text": "skip", "n": 2}, {"text": "open the pod bay", "n": 1}]}
+    assert stats.restarts_between(tmp_path, datetime(2026, 12, 21), datetime(2026, 12, 22)) == 1
+
+
+def test_sampler_records_and_backs_off_without_sensors(tmp_path):
+    calls = {"temps": 0}
+
+    def temps():
+        calls["temps"] += 1
+        return None, None
+
+    st = stats.Stats(tmp_path / "s.json")
+    s = stats.Sampler(st, temps=temps, playtime=lambda: ({"1": 10}, {"1": "X"}), plays=lambda: [], now=lambda: NOW)
+    for mono in (0, 61, 122, 183, 244):
+        s.tick(mono)
+    assert calls["temps"] == 3  # three misses, then every 10 minutes
+    assert st.data()["playtime"]["2026-12-22"] == {"1": 10}
+
+
+# -- building and speaking --------------------------------------------------------------------------
+
+def test_sample_issue_is_complete_and_short_enough_to_say(tmp_path):
+    issue = sample_issue(NOW, tmp_path)
+    assert issue["sample"] and issue["errors"] == []
+    words = len((issue["spoken"] + " " + ON_SCREEN).split())
+    assert 40 <= words <= 120
+    s = issue["spoken"]
+    assert s.startswith("Good morning. Two reminders today: call the bank back at 10 AM")
+    assert "Helldivers 2 has patch notes out" in s and "™" not in s
+    assert s.index("reminder") < s.index("degrees") < s.index("Helldivers 2 has")  # most important first
+    assert issue["lead"]["kind"] == "game"
+    weekly = sample_issue(NOW, tmp_path, "weekly")
+    assert "Your weekly briefing." in weekly["spoken"] and "this week" in weekly["spoken"]
+
+
+def test_a_broken_source_is_left_out_not_fatal(tmp_path):
+    def boom(t):
+        raise httpx.ConnectError("no internet")
+
+    cfg = BriefingConfig(units="metric")
+    issue = build(cfg, Sources(reminders=Reminders(tmp_path / "r.json", now=lambda: NOW),
+                               overrides={"weather": boom, "games": boom, "news": boom}, log_dir=tmp_path), now=NOW)
+    assert issue["errors"] == ["weather", "games", "news"]
+    assert issue["weather"] is None and issue["spoken"].startswith("Good morning.")
+    assert "Nothing needs you today." in issue["spoken"]
+
+
+def test_weekly_day_and_speakable_names():
+    cfg = BriefingConfig(weekly_day="sunday")
+    assert is_weekly(cfg, datetime(2026, 12, 27).date()) and not is_weekly(cfg, NOW.date())
+    assert not is_weekly(BriefingConfig(weekly_day="never"), datetime(2026, 12, 27).date())
+    assert speakable("HELLDIVERS™ 2") == "Helldivers 2" and speakable("DOOM Eternal") == "DOOM Eternal"
+
+
+def test_briefing_settings_are_checked():
+    with pytest.raises(ValueError):
+        BriefingConfig(weekly_day="someday")
+    with pytest.raises(ValueError):
+        BriefingConfig(news_feeds=["http://insecure.example/feed"])
+    with pytest.raises(ValueError):
+        BriefingConfig(style="neon")
+
+
+# -- the page -------------------------------------------------------------------------------------
+
+def test_render_keeps_hostile_text_inside_the_data(tmp_path):
+    issue = sample_issue(NOW, tmp_path)
+    issue["news"]["stories"][0]["title"] = "</script><script>alert(1)</script>"
+    page = render(issue)
+    assert page.count("</script>") == 2  # the data block's and the code's own
+    assert "__BRIEFING_DATA__" not in page and "\\u003c/script\\u003e" in page
+
+
+def test_issue_files_and_their_links(tmp_path):
+    a = sample_issue(NOW - timedelta(days=1), tmp_path)
+    b = sample_issue(NOW, tmp_path)
+    save_issue(a, tmp_path)
+    p = save_issue(b, tmp_path)
+    write_html(p)
+    assert issue_names(tmp_path) == ["2026-12-21", "2026-12-22"]
+    assert nav_for("2026-12-22", issue_names(tmp_path)) == {"prev": {"href": "2026-12-21.html", "label": "21.12"}}
+    assert (tmp_path / "2026-12-21.html").exists() and (tmp_path / "2026-12-22.html").exists()
+
+
+def test_old_issues_are_pruned(tmp_path):
+    old = sample_issue(NOW - timedelta(days=40), tmp_path)
+    save_issue(old, tmp_path)
+    save_issue(sample_issue(NOW, tmp_path), tmp_path, keep_days=30)
+    assert issue_names(tmp_path) == ["2026-12-22"]
+
+
+def _post(url: str) -> int:
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="POST"), timeout=5) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def test_page_server_needs_the_token_and_only_opens_known_links(tmp_path):
+    save_issue(sample_issue(NOW, tmp_path), tmp_path)
+    read, opened = threading.Event(), []
+    srv = PageServer(tmp_path, on_read=read.set, on_open=opened.append).start()
+    try:
+        with urllib.request.urlopen(srv.url(), timeout=5) as r:
+            page = r.read().decode()
+        assert r.status == 200 and f'"server": "/{srv.token}"' in page.replace("\\u002f", "/")
+        base = f"http://127.0.0.1:{srv.port}"
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(f"{base}/wrong-token/", timeout=5)
+        assert _post(f"{base}/{srv.token}/read") == 204 and read.wait(2)
+        known = "https://store.steampowered.com/news/app/553850"
+        assert _post(f"{base}/{srv.token}/open?url={known}") == 204 and opened == [known]
+        assert _post(f"{base}/{srv.token}/open?url=https://evil.example/") == 403
+        assert _post(f"{base}/{srv.token}/open?url=file:///C:/Windows") == 403
+    finally:
+        srv.close()
+
+
+def test_window_goes_on_the_second_screen():
+    screens = [{"x": 0, "y": 0, "w": 2560, "h": 1400, "primary": True},
+               {"x": -1080, "y": -300, "w": 1080, "h": 1880, "primary": False}]
+    assert pick_screen(screens, "second")["x"] == -1080
+    assert pick_screen(screens, "main")["primary"]
+    assert pick_screen(screens[:1], "second")["primary"]
+    cmd = window_command("msedge.exe", "http://127.0.0.1:1/t/", screens[1], Path("prof"))
+    assert "--app=http://127.0.0.1:1/t/" in cmd and "--window-position=-1080,-300" in cmd
+    assert "--window-size=1080,1880" in cmd
+
+
+# -- the service: offering once a day -----------------------------------------------------------------
+
+class FakeSteam:
+    def __init__(self):
+        self.game = None
+
+    def running(self):
+        return self.game
+
+
+@pytest.fixture
+def service(tmp_path):
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    clock = {"now": NOW, "idle": 2.0, "mic": []}
+    tb = SimpleNamespace(steam=FakeSteam(), reminders=Reminders(tmp_path / "r.json", now=lambda: clock["now"]))
+    opened = []
+    svc = BriefingService(cfg, tb, serve=False, now=lambda: clock["now"], idle=lambda: clock["idle"],
+                          mic_users=lambda: clock["mic"], folder=tmp_path / "issues",
+                          opener=lambda url, which: opened.append(url) or "edge", offer_file=tmp_path / "offer.json",
+                          stats=stats.Stats(tmp_path / "stats.json"))
+    svc.prepare = lambda: None  # tests build by hand
+    svc.clock, svc.opened = clock, opened  # type: ignore[attr-defined]
+    return svc
+
+
+def _ready(svc):
+    issue = sample_issue(svc.clock["now"], svc.folder.parent)
+    issue["kind"] = svc.kind_for(svc.clock["now"].date())
+    save_issue(issue, svc.folder)
+    return issue
+
+
+def test_offer_waits_for_an_issue_and_you(service):
+    assert not service.should_offer()  # nothing built yet
+    _ready(service)
+    service.clock["idle"] = 600
+    assert not service.should_offer()  # away from the PC
+    service.clock["idle"] = 1
+    service._hold_checked = -1e9
+    assert service.should_offer()
+    service.mark_offered("yes")
+    assert not service.should_offer()  # once a day
+    service.clock["now"] = NOW + timedelta(days=1)
+    _ready(service)
+    assert service.should_offer()
+
+
+def test_offer_holds_for_games_calls_and_early_hours(service):
+    _ready(service)
+    service.toolbox.steam.game = "Helldivers 2"
+    assert not service.should_offer()
+    service.toolbox.steam.game = None
+    service.clock["mic"] = ["discord.exe"]
+    service._hold_checked = -1e9
+    assert not service.should_offer()
+    service.clock["mic"] = ["python.exe"]  # Jarvis itself doesn't count
+    service._hold_checked = -1e9
+    assert service.should_offer()
+    service.clock["now"] = NOW.replace(hour=3)
+    assert not service.should_offer()
+
+
+def test_briefing_tool_speaks_and_opens(service):
+    _ready(service)
+    r = service("both")
+    assert r.ok and r.data["always_speak"] and r.message.endswith(ON_SCREEN) and len(service.opened) == 1
+    assert service.offered_today()
+    r = service("read")
+    assert not r.message.endswith(ON_SCREEN) and len(service.opened) == 1
+    assert service("open").message == "It's on your screen."
+    with pytest.raises(ToolError):
+        service("dance")
+
+
+def test_asking_to_hear_it_speaks_even_in_quiet_mode():
+    o = Outcome("read my briefing", "fast", reply="Good morning.", news=True, must_speak=True)
+    assert plan("quiet", o).speak == "Good morning."
+    assert plan("quiet", Outcome("x", "fast", reply="Song", news=True)).speak == ""
+
+
+# -- the voice loop: due reminders and the spoken offer -------------------------------------------------
+
+class _Wake:
+    deciding = False
+
+    def start_cooldown(self):
+        pass
+
+
+@pytest.fixture
+def vloop(monkeypatch, tmp_path):
+    from jarvis import voiceloop as vl
+    from tests.test_feedback import FakeMic, FakeSpeaker, FakeSTT, FakeVAD
+
+    chimes: list[str] = []
+    monkeypatch.setattr(vl, "play_chime", chimes.append)
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    loop = vl.VoiceLoop(cfg, out=lambda m: None)
+    logged: list[dict] = []
+    loop.commands = type("Log", (), {"write": lambda self, **kw: logged.append(kw)})()
+    loop.handler.commands = None
+    loop.vad = FakeVAD()
+    loop.speaker = FakeSpeaker()
+    loop.wake = _Wake()
+    loop.checker = None
+    loop._mute_mic = lambda on: None
+    events: list[tuple] = []
+    loop.on_event = lambda kind, **data: events.append((kind, data))
+    clock = {"now": NOW}
+    loop.toolbox._made["reminders"] = Reminders(tmp_path / "r.json", now=lambda: clock["now"])
+    loop.toolbox._made["voicemeeter"] = None
+    loop._mixworker = SimpleNamespace(duck=lambda *a: None, restore=lambda: None, flush=lambda t: True)
+    loop.mic, loop.chimes, loop.logged, loop.events, loop.clock = FakeMic(), chimes, logged, events, clock
+    loop.FakeSTT = FakeSTT
+    return loop
+
+
+def _tick(loop):
+    for _ in range(loop.IDLE_CHECK_FRAMES - 1):
+        assert loop._idle_check(loop.mic) is False
+    return loop._idle_check(loop.mic)
+
+
+def test_a_due_reminder_is_said_once(vloop):
+    vloop.toolbox.reminders.add("call the bank", "2026-12-22T10:00")
+    assert _tick(vloop) is False
+    vloop.clock["now"] = NOW.replace(hour=10)
+    assert _tick(vloop) is True
+    assert vloop.speaker.said == ["Reminder: call the bank."]
+    assert any(k == "notice" and d["title"] == "Reminder" for k, d in vloop.events)
+    assert _tick(vloop) is False and vloop.speaker.said == ["Reminder: call the bank."]
+
+
+def test_offer_yes_reads_and_opens_the_briefing(vloop, service):
+    _ready(service)
+    vloop.briefing = service
+    vloop.toolbox.set_briefing(service)
+    vloop.stt = vloop.FakeSTT("Yeah, go on.")
+    assert _tick(vloop) is True
+    said = vloop.speaker.said
+    assert said[0] == "Your briefing's ready. Want to hear it?"
+    assert said[1].startswith("Good morning.") and said[1].endswith(ON_SCREEN)
+    assert len(service.opened) == 1 and service.offered_today()
+    assert vloop.logged[-1]["outcome"] == "briefing_offer" and vloop.logged[-1]["ok"] is True
+    assert _tick(vloop) is False  # not again today
+
+
+def test_offer_no_leaves_it_for_later(vloop, service):
+    _ready(service)
+    vloop.briefing = service
+    vloop.toolbox.set_briefing(service)
+    vloop.stt = vloop.FakeSTT("No thanks.")
+    assert _tick(vloop) is True
+    assert vloop.speaker.said == ["Your briefing's ready. Want to hear it?", "Whenever you're ready."]
+    assert service.opened == [] and service.offered_today()

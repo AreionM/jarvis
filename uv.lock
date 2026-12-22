@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11, <3.13"
 resolution-markers = [
     "python_full_version >= '3.12'",
@@ -586,6 +586,7 @@ dependencies = [
     { name = "tomlkit" },
     { name = "voicemeeter-api", marker = "sys_platform == 'win32'" },
     { name = "winrt-runtime", marker = "sys_platform == 'win32'" },
+    { name = "winrt-windows-devices-geolocation", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-foundation", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-foundation-collections", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32'" },
@@ -621,6 +622,7 @@ requires-dist = [
     { name = "tomlkit", specifier = ">=0.15.3" },
     { name = "voicemeeter-api", marker = "sys_platform == 'win32'", specifier = ">=2.6" },
     { name = "winrt-runtime", marker = "sys_platform == 'win32'", specifier = ">=3" },
+    { name = "winrt-windows-devices-geolocation", marker = "sys_platform == 'win32'", specifier = ">=3" },
     { name = "winrt-windows-foundation", marker = "sys_platform == 'win32'", specifier = ">=3" },
     { name = "winrt-windows-foundation-collections", marker = "sys_platform == 'win32'", specifier = ">=3" },
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32'", specifier = ">=3" },
@@ -1601,6 +1603,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/15/76/1f370cf5e1ec870798ea89b66bf334ff21cd2e5beef6a52b48693dc5dfbc/winrt_runtime-4.2.1-cp312-cp312-win32.whl", hash = "sha256:1537eb3fcc6b806e763dccba799c5a02766385db6e19aa2a8dec60be0675ff6c", size = 210302, upload-time = "2026-11-23T23:13:29.408Z" },
     { url = "https://files.pythonhosted.org/packages/ac/70/4dd97c9ca1d59c2f5d96d73969b60add9985ffb940fa0299f20f04fe952f/winrt_runtime-4.2.1-cp312-cp312-win_amd64.whl", hash = "sha256:c4c82b8aace86435f833059d583679e5dfb55260328609ddb8a8ba26bd79036c", size = 252843, upload-time = "2026-11-23T23:13:30.805Z" },
     { url = "https://files.pythonhosted.org/packages/13/35/7783ebc1835eb280e088a14224a1a9b663393cc4ee1a9b9525a1a35a8593/winrt_runtime-4.2.1-cp312-cp312-win_arm64.whl", hash = "sha256:b3d19ff89d585088b28835302e32fff4d41c8f05a3aedb393ca119a1caf5f0d2", size = 239057, upload-time = "2026-11-23T23:13:32.007Z" },
+]
+
+[[package]]
+name = "winrt-windows-devices-geolocation"
+version = "4!10.0.28000.3231"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "winrt-runtime" },
+    { name = "winrt-windows-foundation" },
+    { name = "winrt-windows-foundation-collections" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a3/fa/498117b509d0e66d896655ff56399b1bd04c6573f7e8fddafdec5cb82fa2/winrt_windows_devices_geolocation-4!10.0.28000.3231.tar.gz", hash = "sha256:5875cef8b0bccacb8bb5abf4f80f81d032bf507750da6f811aa555b92f50508f", size = 15362, upload-time = "2026-12-12T19:16:14.826Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/86/72/6949e90e9f92de1c4069ce6fd87b596f3703727d5643e1605fde28386afc/winrt_windows_devices_geolocation-4!10.0.28000.3231-py3-none-any.whl", hash = "sha256:ce23d4333045beb5f604ac2ba78cb8013cf4ab72dd9ef160b83063d665bbfd55", size = 18858, upload-time = "2026-12-12T19:11:54.538Z" },
 ]
 
 [[package]]

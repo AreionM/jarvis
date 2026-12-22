@@ -483,9 +483,13 @@ class Spotify:
             raise ToolError(f"Unknown top list {what!r}.")
         return self._paged(f"/me/top/{what}", {"limit": min(limit, 50), "time_range": PERIODS[period]}, limit)
 
-    def recent_tracks(self, limit: int = 50) -> list[dict]:
+    def recently_played(self, limit: int = 50) -> list[dict]:
+        """Spotify's last plays, newest first: [{played_at, track}] (the briefing's recap keeps them)."""
         data = self._check(self._call("GET", "/me/player/recently-played", params={"limit": min(limit, 50)})).json()
-        return [i["track"] for i in data.get("items", []) if i and i.get("track")]
+        return [i for i in data.get("items", []) if i and i.get("track")]
+
+    def recent_tracks(self, limit: int = 50) -> list[dict]:
+        return [i["track"] for i in self.recently_played(limit)]
 
     def play_my_music(self, source: str, shuffle: bool = True) -> Result:
         """Play from your own listening: liked songs, top tracks or recently played."""

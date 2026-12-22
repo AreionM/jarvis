@@ -22,6 +22,8 @@ def plan(mode: str, outcome: Outcome) -> Reply:
     chime = "ok" if outcome.ok else "fail"
     if outcome.pending:  # "Close Discord?" has to be heard to be answered
         return Reply(speak=outcome.reply, chime="ok")
+    if outcome.must_speak and outcome.reply:  # you asked to hear it ("read my briefing")
+        return Reply(speak=outcome.reply, chime=chime)
     if mode == "quiet":
         return Reply(chime=chime)
     if mode == "talkative" or outcome.news or not outcome.ok:
