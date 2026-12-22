@@ -164,6 +164,7 @@ DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sun
 # The order here is the order of the pages; the tile adds its own "Tile" page after General.
 SECTION_GROUP: dict[str, str] = {
     "You": "General", "Startup": "General", "For testing": "General",
+    "Web lookups": "General", "Question history": "General",
     "Wake word": "Wake word", "Wake check": "Wake word", "Only my voice": "Wake word",
     "Microphone": "Listening", "When you talk": "Listening", "Follow-ups": "Listening",
     "Speech recognition": "Speech recognition", "Whisper": "Speech recognition",
@@ -191,6 +192,25 @@ SCHEMA: tuple[Item, ...] = (
     _i("tile.log", "For testing", "Record the tile's messages",
        "Writes every message between Jarvis and the tile to logs/tile.jsonl, for finding "
        "problems. Leave it off normally.", "bool", advanced=True, words="debug log troubleshoot"),
+    _i("web.enabled", "Web lookups", "Let Jarvis search the web",
+       "Jarvis can look things up online when you ask a question he can't answer from memory "
+       "(\"when does that game come out?\"). Each search costs about 1 US cent on your Claude "
+       "account. Only the lookup goes online: it can't act on your PC.", "bool", restart=False,
+       words="internet search google look up online questions"),
+    _i("web.daily_cap", "Web lookups", "Most searches per day",
+       "Jarvis stops searching for the day after this many. 0 means none.", "int",
+       min=0, max=500, restart=False, words="limit cost budget spend"),
+    _i("web.max_searches", "Web lookups", "Most searches per question",
+       "A question can use up to this many searches before Jarvis answers.", "int",
+       min=1, max=8, restart=False, advanced=True, words="limit cost"),
+    _i("history.enabled", "Question history", "Remember my questions",
+       "Jarvis keeps your questions and his answers on this PC so he can recall them later "
+       "(\"what was that game I asked about yesterday?\"). Say \"forget what I've asked\" or run "
+       "uv run jarvis tool history clear to wipe them.", "bool", restart=False,
+       words="memory recall past questions privacy"),
+    _i("history.keep_days", "Question history", "How long to keep them (days)",
+       "Older questions are dropped.", "int", min=1, max=365, restart=False, advanced=True,
+       words="memory privacy"),
     # --- Wake word
     _i("wake.threshold", "Wake word", "Wake sensitivity",
        "How sure Jarvis must be before it wakes. Lower hears you more easily but may wake by "

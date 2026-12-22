@@ -132,6 +132,7 @@ class CommandHandler:
         outcome = self._handle(text.strip(), claude_only)
         outcome.seconds = time.perf_counter() - start
         if outcome.route == "claude" and outcome.reply and outcome.ok and not _private(outcome):
+            self._note_history(outcome)
             now = time.monotonic()
             self._recent = [r for r in self._recent if now - r[0] < 300][-4:] + [(now, text.strip(), outcome.reply)]
         return outcome
@@ -166,7 +167,7 @@ class CommandHandler:
                 log.debug("on_thinking failed: %s", e)
         started = time.perf_counter()
         try:
-            decision = self.brain.decide(text, self._context(text))
+            decision = self.brain.decide(text, self._context(text), run_tool=self._look)
         except BrainError as e:
             # No Claude (offline, key problem): try the simple local version.
             waited = {"brain": round(time.perf_counter() - started, 3)}  # time lost finding that out
@@ -177,11 +178,27 @@ class CommandHandler:
             return Outcome(text, "error", reply=str(e), ok=False, news=True, timings=waited)
         outcome = Outcome(text, "claude", usage=decision.usage,
                           timings={"brain": round(time.perf_counter() - started, 3)})
+        outcome.results.extend(decision.inspected)  # look-only steps Claude took first (logged)
         if not decision.calls:
             outcome.reply, outcome.news = decision.reply, True
             outcome.ok = decision.reply != "Didn't catch that."
             return outcome
         return self._run(outcome, decision.calls)
+
+    def _look(self, call: Call) -> Result:
+        """Run a look-only tool for Claude (it needs the result before deciding the next step)."""
+        return self.toolbox.run(call.name, call.args)
+
+    def _note_history(self, outcome: Outcome) -> None:
+        """Keep a question and the spoken answer, for "what did I ask yesterday?". Only Claude's
+        answers (quick answers and web lookups), never what friends wrote on Discord."""
+        answered = any(c.name == "look_up" and r.ok for c, r in outcome.results) or not outcome.results
+        if not (answered and outcome.reply and outcome.ok and not _private(outcome)):
+            return
+        try:
+            self.toolbox.history.add(outcome.text, outcome.reply)
+        except Exception as e:  # a notes problem must never stop a command
+            log.debug("History not saved: %s", e)
 
     def _context(self, text: str) -> str:
         """What Claude is told with each command: the date and time, and any remembered facts that fit."""
@@ -194,11 +211,18 @@ class CommandHandler:
             facts = []
         if facts:
             lines.append("Things you remember: " + "; ".join(facts) + ".")
+        try:
+            earlier = self.toolbox.history.relevant(text)
+        except Exception as e:
+            log.debug("History unavailable: %s", e)
+            earlier = []
+        if earlier:
+            lines.append("Earlier questions that look related: " + "; ".join(earlier) + ".")
         cfg = getattr(self.toolbox.cfg, "followup", None)
         keep = cfg.memory_s if cfg else 60.0
         recent = [(h, s) for t, h, s in self._recent if time.monotonic() - t < keep][-3:]
         if recent:
-            clean = [(h.replace('"', "'"), s.replace('"', "'")) for h, s in recent]
+            clean = [(h.replace('"', "'"), s.replace('"', "'")[:240]) for h, s in recent]
             lines.append("Just now: " + " ".join(f'The user said "{h}" and you replied "{s}".' for h, s in clean))
         return "\n".join(lines)
 

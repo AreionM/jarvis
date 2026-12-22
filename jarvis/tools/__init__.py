@@ -149,6 +149,18 @@ class Toolbox:
         return self._get("memory", lambda: Memory())
 
     @property
+    def web(self):
+        from ..websearch import WebSearch
+
+        return self._get("web", lambda: WebSearch(self.cfg.web))
+
+    @property
+    def history(self):
+        from ..history import History
+
+        return self._get("history", lambda: History(self.cfg.history))
+
+    @property
     def habits(self):
         from ..habits import Habits
 
@@ -247,6 +259,30 @@ class Toolbox:
         if action == "list":
             return self.memory.describe()
         raise ToolError(f"Unknown memory action {action!r}.")
+
+    def _do_look_up(self, question: str) -> Result:
+        return self.web.ask(question)
+
+    def _do_check(self, subject: str, query: str) -> Result:
+        """Look without acting: nothing is played, launched or changed."""
+        if subject == "spotify":
+            hit = self.spotify.search(query)
+            what = {"track": "song", "artist": "artist", "album": "album", "playlist": "playlist"}.get(hit["type"], "")
+            by = f" by {hit['by']}" if hit["by"] and hit["type"] in ("track", "album") else ""
+            return Result.done(f"Spotify's closest match for {query} is the {what} {hit['name']}{by}.", news=True)
+        if subject == "steam_game":
+            game = self.steam.find(query)
+            return Result.done(f"Yes, {game.name} is installed.", news=True)
+        if subject == "app":
+            app = self.apps.find(query)
+            return Result.done(f"Yes, {app.name} is in my list of apps.", news=True)
+        raise ToolError(f"I can't check {subject!r}.")
+
+    def _do_recall(self, topic: str = "", days: float = 7) -> Result:
+        return self.history.recall(topic, days)
+
+    def _do_clear_history(self, confirmed: bool = False) -> Result:
+        return self.history.forget(confirmed)
 
     def _do_habit(self, action: str) -> Result:
         if action == "play_usual":
@@ -578,6 +614,49 @@ class Toolbox:
                 "input_schema": _schema({"action": {"type": "string", "enum": ["play_usual", "launch_last"]}}),
             },
         ]
+        tools.append(
+            {
+                "name": "check",
+                "description": "Look without acting, to answer a question or to decide what to do next: spotify = "
+                "whether Spotify has a song, artist, album or playlist and which one is the closest match "
+                "('is this on Spotify?'); steam_game = whether a game is installed; app = whether an app is in "
+                "your list. Nothing is played or opened. You get the result back before you say or do anything more.",
+                "input_schema": _schema(
+                    {"subject": {"type": "string", "enum": ["spotify", "steam_game", "app"]},
+                     "query": {"type": "string", "description": "the song, artist, game or app to look for"}}
+                ),
+            }
+        )
+        if self.cfg.history.enabled:
+            tools.append(
+                {
+                    "name": "recall",
+                    "description": "Look through what the user asked Jarvis before, to answer 'what was that game "
+                    "I asked about yesterday?' or 'what did I ask you last week?'. topic: a few words to match "
+                    "(empty for anything); days: how far back to look. You get the notes back to answer from.",
+                    "input_schema": _schema({"topic": {"type": "string"}, "days": {"type": "number"}}),
+                }
+            )
+            tools.append(
+                {
+                    "name": "clear_history",
+                    "description": "Wipe the notes Jarvis keeps of the user's past questions ('forget what I've "
+                    "asked you'). The user is asked to confirm. Not for 'forget' a single remembered fact: "
+                    "that is the remember tool.",
+                    "input_schema": _schema({}),
+                }
+            )
+        if self.cfg.web.enabled:
+            tools.append(
+                {
+                    "name": "look_up",
+                    "description": "Search the web and say the answer: for questions that need current or specific "
+                    "facts you can't be sure of (release dates, news, scores, 'who sings this', what something is, "
+                    "prices, game patch notes). Pass the question in full words. Not for the time, a sum, or "
+                    "anything you already know well, which you answer yourself without a tool.",
+                    "input_schema": _schema({"question": {"type": "string"}}),
+                }
+            )
         tools.append(
             {
                 "name": "music_source",

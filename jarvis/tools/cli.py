@@ -60,6 +60,15 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p = groups.add_parser("idea", help="save a feature idea to the Todoist project 'Jarvis ideas'")
     p.add_argument("text")
 
+    p = groups.add_parser("web", help="look something up on the web and print the answer (costs about 1 cent)")
+    p.add_argument("question")
+    p = groups.add_parser("check", help="look without acting: is it on Spotify, installed, in my apps")
+    p.add_argument("subject", choices=["spotify", "steam_game", "app"])
+    p.add_argument("query")
+    hi = groups.add_parser("history", help="the questions Jarvis has noted").add_subparsers(dest="action", required=True)
+    hi.add_parser("list", help="show them")
+    hi.add_parser("clear", help="wipe them")
+
     ap = groups.add_parser("app", help="whitelisted apps").add_subparsers(dest="action", required=True)
     ap.add_parser("list", help="list the apps in config.toml")
     p = ap.add_parser("open")
@@ -136,6 +145,20 @@ def run(cfg: Config, args: argparse.Namespace, box: Toolbox | None = None) -> in
             if args.action == "mute":
                 return _show(box.run("mute", {"target": args.target, "on": args.state == "on"}))
             return _show(box.run("output", {"where": args.where}))
+
+        if args.group == "web":
+            return _show(box.run("look_up", {"question": args.question}))
+
+        if args.group == "check":
+            return _show(box.run("check", {"subject": args.subject, "query": args.query}))
+
+        if args.group == "history":
+            if args.action == "clear":
+                print(f"Forgot {box.history.clear()} questions.")
+                return 0
+            for e in box.history.entries():
+                print(f"{e['at']}  {e['asked']}\n    -> {e['answered']}")
+            return 0
 
         if args.group == "idea":
             return _show(box.run("feature_idea", {"idea": args.text}))

@@ -136,7 +136,7 @@ def test_confirmed_close_logs_command_then_answer(loop):  # noqa: F811
     written = []
     loop.handler.commands = type("Log", (), {"write": lambda self, **kw: written.append(kw)})()
     loop.commands = loop.handler.commands
-    loop.handler._brain = type("B", (), {"decide": lambda self, t, context="": Decision(calls=[Call("close_app", {"name": "notepad"})])})()
+    loop.handler._brain = type("B", (), {"decide": lambda self, t, context="", run_tool=None: Decision(calls=[Call("close_app", {"name": "notepad"})])})()
     loop.stt = FakeSTT("get rid of notepad", "yes")
     loop._command(FakeMic(), Detection('hey_jarvis', 0.9, 0.9))
     assert [w["route"] for w in written] == ["claude", "confirm"]
@@ -149,7 +149,7 @@ def test_offline_route_records_time_spent_on_claude(tmp_path):
     cfg = load_config(DEFAULT_CONFIG_PATH)
 
     class Down:
-        def decide(self, text, context=""):
+        def decide(self, text, context="", run_tool=None):
             raise BrainError("I can't reach Claude.")
 
     handler = CommandHandler(Toolbox(cfg), brain=Down())
