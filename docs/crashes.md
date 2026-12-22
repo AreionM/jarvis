@@ -23,8 +23,8 @@ Those mixer objects were made on the tile's poll thread, which `comtypes` had ma
 single-threaded COM apartment when it was first imported there. A `comtypes` pointer calls
 `Release()` when Python frees it. If it is caught in a reference cycle, Python's garbage collector frees
 it on whichever thread happens to trigger a collection, here the mic thread. Releasing a COM object
-from a different apartment than the one that made it is undefined behaviour, and it fits this
-crash exactly: a `Release` through `rpcrt4` into `AudioSes` on the wrong thread.
+from a different apartment than the one that made it is undefined behaviour, and it matches what the dump shows: a COM call through `rpcrt4` into
+`AudioSes` on the mic thread.
 
 This is the likely cause, not a proven one: the dump has no Python frames, and the stack was read by
 scanning for return addresses.
@@ -33,17 +33,23 @@ scanning for return addresses.
 
 - **One COM thread** (`jarvis/comthread.py`). Every call that makes or uses Windows media-control or
   mixer objects (`BrowserMedia.snapshot/control/volume/set_volume`) runs there. The thread joins the
-  multi-threaded apartment before `comtypes` is imported (`sys.coinit_flags`). Only plain values leave
-  it. After each job it runs a garbage collection, and it clears the locals of a failed job's traceback,
-  so COM objects are released on that thread and nowhere else.
+  multi-threaded apartment before `comtypes` is imported (`sys.coinit_flags`), so a stray `Release()`
+  from another thread is allowed by COM. Only plain values leave it. After each mixer call it runs a
+  garbage collection, and it clears the locals of a failed job's traceback, so COM objects are almost
+  always released on that thread (another thread can still trigger a collection first; the apartment
+  is the real protection). A call that hangs times out after 10 s and is dropped, and while the thread
+  is stuck, new calls fail at once instead of queueing. The briefing's Windows location lookup uses the
+  same thread.
 - **Fewer mixer calls:** the browser's volume is read at most every 5 s (`VOLUME_CACHE_S`), and not at
   all when no browser tab is playing media.
 - **Crash reports** (`jarvis/crashlog.py`): `jarvis run` and `jarvis listen` turn on Python's
-  `faulthandler`, writing to `logs/crash.log`. A native crash now leaves every thread's Python stack
-  there. The watchdog names the exit code ("heap corruption (0xC0000374)") and copies that process's
-  report into `jarvis.log` under its "stopped unexpectedly" line. faulthandler also logs exceptions a DLL
-  raises and handles itself, so `crash.log` can have entries from runs that didn't crash; only the
-  report of a process that really ended is copied.
+  `faulthandler`, writing to `logs/crash.log`. Most native crashes now leave every thread's Python stack
+  there. Some don't: a fail-fast (0xC0000409) and some heap-corruption terminations end the process
+  without telling Python. The watchdog names the exit code ("heap corruption (0xC0000374)") and copies
+  the report for that exit code into `jarvis.log` under its "stopped unexpectedly" line.
+  faulthandler also logs exceptions that a DLL raises and handles itself. So when no report matches the
+  exit code, the last one is copied with a warning that it may be unrelated, or the watchdog says
+  there was no report.
 
 ## Reading the next crash
 

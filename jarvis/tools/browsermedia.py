@@ -254,7 +254,7 @@ class BrowserMedia:
         if action not in ("play", "pause", "next", "previous"):
             raise ToolError(f"Unknown media action {action!r}.")
         try:
-            self._com.run(lambda: self._control(action))
+            self._com.run(lambda: self._control(action), collect=True)
         except ToolError:
             raise
         except Exception as e:
@@ -271,20 +271,23 @@ class BrowserMedia:
             raise ToolError("Nothing is playing in your browser.")
         _run(_await(_op(s["session"], action)))
 
-    def volume(self) -> int | None:
+    def volume(self, fresh: bool = False) -> int | None:
+        """The browser's mixer volume in percent. `fresh`: ask the mixer even if the last answer is recent."""
         try:
-            return self._com.run(self._volume)
+            return self._com.run(lambda: self._volume(fresh))
         except Exception:
             return None
 
-    def _volume(self) -> int | None:
+    def _volume(self, fresh: bool = False) -> int | None:
         now = self._clock()
-        if self._volume_cache is not None and now - self._volume_cache[0] < VOLUME_CACHE_S:
+        if not fresh and self._volume_cache is not None and now - self._volume_cache[0] < VOLUME_CACHE_S:
             return self._volume_cache[1]
         try:
             vols = [s.SimpleAudioVolume.GetMasterVolume() for s in self._volume_sessions()]
         except Exception:
             vols = None
+        if self._live:
+            comthread.collect_here()  # the mixer objects are garbage now: free them on this thread
         got = round(max(vols) * 100) if vols else None
         self._volume_cache = (now, got)
         return got
@@ -307,6 +310,9 @@ class BrowserMedia:
             raise ToolError("The browser isn't making sound, so I can't set its volume yet.")
         for s in sessions:
             s.SimpleAudioVolume.SetMasterVolume(percent / 100, None)
+        if self._live:
+            del sessions, s
+            comthread.collect_here()
         self._volume_cache = (self._clock(), percent)
         return percent
 

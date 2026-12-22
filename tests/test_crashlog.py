@@ -32,19 +32,19 @@ def test_report_for_picks_the_pid_and_its_last_report(tmp_path):
           File "jarvis/tools/browsermedia.py", line 160 in _sessions
         === Jarvis pid 30 started 2026-12-21 16:38:20 ===
         """), encoding="utf-8")
-    report = crashlog.report_for(20, log)
+    report = crashlog.report_for(20, path=log)
     assert report[0] == "Windows fatal exception: code 0xc0000374"
     assert any("browsermedia.py" in line for line in report)
     assert not any("handled.py" in line or "old.py" in line for line in report)
-    assert "1 earlier report" in report[-1]
-    assert crashlog.report_for(30, log) == []
-    assert crashlog.report_for(99, log) == []
+    assert "1 other report" in report[-1]
+    assert crashlog.report_for(30, path=log) == []
+    assert crashlog.report_for(99, path=log) == []
 
 
 def test_report_for_reads_the_rotated_file(tmp_path):
     (tmp_path / "crash.log.1").write_text(
         "=== Jarvis pid 7 started x ===\nFatal Python error: Segmentation fault\n", encoding="utf-8")
-    assert crashlog.report_for(7, tmp_path / "crash.log") == ["Fatal Python error: Segmentation fault"]
+    assert crashlog.report_for(7, path=tmp_path / "crash.log") == ["Fatal Python error: Segmentation fault"]
 
 
 def test_a_real_native_crash_lands_in_the_log(tmp_path):
@@ -61,7 +61,7 @@ def test_a_real_native_crash_lands_in_the_log(tmp_path):
     """)
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=60)
     assert proc.returncode != 0
-    report = crashlog.report_for(_pid_in(log), log)
+    report = crashlog.report_for(_pid_in(log), path=log)
     text = "\n".join(report)
     assert report and report[0].startswith(crashlog.REPORT_STARTS)
     assert "poll_browser_media" in text
@@ -84,30 +84,85 @@ def test_supervisor_logs_the_crash_report(caplog):
     codes = [(3221226356, 42), 0]
     asked = []
 
-    def report(pid):
-        asked.append(pid)
+    def report(pid, code):
+        asked.append((pid, code))
         return ["Windows fatal exception: code 0xc0000374", "Thread 0x3 (most recent call first):"]
 
     with caplog.at_level(logging.WARNING, logger="jarvis.supervisor"):
         assert supervisor.supervise(["x"], start=lambda c: codes.pop(0), sleep=lambda s: None,
                                     crash_report=report) == 0
-    assert asked == [42]
+    assert asked == [(42, 3221226356)]
     text = caplog.text
     assert "Jarvis stopped unexpectedly (exit 3221226356, heap corruption (0xC0000374))" in text
     assert "Crash report for pid 42" in text and "0xc0000374" in text
 
 
 def test_supervisor_says_when_there_is_no_report(caplog):
-    codes = [(5, 42), 0]
+    codes = [(0xC0000409, 42), (3, 43), 0]
     with caplog.at_level(logging.WARNING, logger="jarvis.supervisor"):
-        supervisor.supervise(["x"], start=lambda c: codes.pop(0), sleep=lambda s: None, crash_report=lambda p: [])
+        supervisor.supervise(["x"], start=lambda c: codes.pop(0), sleep=lambda s: None,
+                             crash_report=lambda p, c: [])
     assert "No crash report from Jarvis (pid 42)" in caplog.text
+    assert "pid 43" not in caplog.text  # a plain Python error (exit 3) is already in jarvis.log
 
 
 def test_supervisor_survives_a_broken_report(caplog):
-    codes = [(5, 42), 0]
+    codes = [(0xC0000005, 42), 0]
 
-    def broken(pid):
+    def broken(pid, code):
         raise ValueError("bad file")
 
     assert supervisor.supervise(["x"], start=lambda c: codes.pop(0), sleep=lambda s: None, crash_report=broken) == 0
+
+
+def _two_reports(tmp_path):
+    log = tmp_path / "crash.log"
+    log.write_text(textwrap.dedent("""\
+        === Jarvis pid 20 started x ===
+        Windows fatal exception: code 0xc0000374
+
+        Thread 0x3 (most recent call first):
+          File "real.py", line 1 in crash
+        Windows fatal exception: access violation
+
+        Thread 0x4 (most recent call first):
+          File "handled.py", line 2 in later
+        """), encoding="utf-8")
+    return log
+
+
+def test_report_for_picks_the_report_matching_the_exit_code(tmp_path):
+    log = _two_reports(tmp_path)
+    report = crashlog.report_for(20, 0xC0000374, path=log)
+    assert report[0] == "Windows fatal exception: code 0xc0000374"
+    assert any("real.py" in line for line in report) and not any("handled.py" in line for line in report)
+    report = crashlog.report_for(20, 0xC0000005, path=log)
+    assert report[0] == "Windows fatal exception: access violation"
+
+
+def test_report_for_warns_when_no_report_matches(tmp_path):
+    report = crashlog.report_for(20, 0xC0000409, path=_two_reports(tmp_path))
+    assert report[0].startswith("(no report for this exit code")
+    assert any("handled.py" in line for line in report)
+
+
+def test_ctrl_c_in_the_watchdog_stops_the_child(monkeypatch):
+    killed = []
+
+    class Proc:
+        pid = 9
+
+        def wait(self):
+            if not killed:
+                raise KeyboardInterrupt
+            return 1
+
+        def kill(self):
+            killed.append(True)
+
+    monkeypatch.setattr(supervisor.subprocess, "Popen", lambda *a, **k: Proc())
+    try:
+        supervisor._start(["x"])
+    except KeyboardInterrupt:
+        pass
+    assert killed == [True]

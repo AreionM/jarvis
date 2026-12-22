@@ -9,8 +9,10 @@ undefined behaviour in COM and fits the crash.
 So every COM object is now made, used and freed on this one thread:
 - the thread joins the multi-threaded apartment before comtypes is imported (`sys.coinit_flags`),
 - callers hand it a function and get plain Python values back (never a COM object),
-- after a job that touched COM, a garbage collection runs here, so anything caught in a reference
-  cycle is released on this thread instead of whichever thread the collector runs on next.
+- after a job that made comtypes objects, a garbage collection runs here, so anything caught in a
+  reference cycle is most likely released on this thread. That is not a guarantee (another thread can
+  trigger a collection first); the real protection is the multi-threaded apartment, where a Release()
+  from another thread is allowed.
 """
 
 from __future__ import annotations
@@ -20,9 +22,11 @@ import logging
 import queue
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, TypeVar
 
 log = logging.getLogger(__name__)
@@ -36,22 +40,33 @@ class ComThread:
     def __init__(self, name: str = "com-worker", init_com: bool | None = None):
         self.name = name
         self._init_com = sys.platform == "win32" if init_com is None else init_com
-        self._jobs: queue.SimpleQueue[tuple[Callable[[], Any], Future, bool]] = queue.SimpleQueue()
+        self._jobs: queue.SimpleQueue[tuple[Callable[[], Any], Future, bool, float]] = queue.SimpleQueue()
+        self._busy_since: float | None = None
+        self._busy_timeout = DEFAULT_TIMEOUT_S
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
 
     def on_thread(self) -> bool:
         return threading.current_thread() is self._thread
 
-    def run(self, fn: Callable[[], T], timeout: float | None = DEFAULT_TIMEOUT_S, collect: bool = True) -> T:
+    def run(self, fn: Callable[[], T], timeout: float = DEFAULT_TIMEOUT_S, collect: bool = False) -> T:
         """Run `fn` on the COM thread and return its result (or raise its exception).
-        `collect`: run a garbage collection there afterwards. TimeoutError if it takes too long."""
+        `collect`: run a garbage collection there afterwards (for jobs that made comtypes objects).
+        TimeoutError if it takes longer than `timeout`; the job is then dropped if it hasn't started.
+        While a job is stuck past its own timeout, new calls fail at once instead of queueing up."""
         if self.on_thread():
             return fn()
         self._ensure_started()
+        busy_since = self._busy_since
+        if busy_since is not None and time.monotonic() - busy_since > self._busy_timeout:
+            raise TimeoutError(f"{self.name} is stuck on an earlier call")
         done: Future = Future()
-        self._jobs.put((fn, done, collect))
-        return done.result(timeout)
+        self._jobs.put((fn, done, collect, timeout))
+        try:
+            return done.result(timeout)
+        except FutureTimeout:
+            done.cancel()  # not started yet: it never runs, so a late pause can't surprise anyone
+            raise TimeoutError(f"{self.name} took longer than {timeout:.0f} s") from None
 
     def _ensure_started(self) -> None:
         with self._lock:
@@ -63,9 +78,10 @@ class ComThread:
         if self._init_com:
             _join_mta()
         while True:
-            fn, done, collect = self._jobs.get()
+            fn, done, collect, timeout = self._jobs.get()
             if not done.set_running_or_notify_cancel():
                 continue
+            self._busy_since, self._busy_timeout = time.monotonic(), timeout
             ok, value = True, None
             try:
                 value = fn()
@@ -74,12 +90,23 @@ class ComThread:
                 _drop_locals(e)
             del fn
             if collect:
-                gc.collect()  # before answering, so the caller never races the clean-up
+                collect_here()  # before answering, so the caller never races the clean-up
+            self._busy_since = None
             if ok:
                 done.set_result(value)
             else:
                 done.set_exception(value)
             del value
+
+
+def collect_here() -> None:
+    """A garbage collection on this thread, so comtypes objects in reference cycles are released here.
+    Slow collections are logged: they hold the GIL, which the mic callback also needs."""
+    began = time.perf_counter()
+    gc.collect()
+    took = time.perf_counter() - began
+    if took > 0.05:
+        log.info("COM thread garbage collection took %.0f ms", took * 1000)
 
 
 def _drop_locals(exc: BaseException) -> None:

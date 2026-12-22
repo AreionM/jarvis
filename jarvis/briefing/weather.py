@@ -87,18 +87,15 @@ def windows_location(timeout_s: float = 8.0) -> tuple[float, float] | None:
         p = pos.coordinate.point.position
         return round(p.latitude, 2), round(p.longitude, 2)  # about 1 km: enough for weather
 
-    import ctypes
+    from .. import comthread
 
-    # Each build runs on a fresh worker thread: give it its own COM apartment for the call.
-    inited = ctypes.windll.ole32.CoInitializeEx(None, 0) in (0, 1)  # S_OK / S_FALSE
+    # On the shared COM thread, so the WinRT objects are made and freed in one apartment
+    # (see docs/crashes.md).
     try:
-        return asyncio.run(ask())
+        return comthread.shared().run(lambda: asyncio.run(ask()), timeout=timeout_s + 4, collect=True)
     except Exception as e:
         log.info("Windows location failed: %s", e)
         return None
-    finally:
-        if inited:
-            ctypes.windll.ole32.CoUninitialize()
 
 
 def geocode(city: str, client: httpx.Client) -> dict[str, Any] | None:

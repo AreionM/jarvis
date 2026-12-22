@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 
@@ -41,7 +42,7 @@ def test_cyclic_garbage_made_by_a_job_is_freed_on_the_com_thread():
         a.other, b.other = b, a  # a cycle: only the garbage collector frees it
         return "ok"
 
-    assert com.run(job) == "ok"
+    assert com.run(job, collect=True) == "ok"
     assert freed_on == ["com-worker", "com-worker"]
 
 
@@ -115,3 +116,36 @@ def test_a_failed_job_frees_its_objects_on_the_com_thread():
         com.run(job)
     assert freed_on == ["com-worker"]
     assert info.value.__cause__ is not None  # the error itself still reaches the caller
+
+
+def test_a_timed_out_job_is_dropped_and_a_stuck_thread_fails_fast():
+    com = ComThread(init_com=False)
+    release = threading.Event()
+    ran = []
+    with pytest.raises(TimeoutError):
+        com.run(lambda: release.wait(5), timeout=0.2)  # stuck in a "COM call"
+    time.sleep(0.1)  # now past the stuck job's own timeout
+    began = time.monotonic()
+    with pytest.raises(TimeoutError):
+        com.run(lambda: ran.append("late pause"), timeout=5)
+    assert time.monotonic() - began < 1  # failed at once instead of waiting 5 s
+    release.set()
+    while com._busy_since is not None:
+        time.sleep(0.01)
+    assert com.run(lambda: "ok") == "ok"
+    assert ran == []  # the timed-out request never ran later
+
+
+def test_a_queued_job_that_times_out_never_runs():
+    com = ComThread(init_com=False)
+    release = threading.Event()
+    ran = []
+    t = threading.Thread(target=lambda: com.run(lambda: release.wait(5), timeout=10))
+    t.start()
+    while com._busy_since is None:
+        pass
+    with pytest.raises(TimeoutError):
+        com.run(lambda: ran.append(1), timeout=0.1)
+    release.set()
+    t.join()
+    assert com.run(lambda: "ok") == "ok" and ran == []

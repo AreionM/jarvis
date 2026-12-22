@@ -33,7 +33,7 @@ def supervise(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     max_restarts: int | None = None,
-    crash_report: Callable[[int], list[str]] = crashlog.report_for,
+    crash_report: Callable[..., list[str]] = crashlog.report_for,
 ) -> int:
     """Run `command` until it exits with 0. Returns 0 on a clean quit, or 1 if max_restarts ran out.
     `start` returns the exit code, or (exit code, pid) so a native crash's report can be found."""
@@ -58,7 +58,8 @@ def supervise(
             kind = crashlog.describe_exit(code)
             log.warning("Jarvis stopped unexpectedly (exit %s%s) after %.0f s. Restarting in %.0f s.",
                         code, f", {kind}" if kind else "", ran, delay)
-            _log_crash_report(pid, crash_report)
+            if kind:  # a Windows crash code: look for faulthandler's report
+                _log_crash_report(pid, code, crash_report)
         restarts += 1
         if max_restarts is not None and restarts > max_restarts:
             return 1
@@ -66,17 +67,17 @@ def supervise(
         delay = min(delay * 2, MAX_DELAY_S)
 
 
-def _log_crash_report(pid: int | None, crash_report: Callable[[int], list[str]]) -> None:
+def _log_crash_report(pid: int | None, code: int, crash_report: Callable[..., list[str]]) -> None:
     """Copy what faulthandler wrote for the crashed process (all threads' Python stacks) into jarvis.log."""
     if pid is None:
         return
     try:
-        lines = crash_report(pid)
+        lines = crash_report(pid, code)
     except Exception as e:  # the report is a bonus; never let it stop the restart
         log.debug("Couldn't read the crash report: %s", e)
         return
     if not lines:
-        log.warning("No crash report from Jarvis (pid %s): it ended without a fatal error Python could see.", pid)
+        log.warning("No crash report from Jarvis (pid %s): Windows ended it without telling Python first.", pid)
         return
     log.warning("Crash report for pid %s (from logs/crash.log):\n    %s", pid, "\n    ".join(lines))
 
@@ -119,4 +120,9 @@ def _start(command: list[str]) -> tuple[int, int | None]:
     except OSError as e:
         log.error("Couldn't start Jarvis: %s", e)
         return 1, None
-    return proc.wait(), proc.pid
+    try:
+        return proc.wait(), proc.pid
+    except BaseException:  # Ctrl+C in `run --foreground`: the windowless child wouldn't see it
+        proc.kill()
+        proc.wait()
+        raise

@@ -54,8 +54,11 @@ def enable(path: Path = CRASH_LOG) -> bool:
     global _file
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists() and path.stat().st_size > MAX_BYTES:
-            path.replace(path.with_name(path.name + ".1"))
+        try:
+            if path.exists() and path.stat().st_size > MAX_BYTES:
+                path.replace(path.with_name(path.name + ".1"))
+        except OSError:
+            pass  # locked by another program: keep appending rather than lose crash reports
         f = path.open("a", encoding="utf-8")
         f.write(HEADER.format(pid=os.getpid(), when=time.strftime("%Y-%m-%d %H:%M:%S")) + "\n")
         f.flush()
@@ -66,8 +69,29 @@ def enable(path: Path = CRASH_LOG) -> bool:
     return True
 
 
-def report_for(pid: int, path: Path = CRASH_LOG, max_lines: int = REPORT_MAX_LINES) -> list[str]:
-    """The fatal-error lines faulthandler wrote for process `pid` (empty when it wrote none)."""
+# How faulthandler names Windows exceptions; others are written as "code 0x...".
+FAULTHANDLER_NAMES = {
+    0xC0000005: "access violation",
+    0xC000008E: "float divide by zero",
+    0xC0000091: "float overflow",
+    0xC0000094: "int divide by zero",
+    0xC000001D: "illegal instruction",
+    0xC0000006: "in page error",
+    0xC00000FD: "stack overflow",
+}
+
+
+def _matches(line: str, code: int) -> bool:
+    unsigned = code & 0xFFFFFFFF
+    name = FAULTHANDLER_NAMES.get(unsigned)
+    return f"code 0x{unsigned:08x}" in line.lower() or bool(name and line.endswith(name))
+
+
+def report_for(pid: int, code: int | None = None, path: Path = CRASH_LOG,
+               max_lines: int = REPORT_MAX_LINES) -> list[str]:
+    """The fatal-error lines faulthandler wrote for process `pid` (empty when it wrote none).
+    With the exit `code`, the report for that exception is picked; if there is none, the last one
+    is returned under a warning that it may be a handled exception and not the crash."""
     marker = HEADER.split("{when}")[0].format(pid=pid)
     lines: list[str] = []
     for p in (path, path.with_name(path.name + ".1")):
@@ -85,10 +109,22 @@ def report_for(pid: int, path: Path = CRASH_LOG, max_lines: int = REPORT_MAX_LIN
     starts = [i for i, line in enumerate(lines) if line.startswith(REPORT_STARTS)]
     if not starts:
         return []
-    earlier = len(starts) - 1  # handled exceptions earlier in the run; the last report is the crash
-    lines = lines[starts[-1]:]
+    warning = None
+    pick = starts[-1]
+    if code is not None and not lines[pick].startswith("Fatal Python error"):
+        same = [i for i in starts if _matches(lines[i], code)]
+        if same:
+            pick = same[-1]
+        else:
+            warning = ("(no report for this exit code; this is the last exception logged in the run, "
+                       "possibly one a DLL handled itself, so it may be unrelated)")
+    others = len(starts) - 1
+    end = next((i for i in starts if i > pick), len(lines))
+    lines = lines[pick:end]
     if len(lines) > max_lines:
         lines = lines[:max_lines] + ["..."]
-    if earlier:
-        lines.append(f"({earlier} earlier report(s) from this run in {path.name})")
+    if warning:
+        lines.insert(0, warning)
+    if others:
+        lines.append(f"({others} other report(s) from this run in {path.name})")
     return lines
