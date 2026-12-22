@@ -40,7 +40,7 @@ describe('validate', () => {
     const i = item({ type: 'hotkey' });
     expect(validate(i, '<ctrl>+<alt>+m')).toEqual({ ok: true, value: '<ctrl>+<alt>+m' });
     expect(validate(i, 'm')).toMatchObject({ ok: false });
-    expect(validate(i, '')).toMatchObject({ ok: false });
+    expect(validate(i, '')).toEqual({ ok: true, value: '' }); // off
   });
   it('bools and text', () => {
     expect(validate(item({ type: 'bool' }), 0)).toEqual({ ok: true, value: false });
@@ -62,4 +62,53 @@ describe('hotkeys', () => {
 it('groups by section in schema order', () => {
   const g = bySection([item({ section: 'A', key: '1' }), item({ section: 'B', key: '2' }), item({ section: 'A', key: '3' })]);
   expect(g.map((x) => [x.section, x.items.length])).toEqual([['A', 2], ['B', 1]]);
+});
+
+import { byGroup, fold, highlightParts, isDefault, matchScore, screenChoices, shownValue, terms } from '../src/settings';
+
+describe('search', () => {
+  const it2 = item({ key: 'record.end_silence_s', section: 'When you talk', group: 'Listening', label: 'Pause that ends a command', help: 'How long you must be quiet.', keywords: ['cut', 'silence'] });
+  it('folds case, accents and punctuation', () => {
+    expect(fold('Wake-Word  Café!')).toBe('wake word cafe');
+    expect(terms('Turn the music down')).toEqual(['turn', 'music', 'down']);
+    expect(terms('the')).toEqual(['the']);
+  });
+  it('needs every word somewhere and ranks the label first', () => {
+    expect(matchScore(it2, ['pause'])).toBe(10);
+    expect(matchScore(it2, ['silence'])).toBe(6);
+    expect(matchScore(it2, ['listening'])).toBe(5);
+    expect(matchScore(it2, ['quiet'])).toBe(3);
+    expect(matchScore(it2, ['end', 'silence'])).toBeGreaterThan(0);
+    expect(matchScore(it2, ['pause', 'banana'])).toBe(0);
+    expect(matchScore(it2, ['s'])).toBeGreaterThan(0);
+    expect(matchScore(it2, [])).toBe(0);
+  });
+  it('highlights word starts only', () => {
+    expect(highlightParts('Microphone and mic', ['mic'])).toEqual([{ text: 'Mic', hit: true }, { text: 'rophone and ', hit: false }, { text: 'mic', hit: true }]);
+    expect(highlightParts('comic', ['mic'])).toEqual([{ text: 'comic', hit: false }]);
+    expect(highlightParts('Café', ['cafe'])).toEqual([{ text: 'Café', hit: true }]);
+  });
+});
+
+describe('defaults and pages', () => {
+  it('compares values with the default by kind', () => {
+    expect(isDefault(item({ type: 'float', default: 0.5 }), '0.5')).toBe(true);
+    expect(isDefault(item({ type: 'float', default: 0.5 }), 0.35)).toBe(false);
+    expect(isDefault(item({ type: 'list', default: [] }), null)).toBe(true);
+    expect(isDefault(item({ type: 'text', default: '' }), null)).toBe(true);
+    expect(isDefault(item({ type: 'map' }), { a: 'b' })).toBe(true); // no default: never "changed"
+  });
+  it('says values in words', () => {
+    expect(shownValue(item({ type: 'bool' }), true)).toBe('On');
+    expect(shownValue(item({ type: 'choice', choices: [{ value: 'smart', label: 'Smart' }] }), 'smart')).toBe('Smart');
+    expect(shownValue(item({ type: 'hotkey' }), '<ctrl>+<alt>+m')).toBe('Ctrl + Alt + M');
+    expect(shownValue(item({ type: 'text' }), '')).toBe('empty');
+  });
+  it('groups pages in the given order, then the rest', () => {
+    const a = item({ key: 'a', group: 'B' }), b = item({ key: 'b', group: 'A' }), c = item({ key: 'c', section: 'Old' });
+    expect(byGroup([a, b, c], ['A', 'Missing']).map((g) => g.group)).toEqual(['A', 'B', 'Old']);
+  });
+  it('lists screens with an automatic choice', () => {
+    expect(screenChoices([{ name: 'D1', label: 'Screen 1', primary: true }], true)).toEqual([{ value: '', label: 'Automatic' }, { value: 'D1', label: 'Screen 1 (main)' }]);
+  });
 });

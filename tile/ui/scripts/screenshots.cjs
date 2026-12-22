@@ -68,12 +68,23 @@ const server = http.createServer((req, res) => {
   for (const tab of ['all', 'commands', 'timings', 'settings']) {
     t = await open(`console.html#${tab}`, 480, 720); if (tab === 'settings') await t.page.waitForTimeout(300); await shot(t.page, `console-${tab}`, null); await t.ctx.close();
   }
-  t = await open('console.html#settings', 480, 720);
+  // Settings: pages, search, the changed list, errors, the restart bar, and the narrow window.
+  t = await open('console.html#settings', 760, 560);
+  await shot(t.page, 'console-settings-wide', null);
+  await t.page.click('.snav[data-group="Wake word"]');
   await t.page.fill('#f-jarvis-wake-threshold', '0.95'); await t.page.keyboard.press('Enter'); await t.page.waitForTimeout(200);
-  await t.page.fill('#f-jarvis-record-end_silence_s', 'abc'); await t.page.waitForTimeout(100);
   await shot(t.page, 'console-settings-errors', null);
-  await t.page.evaluate(() => document.querySelector('.settings').scrollTop = 900); await t.page.waitForTimeout(100);
-  await shot(t.page, 'console-settings-lower', null);
+  await t.page.fill('.ssearch', 'volume'); await t.page.waitForTimeout(100);
+  await shot(t.page, 'console-settings-search', null);
+  await t.page.fill('.ssearch', ''); await t.page.click('.chip >> text=Changed'); await t.page.waitForTimeout(100);
+  await shot(t.page, 'console-settings-changed', null);
+  await t.page.click('.chip >> text=Changed');
+  await t.page.click('.snav[data-group="Speech recognition"]'); await t.page.click('.frow[data-key="stt.engine"] .segb[data-v="whisper"]'); await t.page.waitForTimeout(150);
+  await shot(t.page, 'console-settings-restart', null);
+  await t.ctx.close();
+  t = await open('console.html#settings', 480, 720);
+  await t.page.fill('.ssearch', 'mic'); await t.page.waitForTimeout(100);
+  await shot(t.page, 'console-settings-narrow', null);
   await t.ctx.close();
   t = await open('notice.html?notices=done,spotify,confirm,error,quiet,steam', 360, 400); await t.page.waitForTimeout(200); await shot(t.page, 'notices-stack', null);
   const n = await t.page.locator('.notice:not(.out)').count();

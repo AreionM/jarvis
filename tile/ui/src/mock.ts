@@ -7,6 +7,7 @@ import type { Bridge } from './bridge';
 import type { BusMessage, HistoryItem, JarvisState, Layout, Notice, SettingItem, SettingsPayload, ViewState } from './types';
 import { DEFAULT_LINES } from './state';
 import { TILE_SCHEMA } from './settings';
+import schemaJson from './schema.json';
 
 type Listener = (payload: any) => void;
 
@@ -45,28 +46,21 @@ function history(n: number): HistoryItem[] {
 }
 const OLD = history(130);
 
-const SCHEMA: SettingItem[] = [
-  { key: 'wake.threshold', section: 'Listening', label: 'Wake sensitivity', help: 'Lower wakes more easily, higher needs a clearer “hey Jarvis”. Start at 0.35.', type: 'float', min: 0.1, max: 0.9 },
-  { key: 'record.end_silence_s', section: 'Listening', label: 'Wait after you stop talking', help: 'Seconds of quiet before Jarvis decides you are done. Shorter feels faster but can cut you off.', type: 'float', min: 0.2, max: 2 },
-  { key: 'stt.model', section: 'Listening', label: 'Speech model', help: 'Bigger understands better but is slower on the CPU.', type: 'choice', choices: ['base.en', 'small.en', 'medium.en'], restart: true },
-  { key: 'audio.device', section: 'Listening', label: 'Microphone', help: 'Which microphone Jarvis listens to.', type: 'device', choices: ['System default', 'USB microphone', 'Headset microphone'], restart: true },
-  { key: 'replies.mode', section: 'Replies', label: 'How much Jarvis says', help: 'Smart speaks only when there is news. Quiet never speaks. Talkative says everything.', type: 'choice', choices: [{ value: 'smart', label: 'Smart' }, { value: 'quiet', label: 'Quiet' }, { value: 'talkative', label: 'Talkative' }] },
-  { key: 'replies.thinking_tick', section: 'Replies', label: 'Soft tick while thinking', help: 'A small sound so you know Claude is working on it.', type: 'bool' },
-  { key: 'replies.voice', section: 'Replies', label: 'Voice name', help: 'The voice used for spoken replies.', type: 'text' },
-  { key: 'hotkeys.mute_listening', section: 'Keys', label: 'Mute listening', help: 'Works anywhere, even in a game.', type: 'hotkey' },
-  { key: 'hotkeys.push_to_talk', section: 'Keys', label: 'Talk without the wake word', help: 'Press, then say a command.', type: 'hotkey' },
-  { key: 'ducking.depth_db', section: 'Sound', label: 'How far PC audio dips', help: 'Decibels the game and music drop while Jarvis listens.', type: 'int', min: 0, max: 30 },
-  { key: 'discord.mute_mic_while_listening', section: 'Discord', label: 'Mute my mic while Jarvis listens', help: 'Friends will not hear your command after “hey Jarvis”.', type: 'bool' },
-  { key: 'wake.extra_words', section: 'Listening', label: 'Other wake words', help: 'Extra words that wake Jarvis, one per line.', type: 'list', restart: true },
-  { key: 'apps', section: 'Apps and games', label: 'Apps Jarvis may open', help: 'Name on the left, what to start on the right. Only these can be opened or closed.', type: 'map' },
-  { key: 'games.aliases', section: 'Apps and games', label: 'Game nicknames', help: 'When Jarvis mishears a game, add what it heard on the left and the real name on the right.', type: 'map' },
-];
+// The real schema, written by `jarvis settings schema` (a Python test keeps it in step).
+const SCHEMA = schemaJson.schema as SettingItem[];
+const GROUPS = schemaJson.groups as string[];
+// Defaults, plus a few changed values so "Changed" and Reset have something to show.
 const VALUES: Record<string, unknown> = {
-  'wake.threshold': 0.35, 'record.end_silence_s': 0.5, 'stt.model': 'small.en', 'audio.device': 'USB microphone', 'replies.mode': 'smart', 'replies.thinking_tick': true,
-  'replies.voice': 'Kokoro', 'hotkeys.mute_listening': '<ctrl>+<alt>+m', 'hotkeys.push_to_talk': '<ctrl>+<alt>+j', 'ducking.depth_db': 10, 'discord.mute_mic_while_listening': true,
-  'wake.extra_words': ['jarvis'], apps: { discord: 'Discord.exe', 'notepad++': 'notepad++.exe', spotify: 'Spotify.exe' }, 'games.aliases': { 'hell divers': 'HELLDIVERS 2' },
+  ...Object.fromEntries(SCHEMA.map((i) => [i.key, 'default' in i ? i.default : i.type === 'map' ? {} : i.type === 'bool' ? false : ''])),
+  'wake.threshold': 0.35, 'wake.bare_jarvis': true, 'wake.bare_threshold': 0.6, 'wake.verifier': false, 'audio.input_device': 'USB Microphone',
+  'replies.engine': 'elevenlabs', 'replies.speed': 1.15, 'discord.mute_mic_while_listening': true, 'startup.logon': true,
+  'stt.vocabulary': ['Jarvis', 'Spotify', 'Steam', 'Discord'],
+  'apps.programs': { discord: 'Discord.exe', 'notepad++': 'notepad++.exe', spotify: 'Spotify.exe' }, 'apps.nicknames': { browser: 'discord' },
+  'voicemeeter.mic': 'Strip[0]', 'voicemeeter.pc_audio': 'Strip[3]', 'voicemeeter.music': 'Strip[4]', 'voicemeeter.speakers': 'Bus[0]', 'voicemeeter.headphones': 'Bus[1]',
+  'games.aliases': { 'hell divers': 'HELLDIVERS 2' }, 'spotify.playlists': { 'discover weekly': '37i9dQZEVXcOHZeMPZZvmE' },
 };
-const TILE_VALUES: Record<string, unknown> = { layout: 'full', screen: 'Screen 1', alerts_on: 'screen2', pause_when: 'never', fullscreen_scope: 'same_monitor', always_on_top: true, remember_position: true };
+const MICS = [{ value: '', label: "Computer's default" }, { value: 'USB Microphone', label: 'USB Microphone' }, { value: 'Headset Microphone', label: 'Headset Microphone' }];
+const TILE_VALUES: Record<string, unknown> = { layout: 'full', screen: null, notice_screen: null, alerts_on: 'screen2', pause_when: 'never', fullscreen_scope: 'same_monitor', always_on_top: true, remember_position: true };
 
 export function createMock(): Bridge & { ctl: MockCtl } {
   const q = new URLSearchParams(location.search);
@@ -88,6 +82,7 @@ export function createMock(): Bridge & { ctl: MockCtl } {
   let volume = 62;
   const tileVals = { ...TILE_VALUES, layout } as Record<string, unknown>;
   const settings = { ...VALUES };
+  const pending = new Set<string>(q.get('pending') ? q.get('pending')!.split(',') : []);
   let timers: number[] = [];
   let t = 7;
 
@@ -196,13 +191,21 @@ export function createMock(): Bridge & { ctl: MockCtl } {
         const more = OLD.filter((x) => !before || x.ts < before).length > items.length;
         return { items, more };
       }
-      case 'get_settings': return { values: settings, schema: SCHEMA } satisfies SettingsPayload;
+      case 'get_settings': return {
+        values: settings, groups: GROUPS, can_restart: true, pending_restart: [...pending],
+        schema: SCHEMA.map((i) => (i.key === 'audio.input_device' ? { ...i, choices: MICS } : i)),
+      } satisfies SettingsPayload;
       case 'set_setting': {
-        if (a.key === 'wake.threshold' && a.value > 0.8) throw new Error('A threshold that high would never wake. Use 0.8 or less.');
-        if (a.key === 'replies.voice' && !String(a.value)) throw new Error('Pick a voice name.');
-        settings[a.key] = a.value; setTimeout(() => bus({ kind: 'settings', values: settings }), 5);
-        return { ok: true, restart: !!SCHEMA.find((s) => s.key === a.key)?.restart };
+        if (a.key === 'wake.threshold' && a.value > 0.8) throw new Error('Wake sensitivity must be between 0.1 and 0.9');
+        if (a.key === 'replies.voice' && !String(a.value)) throw new Error("Piper voice: it can't be empty");
+        const same = JSON.stringify(settings[a.key]) === JSON.stringify(a.value);
+        const restart = !same && !!SCHEMA.find((s) => s.key === a.key)?.restart;
+        if (restart) pending.add(a.key);
+        settings[a.key] = a.value; setTimeout(() => bus({ kind: 'settings', values: settings, pending_restart: [...pending] }), 5);
+        return { ok: true, restart };
       }
+      case 'restart_jarvis':
+        pending.clear(); setTimeout(() => location.reload(), 600); return { ok: true };
     }
     throw new Error(`Jarvis does not know “${name}”.`);
   };
@@ -214,7 +217,8 @@ export function createMock(): Bridge & { ctl: MockCtl } {
         case 'bus_request': return request((a as any).name, (a as any).args ?? {}) as never;
         case 'set_layout': doLayout((a as any).layout); return undefined as never;
         case 'current_layout': return { layout, screen: 'Screen 1', paused } as never;
-        case 'tile_settings': return { ...tileVals, screens: ['Screen 1', 'Screen 2 (right)'] } as never;
+        case 'tile_settings': return { ...tileVals } as never;
+        case 'screens': return [{ name: '\\\\.\\DISPLAY1', label: 'Screen 1 (1920x1080)', primary: true }, { name: '\\\\.\\DISPLAY2', label: 'Screen 2 (1050x1680)', primary: false }] as never;
         case 'set_tile_setting': tileVals[(a as any).key] = (a as any).value; if ((a as any).key === 'layout') doLayout((a as any).value); return undefined as never;
         case 'open_console': window.open(`console.html${(a as any).tab ? `#${(a as any).tab}` : ''}`, '_blank', 'width=480,height=720'); return undefined as never;
         case 'dock_preview': dockPreview((a as any).edge); return undefined as never;

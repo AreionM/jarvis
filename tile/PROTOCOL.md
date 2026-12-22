@@ -28,12 +28,12 @@ Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
   - `steam`: `game` (name or null), `app_id`, `started_at` (ISO), `download` (`{name, pct}` for a Steam download in progress, pct null until it starts; or null).
   - `readout`: `cpu_pct`, `gpu_c` (null if unknown) — sent by Jarvis every 2 s while the tile wants it.
   - `level`: `bands` (12 floats 0..1), 12.5 per second, only while wanted. Not kept in the backlog.
-  - `settings`: `values` (full settings object, see section 3) after any change.
+  - `settings`: `values` (full settings object, see section 3) after any change, and `pending_restart` (keys saved this run that wait for a restart).
 - Requests (`{"type":"request","id":n,"name":...,"args":{...}}` -> `response`):
   `ping`, `mute_listening` {on}, `talk_now`, `media` {action: play|pause|next|previous},
   `typed_command` {text}, `confirm_answer` {yes: bool}, `history` {before?, limit?},
   `want_levels` {on}, `want_now_playing` {on}, `want_readout` {on},
-  `get_settings`, `set_setting` {key, value}.
+  `get_settings`, `set_setting` {key, value}, `restart_jarvis` (see section 3).
 
 ## 2. Shell <-> UI (inside the app)
 
@@ -51,10 +51,19 @@ Implemented by `jarvis/tilebus.py`; read its docstring for the exact framing.
 
 ## 3. Settings
 
-`get_settings` returns `{"values": {...}, "schema": [...]}` where each schema
-item is `{key, section, label, help, type: bool|int|float|choice|text|list|map|hotkey|device, choices?, min?, max?, restart?: bool}`.
+`get_settings` returns `{"values": {...}, "schema": [...], "groups": [...], "pending_restart": [...], "can_restart": bool}` where each schema
+item is `{key, group, section, label, help, type: bool|int|float|choice|text|list|map|hotkey|device, choices?, item_choices?, min?, max?, restart: bool, optional?, advanced?, keywords?, default?}`.
 `set_setting` validates with the typed config and answers `{"ok": true, "restart": bool}` or a plain-words error.
 Keys and tokens are never part of either.
+
+Settings page (2026-12-22, `ui/src/settingsview.ts`):
+- `group` is the page (the list on the left), `groups` their order; the UI puts its own "Tile" page (shell settings) after General. `section` is a heading inside a page.
+- `choices` may be plain strings or `{value, label}`. For `audio.input_device` Jarvis fills `choices` with the microphones Windows reports (`""` = the computer's default).
+- `keywords` are extra words search matches ("mic", "timeout"); search also matches label, section, page, choice names, help and the key, every typed word must match, and the best matches come first.
+- `default` is what Reset puts back (absent for your own lists such as apps, and for mixer channels). A value that differs from it marks the setting as changed (the "Changed" filter, the gold mark, the dot on the page).
+- `advanced` settings are hidden until "Show advanced" (remembered per PC) unless changed; search always finds them.
+- `restart_jarvis` works only under the watchdog (`jarvis run`): Jarvis quits with exit code 75 and the watchdog starts it again at once. `can_restart` says whether it is available; otherwise the page says to quit from the tray and start again.
+- `src/schema.json` is the schema as `jarvis settings schema` prints it, used by the mock and the UI tests; a Python test fails when it is out of date.
 
 ## 4. Product decisions (Aaron, 2026-12-18)
 

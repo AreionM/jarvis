@@ -37,6 +37,7 @@ const ICONS: Record<string, string> = {
   up: '<path d="M6 15l6-6 6 6"/>',
   steam: '<path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="2"/>',
   volume: '<path d="M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 010 6"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
 };
 const FILLED: Record<string, string> = {
