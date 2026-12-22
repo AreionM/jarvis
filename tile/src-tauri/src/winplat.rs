@@ -408,8 +408,6 @@ mod imp {
         }
     }
 
-    /// WebView2 memory target: LOW while paused, NORMAL otherwise
-    /// (`ICoreWebView2_19`). Must run on the main thread (with_webview does).
     /// When the page calls `window.close()`, WebView2 only raises WindowCloseRequested: close the
     /// window then (the briefing page closes itself on Esc).
     pub fn close_on_window_close(webview: &tauri::webview::PlatformWebview, hwnd: isize) {
@@ -429,6 +427,8 @@ mod imp {
         }
     }
 
+    /// WebView2 memory target: LOW while paused, NORMAL otherwise
+    /// (`ICoreWebView2_19`). Must run on the main thread (with_webview does).
     pub fn set_memory_low(webview: &tauri::webview::PlatformWebview, low: bool) {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
             ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,

@@ -551,6 +551,25 @@ fn on_tile_event(app: &AppHandle, msg: &Value) {
     }
 }
 
+/// The origin the briefing window may show (set by the newest `open_page`).
+static BRIEFING_ORIGIN: Mutex<String> = Mutex::new(String::new());
+
+/// Put a framed window's outer edges on `r`: `set_size` sizes the page area, so take off the frame.
+fn place_framed(w: &WebviewWindow, r: Rect) {
+    let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
+    let _ = w.set_size(PhysicalSize::new(r.w, r.h));
+    if let (Ok(outer), Ok(inner)) = (w.outer_size(), w.inner_size()) {
+        let fw = outer.width.saturating_sub(inner.width);
+        let fh = outer.height.saturating_sub(inner.height);
+        if fw > 0 || fh > 0 {
+            let _ = w.set_size(PhysicalSize::new(
+                r.w.saturating_sub(fw).max(1),
+                r.h.saturating_sub(fh).max(1),
+            ));
+        }
+    }
+}
+
 /// Only Jarvis's own page server: `http://127.0.0.1:<port>/...`, nothing else.
 fn local_page_url(raw: &str) -> Option<tauri::Url> {
     if !raw.starts_with("http://127.0.0.1:") {
@@ -587,14 +606,14 @@ fn open_page(app: &AppHandle, msg: &Value) {
         .unwrap_or("second");
     let Some(main) = main_window(app) else { return };
     let rect = geometry::briefing_rect(&monitors(&main), screen);
-    // The page may only move within the server it came from (its own tabs, ?query, #hash).
-    let origin = format!("http://127.0.0.1:{}/", url.port().unwrap_or(0));
+    // The page may only move within the server it came from (its own tabs, ?query, #hash). Jarvis
+    // may restart on another port, so the allowed origin follows the newest page.
+    *lock(&BRIEFING_ORIGIN) = format!("http://127.0.0.1:{}/", url.port().unwrap_or(0));
     if let Some(w) = app.get_webview_window(BRIEFING) {
         let _ = w.navigate(url);
         let _ = w.set_title(&title);
         if let Some(r) = rect {
-            let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
-            let _ = w.set_size(PhysicalSize::new(r.w, r.h));
+            place_framed(&w, r);
         }
         let _ = w.unminimize();
         let _ = w.show();
@@ -606,12 +625,11 @@ fn open_page(app: &AppHandle, msg: &Value) {
         .decorations(true)
         .resizable(true)
         .visible(false)
-        .on_navigation(move |u| u.as_str().starts_with(&origin))
+        .on_navigation(|u| u.as_str().starts_with(lock(&BRIEFING_ORIGIN).as_str()))
         .build();
     let Ok(w) = built else { return };
     if let Some(r) = rect {
-        let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
-        let _ = w.set_size(PhysicalSize::new(r.w, r.h));
+        place_framed(&w, r);
     }
     // The page closes itself on Esc with window.close(); WebView2 only asks, so close the window then.
     #[cfg(windows)]
