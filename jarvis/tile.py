@@ -184,10 +184,19 @@ class TileLink:
                     d["item_choices"] = servers + [c for c in chosen if c not in servers]
         if link is not None and link.people:  # tick the friends from the people Jarvis has come across
             chosen = [str(x) for x in data["values"].get("discord.friends") or []]
+            from .discordlink import clean_name
+
             names = link.people_names()
+            by_clean = {clean_name(n).lower(): n for n in names}
+            merged: list[str] = []  # "♰ Freya ♰" and "Freya" are one person: show and tick them once
+            for c in chosen:
+                c = by_clean.get(clean_name(c).lower(), c)
+                if c not in merged:
+                    merged.append(c)
+            data["values"]["discord.friends"] = merged
             for d in data["schema"]:
                 if d["key"] == "discord.friends":
-                    d["item_choices"] = names + [c for c in chosen if c not in names]
+                    d["item_choices"] = names + [c for c in merged if c not in names]
         data["pending_restart"] = sorted(self._pending_restart)
         data["can_restart"] = self.restart is not None
         return data

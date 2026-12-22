@@ -712,3 +712,20 @@ def test_friends_match_clean_names_and_ids():
 def test_fast_path_for_the_new_questions(text, action, name):
     call = fast_path(text)
     assert call.name == "discord" and call.args["action"] == action and call.args.get("name") == name
+
+
+def test_bots_and_webhooks_stay_out_of_people_and_asks():
+    lk, _ = link()
+    lk.people["9"] = {"name": "Old Hook", "last": "", "count": 1}
+    hook = {"title": "Server announcements", "body": "wanna game tonight?",
+            "message": {"webhook_id": "9", "author": {"id": "9", "username": "Server announcements"}}}
+    lk.on_notification(hook)
+    lk.on_notification({"title": "Bot", "body": "wanna play?", "message": {"author": {"id": "8", "username": "bot", "bot": True}}})
+    assert "9" not in lk.people and "8" not in lk.people
+    assert not lk.asks and len(lk.messages) == 2
+
+
+def test_people_names_show_a_person_once_with_clean_spelling():
+    lk, _ = link()
+    lk.people = {"1": {"name": "Freya", "last": "b", "count": 3}, "2": {"name": "♰ Freya ♰", "last": "a", "count": 1}}
+    assert lk.people_names() == ["Freya"]
