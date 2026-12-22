@@ -52,6 +52,17 @@ input, select, textarea { font: inherit; }
 .btn:hover:not(:disabled) { background: rgba(247, 80, 73, 0.18); }
 .btn.on { border-color: var(--red); background: rgba(247, 80, 73, 0.4); color: var(--pale); }
 .btn.solid { border-color: var(--red); background: rgba(247, 80, 73, 0.4); color: var(--pale); }
+/* STOP chip: only while Jarvis speaks. Red outline like YES/NO, cyan on hover, a filled square. */
+.stopb { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--red); background: rgba(247, 80, 73, 0.14); color: var(--pale); font: inherit; font-size: 13px; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; flex: none; }
+.stopb[hidden] { display: none; }
+.stopb:hover, .stopb:focus-visible { border-color: var(--cyan); color: var(--cyan); background: rgba(94, 246, 255, 0.1); outline: none; }
+.status > .stopb { position: absolute; right: 16px; top: 34px; height: 34px; padding: 0 14px; font-size: 14px; }
+.c-top > .stopb { margin: 2px 6px 0 0; }
+.b-status { position: relative; }
+.b-status > .stopb { position: absolute; right: 10px; top: 8px; margin: 0; }
+.stopb.wide { width: 100%; margin-top: 6px; height: 24px; font-size: 11px; }
+.stopb.icon { width: 26px; height: 26px; padding: 0; margin-right: 4px; }
+.stopb.icon span { display: none; }
 /* briefing button: a cyan square in the corner while today's briefing is new; red while it couldn't open */
 .btn.brief { position: relative; }
 .btn.brief .bdot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; background: var(--cyan); box-shadow: 0 0 6px rgba(94, 246, 255, 0.7); display: none; }
@@ -469,3 +480,8 @@ body.notice-page { background: transparent; }
 /* a narrow full tile: tighter header, then the GPU readout gives way so the buttons stay whole */
 @media (max-width: 440px) { .layout-full .hdr { gap: 10px; } }
 @media (max-width: 380px) { .layout-full .hdr > :nth-child(3) { display: none; } }
+/* narrow full tile: STOP moves up beside JARVIS // STATUS (in place of the SYS tag) so it never covers the word */
+@media (max-width: 420px) {
+  .status > .stopb { top: 6px; height: 24px; padding: 0 8px; font-size: 12px; }
+  .status:has(> .stopb:not([hidden])) .top > :last-child { visibility: hidden; }
+}

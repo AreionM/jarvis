@@ -180,6 +180,7 @@ export function createMock(): Bridge & { ctl: MockCtl } {
       case 'volume': volume = a.percent; console.info('[mock] volume', a.target, a.percent); return { percent: volume };
       case 'mute_listening': setView(a.on ? 'muted' : 'listening'); return {};
       case 'talk_now': setView('listening'); return {};
+      case 'stop_talking': { const was = view === 'speaking'; if (was) setView('listening'); return { stopped: was }; }
       case 'open_briefing':
         if (q.get('briefing') === 'fail') return { ok: false, message: 'The briefing page could not start' };
         setTimeout(() => bus({ kind: 'briefing', ready: true, seen: true }), 5); return { ok: true };
