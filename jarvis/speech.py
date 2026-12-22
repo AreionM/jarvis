@@ -109,12 +109,16 @@ class StreamPlayer:
         self._pending: list[np.ndarray] = []
         self._buffered = 0
         self._stream: Any = None
+        self._aborted = False
+        self._lock = threading.Lock()
 
     @property
     def playing(self) -> bool:
         return self._stream is not None
 
     def write(self, audio: np.ndarray) -> None:
+        if self._aborted:
+            return
         if self._stream is None:
             self._pending.append(audio)
             self._buffered += len(audio)
@@ -123,14 +127,31 @@ class StreamPlayer:
             self._open()
             audio = np.concatenate(self._pending)
             self._pending = []
-        assert self._stream is not None
-        self._stream.write(audio.astype(np.float32).reshape(-1, 1))
+        stream = self._stream
+        if stream is None or self._aborted:
+            return
+        try:
+            stream.write(audio.astype(np.float32).reshape(-1, 1))
+        except Exception:
+            if not self._aborted:  # closed under us by abort(): that's the cut-off, not an error
+                raise
 
     def _open(self) -> None:
         import sounddevice as sd
 
         self._stream = sd.OutputStream(samplerate=self.rate, channels=1, dtype="float32")
         self._stream.start()
+
+    def abort(self) -> None:
+        """Stop at once and drop what's queued (a cut-off reply)."""
+        self._aborted = True
+        self._pending = []
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            with contextlib.suppress(Exception):
+                stream.abort()
+            with contextlib.suppress(Exception):
+                stream.close()
 
     def close(self) -> None:
         if self._stream is None and self._pending:
@@ -154,13 +175,17 @@ class Speaker:
     `say` returns False, so the caller plays a chime instead."""
 
     def __init__(self, cfg: RepliesConfig, state: VoiceState | None = None,
-                 play: Callable[[np.ndarray, int], None] = _play, factory=make_engine,
+                 play: Callable[[np.ndarray, int], None] | None = None, factory=make_engine,
                  cache: VoiceCache | None = None, player: Callable[[int], StreamPlayer] = StreamPlayer):
         self.cfg = cfg
         self.cache = cache
         self._player = player
         self.state = state or VoiceState(cfg)
-        self._play = play
+        self._play = play or self._default_play
+        self._cancel = threading.Event()  # stop(): cut the reply being spoken
+        self._cancelled = False  # the last say() was cut off
+        self._current: StreamPlayer | None = None
+        self._speaking = False
         self._factory = factory
         self._engines: dict[tuple[str, str], Engine] = {}
         self._cloud_down_until = 0.0
@@ -168,6 +193,41 @@ class Speaker:
         self.last_used: str = ""  # "kokoro bm_george" etc., for logs and tests
         # Set by the voice loop while the tile wants levels: rate -> a feed for the visualizer.
         self.levels: Callable[[int], LevelFeed | None] = lambda rate: None
+
+    def _default_play(self, audio: np.ndarray, rate: int) -> None:
+        """Plays and waits, but gives up as soon as stop() is called."""
+        import sounddevice as sd
+
+        try:
+            sd.play(audio, rate)
+            try:
+                stream = sd.get_stream()
+            except RuntimeError:  # a very short clip may already be over
+                return
+            while stream.active and not self._cancel.is_set():
+                time.sleep(0.02)
+        finally:
+            sd.stop()  # closes the output so the device is free (a no-op once finished)
+
+    def stop(self) -> None:
+        """Cut off whatever is being spoken, at once (any thread). Does nothing when silent:
+        the flag is cleared at the start of the next say()."""
+        if not self._speaking:
+            return
+        self._cancel.set()
+        player = self._current
+        if player is not None:
+            with contextlib.suppress(Exception):
+                player.abort()
+
+    @property
+    def speaking(self) -> bool:
+        return self._speaking
+
+    @property
+    def interrupted(self) -> bool:
+        """True if the last say() was cut off by stop()."""
+        return self._cancelled
 
     def _feed(self, rate: int) -> LevelFeed | None:
         try:
@@ -273,8 +333,11 @@ class Speaker:
         complete = False
         try:
             for chunk in chunks:
+                if self._cancel.is_set():
+                    break
                 if player is None:
                     player = self._player(engine.rate)  # type: ignore[attr-defined]
+                    self._current = player
                     feed = self._feed(engine.rate)  # type: ignore[attr-defined]
                 got.append(chunk)
                 loud = chunk * np.float32(self.cfg.volume)
@@ -285,19 +348,28 @@ class Speaker:
                     feed.start()
             if feed is not None:
                 feed.start()  # a short reply may only start playing at close()
-            complete = True
+            complete = not self._cancel.is_set()
         except TTSError as e:
             if not got:  # failed before a sound: let the normal path (and fallback) try
                 self._cloud_failed(choice, e)
                 return None
             log.warning("%s stopped mid-reply: %s", choice.label, e)
         finally:
+            self._current = None
             if player is not None:
-                player.close()
+                if self._cancel.is_set():
+                    with contextlib.suppress(Exception):
+                        player.abort()
+                else:
+                    player.close()
             if feed is not None:
                 feed.stop()
+            close = getattr(chunks, "close", None)
+            if self._cancel.is_set() and close is not None:
+                with contextlib.suppress(Exception):
+                    close()  # stop downloading the rest
         if not got:
-            return None
+            return True if self._cancel.is_set() else None
         self.last_used = choice.label
         if complete and self._cacheable(text):  # never keep a reply that was cut off
             assert self.cache is not None
@@ -309,12 +381,24 @@ class Speaker:
         text = text.strip()
         if not text:
             return False
+        self._cancel.clear()
+        self._cancelled = False
+        self._speaking = True
+        try:
+            return self._say(text)
+        finally:
+            self._speaking = False
+            self._cancelled = self._cancel.is_set()
+
+    def _say(self, text: str) -> bool:
         try:
             if self._stream_say(text):
                 return True
+            if self._cancel.is_set():
+                return True
             audio, rate = self.synthesize(text)
-            if not len(audio):
-                return False
+            if not len(audio) or self._cancel.is_set():
+                return self._cancel.is_set()
             feed = self._feed(rate)
             if feed is not None:
                 feed.add(audio)

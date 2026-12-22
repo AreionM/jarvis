@@ -107,8 +107,13 @@ class FakeSTT:
 
 
 class FakeSpeaker:
+    interrupted = False
+
     def __init__(self):
         self.said = []
+
+    def stop(self):
+        pass
 
     def available(self):
         return True

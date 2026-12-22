@@ -137,6 +137,7 @@ class HotkeysConfig:
     mute_listening: str = "<ctrl>+<alt>+m"
     push_to_talk: str = "<ctrl>+<alt>+j"
     toggle_tile: str = "<ctrl>+<alt>+t"
+    stop_talking: str = "<ctrl>+<alt>+s"  # cut off Jarvis while he is speaking
 
 
 @dataclass
@@ -161,6 +162,22 @@ class MusicConfig:
     browser: bool = True
     # What the card calls the browser source (Windows doesn't say which site it is).
     browser_label: str = "YouTube"
+
+
+@dataclass
+class BargeInConfig:
+    # Interrupt Jarvis while he talks: say "stop", or "Jarvis" and a new command.
+    enabled: bool = True
+    # Hear the word "stop" (and "shut up", "enough" ...) while he speaks.
+    stop_words: bool = True
+    # Hear "Jarvis" while he speaks: he stops and takes the new command.
+    wake: bool = True
+    # How often, while you seem to be talking, to check the last moment for a stop word.
+    check_every_s: float = 0.5
+
+    def __post_init__(self) -> None:
+        if not 0.2 <= self.check_every_s <= 3.0:
+            raise ValueError("bargein.check_every_s should be 0.2 to 3 seconds")
 
 
 @dataclass
@@ -344,6 +361,7 @@ class Config:
     routines: dict[str, Any] = field(default_factory=dict)
     music: MusicConfig = field(default_factory=MusicConfig)
     followup: FollowupConfig = field(default_factory=FollowupConfig)
+    bargein: BargeInConfig = field(default_factory=BargeInConfig)
     web: WebConfig = field(default_factory=WebConfig)
     history: HistoryConfig = field(default_factory=HistoryConfig)
     briefing: BriefingConfig = field(default_factory=BriefingConfig)
@@ -359,7 +377,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music", "followup", "web", "history", "briefing", "user"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music", "followup", "bargein", "web", "history", "briefing", "user"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -397,6 +415,7 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         routines=raw.get("routines", {}),
         music=_build(MusicConfig, raw.get("music")),
         followup=_build(FollowupConfig, raw.get("followup")),
+        bargein=_build(BargeInConfig, raw.get("bargein")),
         web=_build(WebConfig, raw.get("web")),
         history=_build(HistoryConfig, raw.get("history")),
         briefing=_build(BriefingConfig, raw.get("briefing")),

@@ -552,6 +552,59 @@
    "default": 60.0
   },
   {
+   "key": "bargein.enabled",
+   "group": "Listening",
+   "section": "Follow-ups",
+   "label": "Let me interrupt Jarvis",
+   "help": "While Jarvis is talking you can say \"stop\", or \"Jarvis\" and a new command, and he stops at once. If he hears himself through your speakers and cuts himself off, turn this off or use headphones.",
+   "type": "bool",
+   "restart": false,
+   "keywords": [
+    "barge",
+    "in",
+    "interrupt",
+    "stop",
+    "talking",
+    "silence",
+    "shut",
+    "up",
+    "cut",
+    "off"
+   ],
+   "default": true
+  },
+  {
+   "key": "bargein.stop_words",
+   "group": "Listening",
+   "section": "Follow-ups",
+   "label": "Stop when I say \"stop\"",
+   "help": "Words like stop, shut up and enough cut Jarvis off while he talks.",
+   "type": "bool",
+   "restart": false,
+   "advanced": true,
+   "keywords": [
+    "interrupt",
+    "silence"
+   ],
+   "default": true
+  },
+  {
+   "key": "bargein.wake",
+   "group": "Listening",
+   "section": "Follow-ups",
+   "label": "Stop when I say \"Jarvis\"",
+   "help": "Saying \"Jarvis\" while he talks cuts him off and takes your new command.",
+   "type": "bool",
+   "restart": false,
+   "advanced": true,
+   "keywords": [
+    "interrupt",
+    "wake",
+    "word"
+   ],
+   "default": true
+  },
+  {
    "key": "stt.engine",
    "group": "Speech recognition",
    "section": "Speech recognition",
@@ -1002,6 +1055,26 @@
     "keybind"
    ],
    "default": "<ctrl>+<alt>+j"
+  },
+  {
+   "key": "hotkeys.stop_talking",
+   "group": "Hotkeys",
+   "section": "Hotkeys",
+   "label": "Stop Jarvis talking",
+   "help": "Cuts Jarvis off while he is speaking. Works everywhere, even in a game. Empty turns it off.",
+   "type": "hotkey",
+   "restart": true,
+   "keywords": [
+    "interrupt",
+    "silence",
+    "quiet",
+    "shut",
+    "up",
+    "shortcut",
+    "keyboard",
+    "keybind"
+   ],
+   "default": "<ctrl>+<alt>+s"
   },
   {
    "key": "hotkeys.toggle_tile",
