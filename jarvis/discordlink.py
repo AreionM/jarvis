@@ -456,9 +456,12 @@ class DiscordLink:
         with self._lock:
             ranked = sorted(self.people.values(), key=lambda v: (v.get("count", 0), v.get("last", "")), reverse=True)
         names: list[str] = []
-        for v in ranked:
-            if v["name"] not in names:
-                names.append(v["name"])
+        seen: set[str] = set()
+        for v in ranked:  # one entry per person, even if an old save holds the decorated spelling
+            name = clean_name(str(v["name"]))
+            if name.lower() not in seen:
+                seen.add(name.lower())
+                names.append(name)
         return names[:limit]
 
     def save_people(self) -> None:
@@ -535,9 +538,17 @@ class DiscordLink:
             return
         who, text = who[:60], text[:300]
         at = self._now()
-        self._see(str(author.get("id") or ""), who, at)
+        # Bots, webhooks and announcement posts aren't people: keep them out of the people list (and drop
+        # one that got in earlier), and never turn what they say into a reminder.
+        automated = bool(author.get("bot") or author.get("system") or msg.get("webhook_id"))
+        if automated:
+            with self._lock:
+                if self.people.pop(str(author.get("id") or ""), None) is not None:
+                    self._people_dirty = True
+        else:
+            self._see(str(author.get("id") or ""), who, at)
         self.save_people()
-        ask = looks_like_ask(text)
+        ask = looks_like_ask(text) and not automated
         item = {"who": who, "text": text, "when": at.isoformat(timespec="minutes"), "channel": str(data.get("channel_id") or ""), "ask": ask}
         with self._lock:
             self.messages.append(item)

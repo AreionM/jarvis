@@ -372,3 +372,13 @@ def test_friends_setting_offers_the_people_seen(link):
     call(link, "set_setting", {"key": "discord.friends", "value": ["Kim", "Old Friend"]})
     schema = {d["key"]: d for d in call(link, "get_settings")["schema"]}
     assert schema["discord.friends"]["item_choices"] == ["Sam", "Kim", "Old Friend"]
+
+
+def test_friends_setting_merges_decorated_and_plain_spellings(link):
+    link.loop.discord = SimpleNamespace(server_names=lambda: [], people={"1": {}}, people_names=lambda: ["Freya", "Kim"],
+                                        reload_watch=lambda: None)
+    call(link, "set_setting", {"key": "discord.friends", "value": ["♰ Freya ♰", "Freya"]})
+    got = call(link, "get_settings")
+    schema = {d["key"]: d for d in got["schema"]}
+    assert got["values"]["discord.friends"] == ["Freya"]
+    assert schema["discord.friends"]["item_choices"] == ["Freya", "Kim"]

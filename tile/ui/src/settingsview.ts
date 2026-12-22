@@ -520,7 +520,7 @@ export class SettingsView {
         return { el: h('div', { class: 'hkrow' }, b, off), input: b, show };
       }
       case 'list': {
-        if (item.item_choices && item.item_choices.length > MANY_CHOICES) {
+        if (item.item_choices && (item.item_choices.length > MANY_CHOICES || item.key.startsWith('discord.'))) {
           return this.multiSelect(item, id, initial, commit);
         }
         if (item.item_choices?.length) {
