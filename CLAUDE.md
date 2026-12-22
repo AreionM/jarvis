@@ -39,6 +39,8 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **Crash of 2026-12-21 (heap corruption, 0xC0000374):** traced to the browser card's mixer calls (pycaw/comtypes) being freed on the mic thread; all COM work now runs on one thread and native crashes leave a report in `jarvis.log`. Details in `docs/crashes.md`.
 
+**Settings revamp (2026-12-22, built in the cloud, not yet checked on the PC):** the console's Settings tab has a search bar (Ctrl+F), pages on the left (General, Tile, Wake word, Listening, Speech recognition, Voice, Hotkeys, Music, Apps and games, Audio mixer, Discord, Briefing), "Show advanced", a "Changed" filter, Reset with Undo, and a restart bar with "Restart Jarvis" (exit code 75, `supervisor.RESTART_EXIT`; also in the tray menu). The schema in `jarvis/tilesettings.py` gained `group`, `words` (search words), choice `labels` and defaults read from `jarvis/config.py`, plus follow-ups, browser music, temperature source, wake check and the Discord link settings. Contract: `tile/PROTOCOL.md` section 3. After changing the schema run `uv run jarvis settings schema > tile/ui/src/schema.json` (in Windows PowerShell 5 use `| Out-File -Encoding utf8` instead of `>`).
+
 Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to start if another is running (lock on `state/jarvis.lock`, `jarvis/instance.py`); quit the tray app before `jarvis listen`.
 
 ## The PC

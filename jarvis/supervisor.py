@@ -1,13 +1,15 @@
 """Keeps Jarvis running: starts `jarvis run --no-restart` and starts it again if it dies.
 
 Quitting from the tray menu exits with code 0, which is the only exit that is left alone.
-A crash (any other exit code, including a killed process) is retried after a short wait that
+"Restart Jarvis" (tray menu or the app's settings) exits with RESTART_EXIT and is started
+again straight away. A crash (any other exit code, including a killed process) is retried after a short wait that
 grows if it keeps failing quickly, so a broken install doesn't spin the CPU.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -21,6 +23,13 @@ HEALTHY_AFTER_S = 60.0  # ran this long: the next crash starts the back-off over
 MAX_DELAY_S = 60.0
 CRASHED = 3  # the app's exit code when it stopped on an error
 CLOSED_FROM_OUTSIDE = 1  # Task Manager's End task / taskkill /F (also a plain Python error, now caught)
+RESTART_EXIT = 75  # "please start me again" (a restart asked for, not a crash)
+SUPERVISED_ENV = "JARVIS_SUPERVISED"  # set for the child, so it knows a restart will come back
+
+
+def supervised() -> bool:
+    """True when this process was started by the watchdog, so exiting with RESTART_EXIT restarts it."""
+    return os.environ.get(SUPERVISED_ENV) == "1"
 
 
 def child_command(config_path: str) -> list[str]:
@@ -48,6 +57,11 @@ def supervise(
             log.info("Jarvis quit normally.")
             return 0
         ran = clock() - began
+        if code == RESTART_EXIT:
+            log.info("Restarting Jarvis, as asked.")
+            delay = 2.0
+            sleep(0.5)
+            continue
         if ran >= HEALTHY_AFTER_S:
             delay = 2.0
         if code == CLOSED_FROM_OUTSIDE:
@@ -116,7 +130,9 @@ def detach(command: list[str]) -> bool:
 def _start(command: list[str]) -> tuple[int, int | None]:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        proc = subprocess.Popen(command, creationflags=flags)
+        # Only the child is told it is supervised (not the watchdog, so nothing else it starts is).
+        env = {**os.environ, SUPERVISED_ENV: "1"}
+        proc = subprocess.Popen(command, creationflags=flags, env=env)
     except OSError as e:
         log.error("Couldn't start Jarvis: %s", e)
         return 1, None
