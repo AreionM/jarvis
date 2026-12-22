@@ -408,6 +408,25 @@ mod imp {
         }
     }
 
+    /// When the page calls `window.close()`, WebView2 only raises WindowCloseRequested: close the
+    /// window then (the briefing page closes itself on Esc).
+    pub fn close_on_window_close(webview: &tauri::webview::PlatformWebview, hwnd: isize) {
+        use webview2_com::WindowCloseRequestedEventHandler;
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+        unsafe {
+            let Ok(core) = webview.controller().CoreWebView2() else {
+                return;
+            };
+            let handler = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0));
+                Ok(())
+            }));
+            let mut token = 0i64;
+            let _ = core.add_WindowCloseRequested(&handler, &mut token);
+        }
+    }
+
     /// WebView2 memory target: LOW while paused, NORMAL otherwise
     /// (`ICoreWebView2_19`). Must run on the main thread (with_webview does).
     pub fn set_memory_low(webview: &tauri::webview::PlatformWebview, low: bool) {
@@ -448,6 +467,8 @@ mod imp {
     }
 
     pub fn set_memory_low(_webview: &tauri::webview::PlatformWebview, _low: bool) {}
+
+    pub fn close_on_window_close(_webview: &tauri::webview::PlatformWebview, _hwnd: isize) {}
 
     pub fn set_banner_lock(_size: Option<(u32, u32)>) {}
 

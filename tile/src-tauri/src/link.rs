@@ -240,8 +240,11 @@ impl Link {
             .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
         let _ = stream.set_nodelay(true);
         let (mut rd, mut wr) = stream.into_split();
-        wr.write_all(&encode(&json!({"type": "hello", "token": t.token})))
-            .await?;
+        // `can`: what this tile offers beyond the basics (tile/PROTOCOL.md). open_page: the briefing window.
+        wr.write_all(&encode(
+            &json!({"type": "hello", "token": t.token, "can": ["open_page"]}),
+        ))
+        .await?;
 
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let writer = tokio::spawn(async move {
@@ -376,7 +379,10 @@ mod tests {
         let mut lines = BufReader::new(r).lines();
         let hello: Value =
             serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-        assert_eq!(hello, json!({"type":"hello","token":"tok"}));
+        assert_eq!(
+            hello,
+            json!({"type":"hello","token":"tok","can":["open_page"]})
+        );
         w.write_all(
             b"{\"type\":\"welcome\",\"seq\":3,\"version\":1}\n{\"type\":\"event\",\"kind\":",
         )

@@ -28,6 +28,8 @@ use tokio::sync::watch;
 const MAIN: &str = "main";
 const CONSOLE: &str = "console";
 const NOTICE: &str = "notice";
+/// The briefing page (tile/PROTOCOL.md, "Briefing window"): a plain web page, no IPC.
+const BRIEFING: &str = "briefing";
 /// How often pause rules and off-screen recovery are checked.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
 /// Notice window size (logical px); the page stacks notices inside it.
@@ -544,8 +546,114 @@ fn on_tile_event(app: &AppHandle, msg: &Value) {
                 show_main(app);
             }
         }
+        Some("open_page") => open_page(app, msg),
         _ => {}
     }
+}
+
+/// The origin the briefing window may show (set by the newest `open_page`).
+static BRIEFING_ORIGIN: Mutex<String> = Mutex::new(String::new());
+
+/// Put a framed window's outer edges on `r`: `set_size` sizes the page area, so take off the frame.
+fn place_framed(w: &WebviewWindow, r: Rect) {
+    let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
+    let _ = w.set_size(PhysicalSize::new(r.w, r.h));
+    if let (Ok(outer), Ok(inner)) = (w.outer_size(), w.inner_size()) {
+        let fw = outer.width.saturating_sub(inner.width);
+        let fh = outer.height.saturating_sub(inner.height);
+        if fw > 0 || fh > 0 {
+            let _ = w.set_size(PhysicalSize::new(
+                r.w.saturating_sub(fw).max(1),
+                r.h.saturating_sub(fh).max(1),
+            ));
+        }
+    }
+}
+
+/// Only Jarvis's own page server: `http://127.0.0.1:<port>/...`, nothing else.
+fn local_page_url(raw: &str) -> Option<tauri::Url> {
+    if !raw.starts_with("http://127.0.0.1:") {
+        return None;
+    }
+    let url = tauri::Url::parse(raw).ok()?;
+    (url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port().is_some()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
+/// Show the briefing page in its own window (or reuse it): see tile/PROTOCOL.md, "Briefing window".
+fn open_page(app: &AppHandle, msg: &Value) {
+    let raw = msg.get("url").and_then(Value::as_str).unwrap_or("");
+    let Some(url) = local_page_url(raw) else {
+        // Jarvis gets no answer to open_page, so say why here.
+        eprintln!("tile: open_page refused: not a http://127.0.0.1:<port>/ address");
+        return;
+    };
+    let title = msg
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Jarvis briefing")
+        .chars()
+        .take(80)
+        .collect::<String>();
+    let screen = msg
+        .get("screen")
+        .and_then(Value::as_str)
+        .unwrap_or("second");
+    let Some(main) = main_window(app) else {
+        eprintln!("tile: open_page: no main window yet");
+        return;
+    };
+    let rect = geometry::briefing_rect(&monitors(&main), screen);
+    // The page may only move within the server it came from (its own tabs, ?query, #hash). Jarvis
+    // may restart on another port, so the allowed origin follows the newest page.
+    *lock(&BRIEFING_ORIGIN) = format!("http://127.0.0.1:{}/", url.port().unwrap_or(0));
+    if let Some(w) = app.get_webview_window(BRIEFING) {
+        let _ = w.navigate(url);
+        let _ = w.set_title(&title);
+        if let Some(r) = rect {
+            place_framed(&w, r);
+        }
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, BRIEFING, WebviewUrl::External(url))
+        .title(&title)
+        .decorations(true)
+        .resizable(true)
+        .visible(false)
+        // Every navigation and redirect: Jarvis's page server only, on the newest page's port.
+        .on_navigation(|u| {
+            local_page_url(u.as_str()).is_some()
+                && u.as_str().starts_with(lock(&BRIEFING_ORIGIN).as_str())
+        })
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .build();
+    let w = match built {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("tile: couldn't open the briefing window: {e}");
+            return;
+        }
+    };
+    if let Some(r) = rect {
+        place_framed(&w, r);
+    }
+    // The page closes itself on Esc with window.close(); WebView2 only asks, so close the window then.
+    #[cfg(windows)]
+    {
+        if let Ok(h) = w.hwnd() {
+            let hwnd = h.0 as isize;
+            let _ = w.with_webview(move |wv| winplat::close_on_window_close(&wv, hwnd));
+        }
+    }
+    let _ = w.show();
+    let _ = w.set_focus();
 }
 
 // -- pause ----------------------------------------------------------------------
@@ -1251,4 +1359,28 @@ pub fn run() {
             handle.state::<Shell>().save();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_page_url;
+
+    #[test]
+    fn page_urls_are_jarvis_only() {
+        assert!(local_page_url("http://127.0.0.1:49152/tok/").is_some());
+        assert!(local_page_url("http://127.0.0.1:49152/tok/?tab=news#top").is_some());
+        for bad in [
+            "http://127.0.0.1:1@evil.example/",
+            "http://user:pw@127.0.0.1:49152/",
+            "http://127.0.0.1/",
+            "https://127.0.0.1:49152/",
+            "http://127.0.0.10:49152/",
+            "http://localhost:49152/",
+            "file:///C:/x.html",
+            "javascript:alert(1)",
+            "",
+        ] {
+            assert!(local_page_url(bad).is_none(), "{bad}");
+        }
+    }
 }
