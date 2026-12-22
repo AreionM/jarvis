@@ -24,7 +24,7 @@ def test_definitions_are_valid_and_narrow():
     assert names == [
         "launch_game", "media", "play_playlist", "now_playing", "play_music", "play_my_music",
         "my_listening", "music_volume", "set_volume", "mute", "output",
-        "open_app", "close_app", "assistant", "voice", "like_song", "sleep_timer", "remember", "habit", "music_source", "steam_info", "pc", "feature_idea", "tile",
+        "open_app", "close_app", "assistant", "voice", "like_song", "sleep_timer", "remember", "habit", "music_source", "steam_info", "pc", "reminder", "briefing", "feature_idea", "tile",
     ]
     for d in defs:
         schema = d["input_schema"]

@@ -44,6 +44,11 @@ SAMPLES: dict[str, object] = {
     "games.aliases": {"hd": "HELLDIVERS™ 2"},
     "spotify.playlists": {"focus": "37i9dQZF1DX8NTLI2TtZa6"},
     "steam.path": "C:/Games/Steam",
+    "briefing.enabled": False, "briefing.offer": False, "briefing.offer_from_hour": 7,
+    "briefing.hold_in_game": False, "briefing.hold_in_call": False, "briefing.weekly_day": "saturday",
+    "briefing.location": "city", "briefing.city": "Leeds", "briefing.units": "imperial",
+    "briefing.topics": ["steam deck", "amd"], "briefing.news_feeds": ["https://example.com/feed"],
+    "briefing.style": "cyan", "briefing.screen": "main",
 }
 FILE_KEYS = [k for k in ts.SCHEMA_BY_KEY if k != "startup.logon"]
 

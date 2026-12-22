@@ -13,6 +13,7 @@ import http.server
 import logging
 import random
 import secrets
+import threading
 import time
 import urllib.parse
 import webbrowser
@@ -184,9 +185,17 @@ class Spotify:
         if tokens.get("refresh_token"):  # Spotify may rotate it
             self.store.put("spotify_refresh_token", tokens["refresh_token"])
 
+    _token_lock = threading.Lock()  # the briefing's sampler and a voice command may refresh at once
+
     def _token(self) -> str:
         if self._access_token and time.time() < self._expires_at:
             return self._access_token
+        with self._token_lock:
+            if self._access_token and time.time() < self._expires_at:
+                return self._access_token  # the other thread just refreshed it
+            return self._refresh_token()
+
+    def _refresh_token(self) -> str:
         refresh = self.store.get("spotify_refresh_token")
         if not refresh:
             raise ToolError(NOT_CONNECTED)
@@ -483,9 +492,13 @@ class Spotify:
             raise ToolError(f"Unknown top list {what!r}.")
         return self._paged(f"/me/top/{what}", {"limit": min(limit, 50), "time_range": PERIODS[period]}, limit)
 
-    def recent_tracks(self, limit: int = 50) -> list[dict]:
+    def recently_played(self, limit: int = 50) -> list[dict]:
+        """Spotify's last plays, newest first: [{played_at, track}] (the briefing's recap keeps them)."""
         data = self._check(self._call("GET", "/me/player/recently-played", params={"limit": min(limit, 50)})).json()
-        return [i["track"] for i in data.get("items", []) if i and i.get("track")]
+        return [i for i in data.get("items", []) if i and i.get("track")]
+
+    def recent_tracks(self, limit: int = 50) -> list[dict]:
+        return [i["track"] for i in self.recently_played(limit)]
 
     def play_my_music(self, source: str, shuffle: bool = True) -> Result:
         """Play from your own listening: liked songs, top tracks or recently played."""

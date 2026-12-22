@@ -57,6 +57,8 @@ class Outcome:
     usage: dict[str, int] = field(default_factory=dict)
     # Seconds spent in Claude ("brain") and in the tools ("tools").
     timings: dict[str, float] = field(default_factory=dict)
+    # Say the reply even in quiet mode: you asked to hear it ("read my briefing").
+    must_speak: bool = False
 
 
 class CommandHandler:
@@ -215,6 +217,7 @@ class CommandHandler:
             messages.append(result.message)
             outcome.ok &= result.ok
             outcome.news |= result.news
+            outcome.must_speak |= bool(result.ok and result.data.get("always_speak"))
             if result.needs_confirmation:
                 outcome.pending = Call(call.name, {**call.args, "confirmed": True})
             if not keep_going and not result.ok:

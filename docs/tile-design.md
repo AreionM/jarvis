@@ -379,6 +379,19 @@ planned. Every change that touches the tile updates the canvas and this section.
   - Talking moves it to Working as usual; silence returns it to Listening with no chime. Never shown
     while muted or asleep, no notices, no pulsing; with reduced motion the bar steps once a second.
 
+- **v1.6 briefings on the tile (built).** The briefing itself is a page of its own (see
+  `docs/briefing.md`), not part of the tile. On the tile:
+  - The daily offer uses the confirm state: "Your briefing's ready. Want to hear it?" with the
+    same YES / NO buttons and sticky confirm notice as closing an app; a spoken or clicked yes
+    reads it and opens the page on the second screen. In quiet mode there's no spoken offer, only a
+    notice "Briefing ready" ("Say brief me to hear it").
+  - A reminder coming due pops up a notice titled "Reminder" (level `quiet`) and is said out loud
+    (quiet mode: chime only). "Brief me", "show my briefing", "what are my reminders" and "remind
+    me to ..." show as ordinary log rows.
+  - Settings > Briefing in the console: daily briefing on/off, offer each day, wait in a game or a
+    call, weekly recap day, weather location (auto / city / off) and city, units, news topics and
+    feeds, page look and which screen it opens on.
+
 ## Build plan after Aaron picks a look
 
 1. `jarvis/tilebus.py` + tests (protocol, ring buffer, token check), wired

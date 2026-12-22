@@ -171,6 +171,61 @@ class FollowupConfig:
 
 
 @dataclass
+class BriefingConfig:
+    # A short spoken briefing plus a page with more on the second screen (v1.6).
+    enabled: bool = True
+    # The first time you're at the PC each day, Jarvis says "Your briefing's ready" and waits for a yes.
+    offer: bool = True
+    # Not before this hour (0-23), so a late night doesn't count as the next morning.
+    offer_from_hour: int = 5
+    # Hold the offer while a Steam game runs or you're in a call (an app below using the mic).
+    hold_in_game: bool = True
+    hold_in_call: bool = True
+    call_apps: list[str] = field(default_factory=lambda: ["discord", "teams", "zoom"])
+    # The bigger weekly recap replaces the daily one on this day.
+    weekly_day: str = "sunday"
+    # Weather: "auto" asks Windows for your location and uses city when it can't.
+    location: str = "auto"
+    city: str = ""
+    # "auto" (Fahrenheit and mph in the US, else Celsius and km/h), "metric" or "imperial".
+    units: str = "auto"
+    # News feeds (RSS) read for the news section. Gaming by default.
+    news_feeds: list[str] = field(default_factory=lambda: [
+        "https://www.pcgamer.com/rss/",
+        "https://www.rockpapershotgun.com/feed",
+        "https://www.eurogamer.net/feed",
+    ])
+    # Extra topics to look for in the news, besides what you've asked Jarvis about lately.
+    topics: list[str] = field(default_factory=list)
+    # The page's look: redline (default), cyan, ghost or banner.
+    style: str = "redline"
+    # Where the page opens: "second" screen (falls back to the main one) or "main".
+    screen: str = "second"
+    # Past issues and the stats behind the recap are kept this many days, on this PC only.
+    keep_days: int = 30
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.offer_from_hour <= 23:
+            raise ValueError("briefing.offer_from_hour should be 0 to 23")
+        days = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "never")
+        if self.weekly_day.lower() not in days:
+            raise ValueError(f"briefing.weekly_day must be a day of the week or never, not {self.weekly_day!r}")
+        if self.location not in ("auto", "city", "off"):
+            raise ValueError("briefing.location must be auto, city or off")
+        if self.units not in ("auto", "metric", "imperial"):
+            raise ValueError("briefing.units must be auto, metric or imperial")
+        if self.style not in ("redline", "cyan", "ghost", "banner"):
+            raise ValueError("briefing.style must be redline, cyan, ghost or banner")
+        if self.screen not in ("second", "main"):
+            raise ValueError("briefing.screen must be second or main")
+        if not 1 <= self.keep_days <= 365:
+            raise ValueError("briefing.keep_days should be 1 to 365")
+        bad = [u for u in self.news_feeds if not str(u).startswith("https://")]
+        if bad:
+            raise ValueError(f"briefing.news_feeds must be https:// addresses, not {bad[0]!r}")
+
+
+@dataclass
 class DiscordConfig:
     mute_mic_while_listening: bool = False
 
@@ -211,6 +266,7 @@ class Config:
     routines: dict[str, Any] = field(default_factory=dict)
     music: MusicConfig = field(default_factory=MusicConfig)
     followup: FollowupConfig = field(default_factory=FollowupConfig)
+    briefing: BriefingConfig = field(default_factory=BriefingConfig)
 
 
 def _build(cls, data: dict[str, Any] | None):
@@ -222,7 +278,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music", "followup"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music", "followup", "briefing"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -260,4 +316,5 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         routines=raw.get("routines", {}),
         music=_build(MusicConfig, raw.get("music")),
         followup=_build(FollowupConfig, raw.get("followup")),
+        briefing=_build(BriefingConfig, raw.get("briefing")),
     )

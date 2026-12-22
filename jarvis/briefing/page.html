@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; connect-src 'self';">
+<title>Jarvis briefing</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Orbitron:wght@500;700;900&family=VT323&display=swap" rel="stylesheet">
+<style>
+/* Jarvis briefing page. Look: "Black Ice in Redline" (B2): a green-screen terminal body in the
+   tile's Redline palette. Colours live in the variables below; [data-theme] swaps them. */
+:root{
+  --bg:#0E0E17; --text:#F4CFCB; --bright:#FFE9E7; --dim:#C77A74;
+  --accent:#F75049; --accent-rgb:247,80,73; --second:#5EF6FF; --second-rgb:94,246,255;
+  --gold:#F5C542; --green:#1DED83;
+  --cell-bg:rgba(var(--accent-rgb),.06); --cell-line:rgba(var(--accent-rgb),.55);
+  --title:'VT323',monospace; --label:'Orbitron',sans-serif; --body:'JetBrains Mono',ui-monospace,Consolas,monospace;
+}
+[data-theme="cyan"]{ --accent:#5EF6FF; --accent-rgb:94,246,255; --second:#F75049; --second-rgb:247,80,73; --dim:#7FB4BA; --text:#CFEFF2; --bright:#EFFFFF; }
+[data-theme="ghost"]{ --cell-bg:transparent; --cell-line:rgba(var(--accent-rgb),.35); }
+[data-theme="ghost"] h1{ font-family:var(--label); font-weight:900; font-size:64px; letter-spacing:.06em; }
+[data-theme="banner"] header .top{ background:var(--accent); color:var(--bg); padding:14px 18px; }
+[data-theme="banner"] header .top h1, [data-theme="banner"] header .top h1 span{ color:var(--bg); text-shadow:none; }
+[data-theme="banner"] .lbl > span:first-child{ background:var(--accent); color:var(--bg); padding:1px 8px; }
+
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:16px/1.5 var(--body);min-height:100vh}
+a{color:var(--second);text-decoration:none} a:hover,a:focus-visible{color:#fff;text-decoration:underline}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--second);outline-offset:2px}
+.page{max-width:1080px;margin:0 auto;padding:32px 44px 28px;display:flex;flex-direction:column;gap:20px;position:relative;min-height:100vh;
+  background:radial-gradient(ellipse at 90% 0%,rgba(var(--accent-rgb),.18),transparent 50%),linear-gradient(rgba(var(--accent-rgb),.035) 1px,transparent 1px) 0 0/100% 32px}
+.scan{position:fixed;inset:0;pointer-events:none;z-index:5;background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px)}
+header{display:flex;flex-direction:column;gap:6px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+.top{align-items:flex-end}
+h1{margin:0;font-family:var(--title);font-weight:400;font-size:96px;line-height:.85;color:var(--accent);text-shadow:0 0 16px rgba(var(--accent-rgb),.6)}
+h1 span{color:var(--second);text-shadow:0 0 14px rgba(var(--second-rgb),.6)}
+.meta{font-family:var(--label);font-size:12px;letter-spacing:.16em;text-transform:uppercase}
+.dim{color:var(--dim)} .cy{color:var(--second)} .au{color:var(--gold)} .gr{color:var(--green)} .wh{color:var(--bright)} .ac{color:var(--accent)}
+.tab{font-family:var(--label);font-weight:700;font-size:14px;letter-spacing:.14em;padding:12px 18px;min-height:46px;cursor:pointer;background:transparent;border:1px solid rgba(var(--accent-rgb),.35);color:var(--accent);text-transform:uppercase}
+.tab:hover{border-color:var(--accent);color:#fff}
+.tab[aria-selected="true"]{color:var(--bg);background:var(--accent);border-color:var(--accent)}
+.hear{color:var(--bg);background:var(--second);border-color:var(--second);display:flex;align-items:center;gap:10px}
+.hear:hover{color:var(--bg);filter:brightness(1.15)}
+.hear[disabled]{opacity:.5;cursor:default}
+nav{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid rgba(var(--accent-rgb),.5);padding-bottom:12px;align-items:center}
+nav .issues{margin-left:auto;font-family:var(--label);font-size:12px;letter-spacing:.14em;display:flex;gap:12px}
+.panel{display:flex;flex-direction:column;gap:20px;flex:1}
+.panel[hidden]{display:none}
+.cell{border:1px solid var(--cell-line);background:var(--cell-bg);padding:18px 20px 16px;position:relative;clip-path:polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,0 100%);min-width:0}
+.cell.alt{border-color:rgba(var(--second-rgb),.6);background:rgba(var(--second-rgb),.05)}
+.cell.off{border-style:dashed}
+.lbl{font-family:var(--label);font-size:12px;letter-spacing:.16em;color:var(--accent);font-weight:700;margin-bottom:10px;display:flex;justify-content:space-between;gap:12px;text-transform:uppercase}
+.big{font-family:var(--title);line-height:.85;color:var(--bright);text-shadow:0 0 10px rgba(var(--accent-rgb),.55)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.lines{display:flex;flex-direction:column;gap:6px}
+.mono{white-space:pre-wrap;font-variant-numeric:tabular-nums}
+.tbl{display:grid;gap:4px 14px;align-items:baseline}
+.tbl > *{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.story{display:grid;grid-template-columns:200px minmax(0,1fr);gap:18px;align-items:start}
+.story.lead{grid-template-columns:330px minmax(0,1fr)}
+.story h2,.story h3{margin:0;font-family:var(--title);font-weight:400;color:var(--bright);line-height:.95}
+.story h2{font-size:44px} .story h3{font-size:30px}
+.story p{margin:6px 0}
+.small{font-size:14px}
+.tiny{font-size:13px}
+.empty{color:var(--dim);font-style:italic}
+/* Pictures: real art with a glitchy treatment (colour split, scan lines). */
+.art{position:relative;overflow:hidden;border:1px solid rgba(var(--accent-rgb),.5);background:repeating-linear-gradient(90deg,#3a1218 0 3px,#160a12 3px 6px);aspect-ratio:46/21}
+.story.lead .art{aspect-ratio:auto;height:210px}
+.art img{width:100%;height:100%;object-fit:cover;display:block;filter:contrast(1.15) saturate(1.25) brightness(.85)}
+.art::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(14,14,23,.45) 0 1px,transparent 1px 3px);z-index:1}
+.art::after{content:"";position:absolute;left:0;right:0;top:38%;height:9%;background:rgba(var(--second-rgb),.35);mix-blend-mode:screen;transform:translateX(6%);z-index:1}
+.art .tag{position:absolute;left:8px;bottom:8px;font-family:var(--label);font-size:10px;letter-spacing:.12em;color:var(--bg);background:var(--accent);padding:2px 6px;z-index:2}
+.art:hover img{animation:glitch .5s steps(2) 1}
+@keyframes glitch{0%{transform:translate(0)}25%{transform:translate(-4px,1px);filter:hue-rotate(40deg) contrast(1.3)}50%{transform:translate(3px,-1px)}75%{transform:translate(-2px,0);filter:hue-rotate(-30deg)}100%{transform:translate(0)}}
+.bar{display:inline-block;height:12px;background:var(--second);vertical-align:-1px;box-shadow:0 0 8px rgba(var(--second-rgb),.5)}
+.spark{display:flex;align-items:flex-end;gap:2px;height:34px}
+.spark i{display:block;width:12px;background:var(--second);opacity:.85}
+.spark i.none{background:rgba(var(--second-rgb),.15);height:2px}
+.chip{font-family:var(--label);font-size:11px;letter-spacing:.12em;padding:2px 8px;border:1px solid currentColor;text-transform:uppercase}
+footer{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:auto}
+.cur{display:inline-block;width:11px;height:20px;background:var(--second);vertical-align:-4px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--bg);border:1px solid var(--second);color:var(--second);padding:10px 16px;font-family:var(--label);font-size:12px;letter-spacing:.14em;z-index:9}
+.toast[hidden]{display:none}
+@media (max-width:760px){.grid2,.grid4{grid-template-columns:1fr 1fr}.story,.story.lead{grid-template-columns:1fr}h1{font-size:64px}}
+@media (prefers-reduced-motion: reduce){.cur{animation:none}.art:hover img{animation:none}}
+</style>
+</head>
+<body>
+<div class="scan" aria-hidden="true"></div>
+<div class="page" id="app"></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script id="briefing-data" type="application/json">__BRIEFING_DATA__</script>
+<script>
+"use strict";
+// Everything below builds the page from the issue's JSON with textContent only: news titles and
+// summaries come from the internet and are never treated as HTML.
+const DATA = JSON.parse(document.getElementById("briefing-data").textContent);
+const B = DATA.issue, NAV = DATA.nav || {}, SERVER = DATA.server || "";
+document.documentElement.dataset.theme = B.style || "redline";
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style") el.style.cssText = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const span = (cls, text) => h("span", {class: cls}, text);
+const safeUrl = (u) => (typeof u === "string" && /^https:\/\//i.test(u)) ? u : "";
+const imgUrl = (u) => (typeof u === "string" && /^https:\/\//i.test(u)) ? u : "";
+
+function toast(text) {
+  const t = document.getElementById("toast");
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2500);
+}
+async function ask(path, params) {
+  if (!SERVER) return false;
+  try {
+    const r = await fetch(SERVER + path + (params ? "?" + new URLSearchParams(params) : ""), {method: "POST"});
+    return r.ok;
+  } catch (e) { return false; }
+}
+// Links open in your normal browser (through Jarvis) when Jarvis is running, else in this window's.
+function link(url, text, cls) {
+  const u = safeUrl(url);
+  if (!u) return span(cls || "", text);
+  return h("a", {href: u, class: cls || "", target: "_blank", rel: "noopener noreferrer", onclick: async (e) => {
+    if (!SERVER) return;
+    e.preventDefault();
+    if (await ask("/open", {url: u})) toast("OPENED IN YOUR BROWSER"); else window.open(u, "_blank", "noopener");
+  }}, text);
+}
+function art(url, tag) {
+  const u = imgUrl(url);
+  return h("div", {class: "art", "aria-hidden": "true"}, u ? h("img", {src: u, alt: "", loading: "lazy", referrerpolicy: "no-referrer", onerror: (e) => e.target.remove()}) : null, tag ? h("div", {class: "tag"}, tag) : null);
+}
+function cell(label, right, body, cls) {
+  return h("section", {class: "cell " + (cls || ""), "aria-label": label},
+    h("div", {class: "lbl"}, h("span", {}, label), right ? (right instanceof Node ? right : span("dim", right)) : null), body);
+}
+function ago(ts) {
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts;
+  if (s < 3600) return Math.max(1, Math.round(s / 60)) + "m ago";
+  if (s < 86400) return Math.round(s / 3600) + "h ago";
+  return Math.round(s / 86400) + "d ago";
+}
+const pad = (s, n) => (String(s) + " ".repeat(n)).slice(0, Math.max(n, String(s).length));
+function hours(min) { if (min === null || min === undefined) return "—"; const v = min / 60; return v >= 10 ? Math.round(v) + "H" : v.toFixed(1) + "H"; }
+function clock(hour, full) { return B.clock24 ? String(hour).padStart(2, "0") + (full ? ":00" : "") : ((hour % 12) || 12) + (hour < 12 ? "am" : "pm"); }
+function dayName(iso) { return new Date(iso + "T12:00").toLocaleDateString("en", {weekday: "short"}).toUpperCase(); }
+function empty(text) { return h("div", {class: "empty"}, text); }
+
+const D = new Date(B.date + "T12:00");
+const W = B.weather, R = B.reminders || {}, G = B.games || {}, N = B.news || {}, RC = B.recap || {};
+const weekly = B.kind === "weekly";
+
+// -- header ---------------------------------------------------------------------------------------
+function header() {
+  const date = String(D.getDate()).padStart(2, "0") + "." + String(D.getMonth() + 1).padStart(2, "0");
+  const sources = ["weather", "reminders", "games", "news", "recap"].filter(k => B[k]).length;
+  const hear = h("button", {type: "button", class: "tab hear", disabled: SERVER ? null : true, title: SERVER ? "Jarvis reads it out (R)" : "Jarvis isn't running", onclick: read},
+    h("span", {"aria-hidden": "true"}, "▶"), "HEAR IT");
+  const bits = [];
+  if (W && W.temp !== null && W.temp !== undefined) bits.push(W.temp + "° " + W.sky);
+  if (R.today && R.today.length) bits.push(R.today.length + (R.today.length === 1 ? " reminder" : " reminders"));
+  if (G.news && G.news.length) bits.push(G.news.length + (G.news.length === 1 ? " game update" : " game updates"));
+  const made = new Date(B.made);
+  return h("header", {},
+    h("div", {class: "row small"}, span("dim", "jarvis@desk:~$ briefing --" + (weekly ? "weekly" : "today")),
+      span(B.sample ? "au" : "cy", (B.sample ? "SAMPLE DATA · " : "LINK OK · ") + sources + " SOURCES · DISCORD PENDING" + (B.errors && B.errors.length ? " · " + B.errors.length + " OFFLINE" : ""))),
+    h("div", {class: "row top"}, h("h1", {}, weekly ? "WEEKLY" : "BRIEFING", h("span", {}, " // " + date)), hear),
+    h("div", {class: "row meta"},
+      span("", D.toLocaleDateString("en", {weekday: "short"}).toUpperCase() + " " + made.toTimeString().slice(0, 5) + (weekly ? " · WEEKLY RECAP" : " · DAILY")),
+      span("dim", bits.join(" · "))));
+}
+async function read() { if (await ask("/read")) toast("READING IT OUT"); else toast("JARVIS ISN'T RUNNING"); }
+
+// -- tabs -----------------------------------------------------------------------------------------
+const TABS = [["today", "Today"], ["games", "Games"], ["news", "News"], ["discord", "Discord"], ["recap", "Recap"]];
+let current = (location.hash || "#today").slice(1);
+function nav() {
+  const n = h("nav", {"aria-label": "Briefing sections", role: "tablist"});
+  TABS.forEach(([id, label], i) => n.append(h("button", {type: "button", class: "tab", role: "tab", id: "tab-" + id, "aria-controls": "panel-" + id, "aria-selected": String(id === current), onclick: () => pick(id)}, (i + 1) + " · " + label)));
+  const issues = h("span", {class: "issues"});
+  if (NAV.prev) issues.append(h("a", {href: NAV.prev.href, title: "Previous issue (←)"}, "◂ " + NAV.prev.label));
+  if (NAV.next) issues.append(h("a", {href: NAV.next.href, title: "Next issue (→)"}, NAV.next.label + " ▸"));
+  n.append(issues);
+  return n;
+}
+function pick(id) {
+  current = id;
+  history.replaceState(null, "", "#" + id);
+  for (const [t] of TABS) {
+    document.getElementById("tab-" + t).setAttribute("aria-selected", String(t === id));
+    document.getElementById("panel-" + t).hidden = t !== id;
+  }
+}
+
+// -- pieces used on several tabs --------------------------------------------------------------------
+function weatherCell() {
+  if (!W) return cell("Weather", "OFFLINE", empty(B.errors && B.errors.includes("weather") ? "Couldn't reach the weather service." : "Set a city in Settings or allow Windows location."));
+  const hrs = h("div", {class: "mono", style: "margin-top:10px;font-size:15px;line-height:1.35"});
+  const temps = (W.hours || []).map(x => x.temp);
+  const lo = Math.min(...temps, 0), hi = Math.max(...temps, 1);
+  for (const x of W.hours || []) {
+    const n = Math.max(1, Math.round(1 + 6 * (x.temp - lo) / Math.max(1, hi - lo)));
+    hrs.append(h("div", {}, pad(clock(x.hour), 4), span(x.wet ? "au" : "cy", pad("▆".repeat(n), 9)), pad(x.temp + "°", 5), x.wet ? span("au", x.sky) : span("dim", x.sky)));
+  }
+  return cell("01 · Weather", (W.located || "").toUpperCase(),
+    [h("div", {style: "display:flex;gap:16px;align-items:center"}, h("div", {class: "big", style: "font-size:96px"}, W.temp + "°"),
+      h("div", {}, span("wh", W.sky + (W.rain_from !== null && W.rain_from !== undefined ? " → rain " + clock(W.rain_from, true) : "")), h("br"),
+        span("dim", "hi " + W.hi + " / lo " + W.lo + (W.wind !== null ? " · wind " + W.wind + " " + W.wind_unit : "")), h("br"),
+        W.sunset ? span("dim", "sunset " + W.sunset) : null)), hrs]);
+}
+function remindersCell() {
+  const rows = h("div", {class: "lines", style: "font-size:17px"});
+  const list = [...(R.today || []), ...(R.upcoming || []), ...(R.undated || [])].slice(0, 6);
+  list.forEach((r, i) => rows.append(h("div", {style: i === 0 ? "border-left:3px solid var(--second);padding-left:10px" : "padding-left:13px"},
+    span(r.when === "overdue" ? "ac" : (R.today || []).includes(r) ? "au" : "cy", pad(r.when || "ANY TIME", 9)), " ", span("wh", r.text))));
+  if (!list.length) rows.append(empty("Nothing to remind you of. Say “remind me to …”."));
+  return cell("02 · Reminders", (R.open || 0) + " OPEN", [rows,
+    h("div", {class: "dim small", style: "margin-top:12px"}, "src: things you told me", h("br"), "calendar: not connected · Discord asks: coming soon")]);
+}
+function headlineRows(stories, n) {
+  const box = h("div", {class: "lines"});
+  for (const s of stories.slice(0, n)) box.append(h("div", {class: "tbl", style: "grid-template-columns:18px minmax(0,1fr) auto"}, span("cy", "›"), link(s.url, s.title, "wh"), span("dim", s.why ? "you asked" : ago(s.date))));
+  if (!stories.length) box.append(empty(B.errors && B.errors.includes("news") ? "Couldn't reach the news feeds." : "No fresh headlines."));
+  return box;
+}
+function stat(label, value, note, cls, size) {
+  return h("div", {class: "cell"}, h("div", {class: "lbl"}, span(cls || "", label)), h("div", {class: "big", style: "font-size:" + (size || 56) + "px"}, value), h("div", {class: "dim tiny"}, note));
+}
+
+// -- TODAY ------------------------------------------------------------------------------------------
+function today() {
+  const p = h("div", {class: "panel", id: "panel-today", role: "tabpanel", "aria-labelledby": "tab-today"});
+  const t = h("div", {class: "lines", style: "font-size:17px;gap:4px"});
+  for (const x of B.tldr || []) t.append(h("div", {}, "[", span(x.mark === "!" ? "au" : "cy", x.mark), "] ", span("wh", x.text), x.note ? span("dim", " — " + x.note) : null));
+  if (!(B.tldr || []).length) t.append(empty("A quiet day. Nothing needs you."));
+  p.append(cell("> TL;DR", (B.tldr || []).length + " ITEMS", t));
+  const L = B.lead;
+  if (L) p.append(h("section", {class: "cell story lead", "aria-label": "Lead story"}, art(L.image, L.kind === "game" ? "GAME ART" : "NEWS PHOTO"),
+    h("div", {class: "lines"}, h("div", {class: "lbl", style: "margin:0"}, span("cy", "LEAD · " + L.label)), h("h2", {}, L.title.toUpperCase()), h("p", {}, L.summary),
+      h("div", {class: "dim small"}, ago(L.date), " · ", link(L.url, "open in browser ›")))));
+  p.append(h("div", {class: "grid2"}, weatherCell(), remindersCell()));
+  // The week ahead: each day's weather beside whatever is due then.
+  const due = {};
+  for (const r of [...(R.today || []), ...(R.upcoming || [])]) if (r.due) (due[r.due.slice(0, 10)] = due[r.due.slice(0, 10)] || []).push(r);
+  const wk = h("div", {class: "tbl mono", style: "grid-template-columns:44px minmax(0,1fr) auto"});
+  for (const d of (W && W.days) || []) {
+    const items = due[d.date] || [];
+    wk.append(span("cy", dayName(d.date)), span(items.length ? "wh" : "dim", items.length ? items.map(r => r.text).join(" · ") : "—"), span("dim", d.hi + "° " + d.sky));
+  }
+  if ((W && W.days || []).length) p.append(cell("03 · Week ahead", "", wk));
+  p.append(cell("04 · Headlines", h("a", {href: "#news", onclick: (e) => { e.preventDefault(); pick("news"); }}, "MORE IN NEWS ›"), headlineRows([...(N.asked || []), ...(N.stories || [])], 3)));
+  p.append(h("div", {class: "grid4"},
+    stat("Played", hours(RC.played_min), weekly ? "this week" : "yesterday"),
+    stat("Songs", RC.songs_n || 0, RC.top_songs && RC.top_songs[0] ? "top: " + RC.top_songs[0].track : "on Spotify", "gr"),
+    stat("Asked", (RC.commands || {}).total || 0, "commands", "cy"),
+    stat("GPU peak", RC.gpu_peak ? RC.gpu_peak + "°" : "—", (RC.restarts || 0) + " restarts")));
+  p.append(h("section", {"aria-label": "Spoken version", class: "lines"}, h("div", {class: "lbl", style: "margin:0"}, span("cy", "> VOICE_OUT.txt")), h("div", {}, "“" + (B.spoken || "") + "”")));
+  return p;
+}
+
+// -- GAMES ------------------------------------------------------------------------------------------
+function games() {
+  const p = h("div", {class: "panel", id: "panel-games", role: "tabpanel", "aria-labelledby": "tab-games", hidden: true});
+  const recent = G.recent || [];
+  const per = {};
+  for (const g of RC.games || []) per[g.app_id] = g.minutes;
+  const newsFor = {};
+  for (const n of G.news || []) newsFor[n.app_id] = newsFor[n.app_id] || (n.patch ? "patch notes" : "news");
+  const tbl = h("div", {class: "tbl mono", style: "grid-template-columns:minmax(0,1.6fr) 70px minmax(0,1fr) 110px 120px"});
+  tbl.append(span("dim", "GAME"), span("dim", "HOURS"), span("dim", ""), span("dim", "LAST PLAYED"), span("dim", "NEWS"));
+  const maxMin = Math.max(1, ...recent.map(g => g.total_min || 0));
+  for (const g of recent) {
+    const last = new Date(g.last_played * 1000);
+    tbl.append(span("wh", g.name.toLowerCase()), span("", hours(g.total_min)), h("span", {}, h("i", {class: "bar", style: "width:" + Math.max(2, 100 * (g.total_min || 0) / maxMin) + "%"})),
+      span("dim", last.toLocaleDateString("en", {day: "2-digit", month: "short"}).toLowerCase()), span(newsFor[g.app_id] ? "au" : "dim", newsFor[g.app_id] || "—"));
+  }
+  if (!recent.length) tbl.append(h("div", {class: "empty", style: "grid-column:1/-1"}, B.errors && B.errors.includes("games") ? "Couldn't read Steam." : "No games played in the last 30 days."));
+  p.append(cell("01 · Your games · last 30 days", "HOURS ARE ALL TIME", tbl));
+  const upd = h("div", {class: "lines", style: "gap:14px"});
+  for (const n of G.news || []) upd.append(h("div", {class: "story"}, art(n.art), h("div", {}, h("div", {class: "wh", style: "font-size:18px;font-weight:700"}, n.game + " · " + n.title), h("div", {}, n.summary), h("div", {class: "dim small"}, ago(n.date), " · ", link(n.url, n.patch ? "patch notes ›" : "read ›")))));
+  if (!(G.news || []).length) upd.append(empty("No announcements from your games lately."));
+  p.append(cell("02 · Updates + announcements", "STEAM NEWS", upd));
+  const wl = G.wishlist;
+  const sales = h("div", {class: "tbl mono", style: "grid-template-columns:minmax(0,1fr) 60px 90px auto"});
+  for (const s of (wl && wl.sales) || []) {
+    const ends = s.ends ? "ends " + new Date(s.ends * 1000).toLocaleDateString("en", {weekday: "short", day: "2-digit", month: "short"}).toLowerCase() : "";
+    sales.append(link(s.url, s.name.toLowerCase(), "wh"), span("gr", "−" + s.pct + "%"), span("", s.price), span("dim", ends));
+  }
+  if (!wl) sales.append(h("div", {class: "empty", style: "grid-column:1/-1"}, "Wishlist not readable. Set Steam profile > Privacy > Game details to Public to see sales here."));
+  else if (!wl.sales.length) sales.append(h("div", {class: "empty", style: "grid-column:1/-1"}, "Nothing on your wishlist is on sale."));
+  p.append(cell("03 · Wishlist on sale", wl ? h("span", {class: "au"}, wl.sales.length + " OF " + wl.count) : "", sales));
+  p.append(h("div", {class: "dim small", style: "margin-top:auto"}, "say “launch " + (recent[0] ? recent[0].name.toLowerCase() : "a game") + "” · “what's downloading” · “how long have I played …”"));
+  return p;
+}
+
+// -- NEWS -------------------------------------------------------------------------------------------
+function newsTab() {
+  const p = h("div", {class: "panel", id: "panel-news", role: "tabpanel", "aria-labelledby": "tab-news", hidden: true});
+  const stories = N.stories || [];
+  const box = h("div", {class: "lines", style: "gap:14px"});
+  const top = stories[0];
+  if (top) box.append(h("div", {class: "story", style: "grid-template-columns:240px minmax(0,1fr)"}, art(top.image, "NEWS PHOTO"),
+    h("div", {}, h("h3", {}, top.title.toUpperCase()), h("div", {style: "margin-top:6px"}, top.summary), h("div", {class: "dim small"}, top.source + " · " + ago(top.date) + " · ", link(top.url, "open ›")))));
+  box.append(headlineRows(stories.slice(1), 9));
+  p.append(cell("01 · Gaming news", stories.length + " STORIES", box));
+  const asked = h("div", {class: "lines", style: "gap:14px"});
+  for (const s of N.asked || []) asked.append(h("div", {}, link(s.url, s.title, "wh"), h("div", {class: "dim small"}, s.topic ? "a topic you follow: " + s.why : "you asked" + (s.why_ts ? " " + new Date(s.why_ts).toLocaleDateString("en", {weekday: "long"}) : "") + ": “" + s.why + "”")));
+  if (!(N.asked || []).length) asked.append(empty("Nothing in today's news matches what you've asked me about. Ask me things and they'll show up here."));
+  p.append(cell("02 · Because you asked", "FROM YOUR CONVERSATIONS", asked, "alt"));
+  p.append(h("div", {class: "dim small"}, "feeds and topics: Jarvis settings > Briefing"));
+  return p;
+}
+
+// -- DISCORD (comes after briefings) ------------------------------------------------------------------
+function discord() {
+  const p = h("div", {class: "panel", id: "panel-discord", role: "tabpanel", "aria-labelledby": "tab-discord", hidden: true});
+  p.append(cell("Module offline", h("span", {class: "au"}, "COMING IN THE DISCORD UPDATE"),
+    h("div", {class: "wh", style: "font-size:18px"}, "Discord isn't linked yet. Once it is, this tab shows friends asking to play (they also become reminders), who was in voice while you were away, and your DMs and mentions since you were last here."), "off"));
+  p.append(cell("What it will show", "", h("div", {class: "lines"},
+    h("div", {}, span("cy", pad("INVITES", 11)), "“on tonight?” messages, turned into reminders until you answer"),
+    h("div", {}, span("cy", pad("SQUAD", 11)), "a heads-up when three or more friends join a voice call"),
+    h("div", {}, span("cy", pad("MESSAGES", 11)), "DMs and mentions, read out on request")), "alt"));
+  return p;
+}
+
+// -- RECAP ------------------------------------------------------------------------------------------
+function recapTab() {
+  const p = h("div", {class: "panel", id: "panel-recap", role: "tabpanel", "aria-labelledby": "tab-recap", hidden: true});
+  const C = RC.commands || {};
+  p.append(h("div", {class: "grid4"},
+    stat("Played", hours(RC.played_min), weekly ? "last 7 days" : "yesterday", "", 64),
+    stat("Songs", RC.songs_n || 0, (RC.songs_min || 0) + " min", "gr", 64),
+    stat("Asked", C.total || 0, "commands", "cy", 64),
+    stat("Restarts", RC.restarts || 0, "jarvis watchdog", "", 64)));
+  const days = h("div", {class: "tbl mono", style: "grid-template-columns:50px minmax(0,1fr) 70px"});
+  const maxD = Math.max(1, ...(RC.daily || []).map(d => d.minutes || 0));
+  for (const d of RC.daily || []) days.append(span("cy", dayName(d.date)), h("span", {}, d.minutes === null ? span("dim", "not tracked yet") : h("i", {class: "bar", style: "width:" + Math.max(1, 100 * d.minutes / maxD) + "%"})), span("", d.minutes === null ? "" : hours(d.minutes).toLowerCase()));
+  const games = h("div", {class: "lines small", style: "margin-top:10px"});
+  for (const g of RC.games || []) games.append(h("div", {}, span("wh", g.name), span("dim", " · " + hours(g.minutes).toLowerCase())));
+  if (RC.played_min === null && (RC.played_games || []).length) games.append(h("div", {}, span("dim", "played: "), span("wh", RC.played_games.join(", "))));
+  p.append(cell("01 · Play time", RC.played_min === null ? "HOURS START COUNTING TODAY" : hours(RC.played_min), [days, games]));
+  const songs = h("div", {class: "tbl mono", style: "grid-template-columns:20px minmax(0,1fr) 40px"});
+  (RC.top_songs || []).forEach((s, i) => songs.append(span("gr", i + 1), h("span", {}, span("wh", s.track), span("dim", " — " + s.artist)), span("", "×" + s.n)));
+  if (!(RC.top_songs || []).length) songs.append(h("div", {class: "empty", style: "grid-column:1/-1"}, "No songs recorded for this period."));
+  const asked = h("div", {class: "tbl mono", style: "grid-template-columns:minmax(0,1fr) 40px"});
+  for (const a of C.top || []) asked.append(span("wh", "“" + a.text + "”"), span("", "×" + a.n));
+  if (!(C.top || []).length) asked.append(h("div", {class: "empty", style: "grid-column:1/-1"}, "No commands in this period."));
+  asked.append(h("div", {class: "dim small", style: "grid-column:1/-1"}, (C.failed || 0) + " didn't work · " + (C.misfires || 0) + " woke for nothing"));
+  p.append(h("div", {class: "grid2"}, cell("02 · Top songs", "SPOTIFY", songs), cell("03 · What you asked me", "", asked)));
+  const health = h("div", {class: "lines"});
+  for (const k of ["gpu", "cpu"]) {
+    const peak = RC[k + "_peak"], hrs = RC[k + "_hours"] || [];
+    const top = Math.max(1, ...hrs.filter(x => x));
+    const spark = h("span", {class: "spark", "aria-hidden": "true"});
+    for (const x of hrs) spark.append(h("i", {class: x ? "" : "none", style: x ? "height:" + Math.max(3, 34 * x / top) + "px" : ""}));
+    health.append(h("div", {class: "tbl", style: "grid-template-columns:50px 120px minmax(0,1fr)"}, span("cy", k.toUpperCase()), span("wh", peak ? "peak " + peak + "°C" : "—"), spark));
+  }
+  if (!RC.gpu_peak && !RC.cpu_peak) health.append(h("div", {class: "dim small"}, "Temperatures need LibreHardwareMonitor (web server on) or HWiNFO running."));
+  health.append(h("div", {class: "small"}, span("", "WAKE misfires "), span((C.misfires || 0) > 3 ? "au" : "wh", C.misfires || 0), span("dim", (C.misfires || 0) > 3 ? " · try `jarvis tune wake`" : "")));
+  p.append(cell("04 · PC health", (RC.gpu_peak || 0) >= 85 ? h("span", {class: "au"}, "RUNNING WARM") : h("span", {class: "cy"}, "ALL NOMINAL"), health));
+  return p;
+}
+
+function footer() {
+  return h("footer", {class: "meta cy"}, span("", "[1–5] TABS   [R] READ ALOUD   [←/→] PAST ISSUES   [ESC] CLOSE"),
+    h("span", {style: "font-family:var(--body);font-size:16px;letter-spacing:0;color:var(--text);text-transform:none"}, "jarvis@desk:~$ ", h("span", {class: "cur"})));
+}
+
+const app = document.getElementById("app");
+app.append(header(), nav(), today(), games(), newsTab(), discord(), recapTab(), footer());
+if (!TABS.some(([t]) => t === current)) current = "today";
+pick(current);
+document.addEventListener("keydown", (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest("input,textarea")) return;
+  const n = Number(e.key);
+  if (n >= 1 && n <= TABS.length) pick(TABS[n - 1][0]);
+  else if (e.key === "r" || e.key === "R") read();
+  else if (e.key === "ArrowLeft" && NAV.prev) location.href = NAV.prev.href;
+  else if (e.key === "ArrowRight" && NAV.next) location.href = NAV.next.href;
+  else if (e.key === "Escape") { ask("/close"); window.close(); }
+});
+</script>
+</body>
+</html>
