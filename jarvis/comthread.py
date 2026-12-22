@@ -101,9 +101,11 @@ class ComThread:
 
 def collect_here() -> None:
     """A garbage collection on this thread, so comtypes objects in reference cycles are released here.
-    Slow collections are logged: they hold the GIL, which the mic callback also needs."""
+    Only generations 0 and 1: a full collection held the GIL (which the mic callback also needs) for
+    about 100 ms on the PC. Cycles from one short job are young, so this still catches them.
+    Slow collections are logged."""
     began = time.perf_counter()
-    gc.collect()
+    gc.collect(1)  # the young generations: the job's objects are new. A full pass took ~100 ms on the PC
     took = time.perf_counter() - began
     if took > 0.05:
         log.info("COM thread garbage collection took %.0f ms", took * 1000)

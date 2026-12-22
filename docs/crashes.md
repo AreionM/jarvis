@@ -35,7 +35,7 @@ scanning for return addresses.
   mixer objects (`BrowserMedia.snapshot/control/volume/set_volume`) runs there. The thread joins the
   multi-threaded apartment before `comtypes` is imported (`sys.coinit_flags`), so a stray `Release()`
   from another thread is allowed by COM. Only plain values leave it. After each mixer call it runs a
-  garbage collection, and it clears the locals of a failed job's traceback, so COM objects are almost
+  garbage collection of the young generations (a full one held the GIL for about 100 ms on the PC), and it clears the locals of a failed job's traceback, so COM objects are almost
   always released on that thread (another thread can still trigger a collection first; the apartment
   is the real protection). A call that hangs times out after 10 s and is dropped, and while the thread
   is stuck, new calls fail at once instead of queueing. The briefing's Windows location lookup uses the
@@ -50,6 +50,14 @@ scanning for return addresses.
   faulthandler also logs exceptions that a DLL raises and handles itself. So when no report matches the
   exit code, the last one is copied with a warning that it may be unrelated, or the watchdog says
   there was no report.
+
+## Checked on the PC (2026-12-22)
+
+11 minutes with a muted YouTube video on the music card, no crash and no `crash.log` entries; pause and
+play from the card worked; the watchdog restarted a killed child in 8 s. Two follow-ups came out of it:
+the full garbage collection took 54-156 ms every 5.5 s, so it now collects only the young generations,
+and the browser's mixer entry wasn't found because the browser played to a non-default output device
+(Voicemeeter), so the mixer is now searched on every active output device.
 
 ## Reading the next crash
 

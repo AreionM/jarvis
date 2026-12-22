@@ -149,3 +149,31 @@ def test_a_queued_job_that_times_out_never_runs():
     release.set()
     t.join()
     assert com.run(lambda: "ok") == "ok" and ran == []
+
+
+def test_one_broken_browser_session_doesnt_stop_the_volume():
+    class Good:
+        def __init__(self):
+            self.v = 0.3
+
+        def GetMasterVolume(self):
+            return self.v
+
+        def SetMasterVolume(self, v, ctx):
+            self.v = v
+
+    class Gone:
+        def GetMasterVolume(self):
+            raise OSError("session ended")
+
+        def SetMasterVolume(self, v, ctx):
+            raise OSError("session ended")
+
+    good = Good()
+    sessions = [type("S", (), {"SimpleAudioVolume": Gone()})(), type("S", (), {"SimpleAudioVolume": good})()]
+    b = BrowserMedia(sessions=lambda: [], volume_sessions=lambda: sessions, com=ComThread(init_com=False))
+    assert b.volume() == 30
+    assert b.set_volume(50) == 50 and good.v == 0.5
+    only_gone = BrowserMedia(sessions=lambda: [], volume_sessions=lambda: sessions[:1], com=ComThread(init_com=False))
+    with pytest.raises(Exception, match="can't reach"):
+        only_gone.set_volume(50)
