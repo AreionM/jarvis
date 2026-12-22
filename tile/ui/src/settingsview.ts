@@ -428,7 +428,8 @@ export class SettingsView {
     });
     search.addEventListener('input', render);
     wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) { e.stopPropagation(); close(); btn.focus(); } });
-    document.addEventListener('click', (e) => { if (!panel.hidden && !wrap.contains(e.target as Node)) close(); });
+    // composedPath, not contains(target): a tick re-renders the list, so the clicked option is already detached.
+    document.addEventListener('click', (e) => { if (!panel.hidden && !e.composedPath().includes(wrap)) close(); });
     show(initial);
     return { el: wrap, input: btn, show };
   }

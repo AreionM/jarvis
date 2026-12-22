@@ -454,7 +454,9 @@ body.notice-page { background: transparent; }
 .mspanel[hidden] { display: none; }
 .mslist { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; }
 .msopt { text-align: left; min-height: 32px; padding: 0 8px 0 28px; position: relative; color: var(--ink); font-size: 15px; font-weight: 600; }
-.msopt:hover { background: rgba(247, 80, 73, 0.2); }
+.msopt:hover, .msopt:focus-visible { background: rgba(247, 80, 73, 0.2); }
+.msopt:focus-visible { outline: 1px solid var(--cyan); outline-offset: -1px; }
+.mssearch::-webkit-search-cancel-button { filter: hue-rotate(150deg) saturate(3); cursor: pointer; }
 .msopt::before { content: ''; position: absolute; left: 8px; top: 10px; width: 12px; height: 12px; border: 1px solid rgba(247, 80, 73, 0.7); }
 .msopt[aria-selected='true']::before { background: var(--red); }
 .msnone { padding: 6px 8px; color: var(--dim); font-size: 14px; }
