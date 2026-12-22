@@ -170,6 +170,8 @@ def steam_api(wishlist_status=200):
                  "date": int(NOW.timestamp()) - 30 * 86400, "feedname": "steam_community_announcements"},
             ]}})
         if path.startswith("/IWishlistService"):
+            if wishlist_status == "private":
+                return httpx.Response(200, json={"response": {}})
             if wishlist_status != 200:
                 return httpx.Response(wishlist_status)
             return httpx.Response(200, json={"response": {"items": [{"appid": 1}, {"appid": 2}, {"appid": 3}]}})
@@ -197,6 +199,7 @@ def test_wishlist_sales_and_a_private_wishlist():
     assert out["count"] == 3 and [s["name"] for s in out["sales"]] == ["Deep Rock Galactic", "Hades II"]
     assert out["sales"][0]["url"] == "https://store.steampowered.com/app/1/"
     assert steamfeed.wishlist_sales("765", steam_api(wishlist_status=403)) is None
+    assert steamfeed.wishlist_sales("765", steam_api(wishlist_status="private")) is None
 
 
 def test_recent_games_window():
@@ -577,3 +580,52 @@ def test_offer_no_leaves_it_for_later(vloop, service):
     assert _tick(vloop) is True
     assert vloop.speaker.said == ["Your briefing's ready. Want to hear it?", "Whenever you're ready."]
     assert service.opened == [] and service.offered_today()
+
+
+def test_hear_it_on_the_page_is_read_on_the_voice_thread(vloop, service):
+    _ready(service)
+    vloop.briefing = service
+    vloop.toolbox.set_briefing(service)
+    service.mark_offered("asked")
+    vloop._read_briefing_from_page()
+    vloop._read_briefing_from_page()  # a double click counts once
+    assert vloop.speaker.said == []  # nothing from the server's thread
+    assert _tick(vloop) is True
+    assert len(vloop.speaker.said) == 1 and vloop.speaker.said[0].startswith("Good morning.")
+    assert _tick(vloop) is False
+
+
+def test_a_failing_offer_never_stops_the_loop(vloop, service):
+    _ready(service)
+    vloop.briefing = service
+
+    def boom(*a, **k):
+        raise RuntimeError("mic gone")
+
+    vloop._record = boom
+    assert _tick(vloop) is True  # handled (and logged), the loop goes on
+    assert vloop.events[-1][1]["id"] == "confirm" and vloop.events[-1][1]["sticky"] is False
+
+
+def test_a_stale_issue_is_returned_at_once_and_refreshed_later(service):
+    issue = _ready(service)
+    refreshed = []
+    service.prepare = lambda kind=None: refreshed.append(kind)
+    service.clock["now"] = NOW + timedelta(hours=5)
+    assert service.current()["made"] == issue["made"] and refreshed == ["daily"]
+
+
+def test_a_slow_source_is_cut_off(tmp_path, monkeypatch):
+    import jarvis.briefing.build as b
+
+    monkeypatch.setattr(b, "DEADLINE_S", 0.2)
+    gate = threading.Event()
+
+    def slow(t):
+        gate.wait(5)
+        return None
+
+    issue = build(BriefingConfig(units="metric"), Sources(overrides={"news": slow, "weather": lambda t: None,
+                                                                     "games": lambda t: None}, log_dir=tmp_path), now=NOW)
+    gate.set()
+    assert issue["errors"] == ["news"]

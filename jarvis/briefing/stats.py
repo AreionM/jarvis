@@ -53,6 +53,12 @@ class Stats:
                 self._data.setdefault("plays", [])
             return self._data
 
+    def snapshot(self) -> dict[str, Any]:
+        """A copy for readers on other threads (the recap), taken under the lock."""
+        d = self.data()
+        with self._lock:
+            return json.loads(json.dumps(d))
+
     def save(self, today: date) -> None:
         d = self.data()
         with self._lock:
@@ -102,7 +108,7 @@ class Stats:
                                    "ms": int(t.get("duration_ms") or 0)})
                 have.add(at)
                 new += 1
-            d["plays"].sort(key=lambda p: p["at"])
+            d["plays"] = sorted(d["plays"], key=lambda p: p["at"])
             return new
 
 

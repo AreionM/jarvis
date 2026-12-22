@@ -10,6 +10,7 @@ import logging
 import queue
 import re
 import threading
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -84,6 +85,8 @@ class VoiceLoop:
         self.checker: WakeChecker | None = None  # "did you say Jarvis?" after a wake (needs the fast recognizer)
         self.briefing: BriefingService | None = None  # once loaded (v1.6), if [briefing] enabled
         self._frames_idle = 0  # frames since the last check for due reminders and the briefing offer
+        self._idle_fail_until = 0.0  # after a failing check, wait a minute before the next
+        self.page_read = threading.Event()  # the briefing page's HEAR IT, done on this thread
 
     @property
     def mixworker(self) -> MixerWorker:
@@ -339,21 +342,31 @@ class VoiceLoop:
         if self._frames_idle < self.IDLE_CHECK_FRAMES or self.wake.deciding:
             return False
         self._frames_idle = 0
-        if self.toolbox.assistant.asleep:
+        if self.toolbox.assistant.asleep or time.monotonic() < self._idle_fail_until:
             return False
+        task: Callable[[], None] | None = None
         try:
             due = self.toolbox.reminders.coming_due()
             if due:
-                self._announce_reminders(due)
-                self._after_idle_task(mic)
-                return True
-            if self.briefing is not None and self.briefing.should_offer():
-                self._offer_briefing(mic)
-                self._after_idle_task(mic)
-                return True
+                task = lambda: self._announce_reminders(due)  # noqa: E731
+            elif self.page_read.is_set():
+                task = self._read_briefing
+            elif self.briefing is not None and self.briefing.should_offer():
+                task = lambda: self._offer_briefing(mic)  # noqa: E731
         except Exception:
             log.exception("Reminder or briefing check failed")
-        return False
+            self._idle_fail_until = time.monotonic() + 60
+        if task is None:
+            return False
+        try:
+            task()
+        except Exception:  # never let the extras stop the listening
+            log.exception("Reminder or briefing failed")
+            self._idle_fail_until = time.monotonic() + 60
+        finally:
+            self.page_read.clear()
+            self._after_idle_task(mic)
+        return True
 
     def _after_idle_task(self, mic: MicStream) -> None:
         self.mixworker.restore()
@@ -370,7 +383,13 @@ class VoiceLoop:
         self.out(f"[reminder] {line}")
         self.commands.write(outcome="reminder", reminders=texts)
         self._notices += 1
-        self.on_event("notice", id=f"cmd-{self._notices}", level="quiet", title="Reminder", text=line, sticky=False)
+        try:  # away from the PC: the notice stays until you dismiss it
+            from .briefing.service import ACTIVE_S, idle_seconds
+
+            away = idle_seconds() > ACTIVE_S
+        except Exception:
+            away = False
+        self.on_event("notice", id=f"cmd-{self._notices}", level="quiet", title="Reminder", text=line, sticky=away)
         with self.busy:
             if self.toolbox.assistant.mode == "quiet" or not self._say(line):
                 play_chime("ok")
@@ -398,17 +417,19 @@ class VoiceLoop:
             self._set_state("confirm", prompt=prompt)
             self.tile_answer = None
             self.on_event("notice", id="confirm", level="confirm", title="Your briefing's ready", text=prompt, sticky=True)
-            if not self._say(prompt):
-                play_chime("ok")
-            mic.clear()
-            self.mixworker.duck()
-            rec = self._record(mic, start_timeout_s=6.0, short_wait=False)
-            if self.tile_answer is not None:
-                answer = "yes" if self.tile_answer else "no"
-            else:
-                answer = "" if rec.status is Status.NO_SPEECH else self.stt.transcribe(rec.audio)[0]
-            self.on_event("notice", id="confirm", level="confirm", title="", text="", sticky=False)
-            self.mixworker.restore()
+            try:
+                if not self._say(prompt):
+                    play_chime("ok")
+                mic.clear()
+                self.mixworker.duck()
+                rec = self._record(mic, start_timeout_s=6.0, short_wait=False)
+                if self.tile_answer is not None:
+                    answer = "yes" if self.tile_answer else "no"
+                else:
+                    answer = "" if rec.status is Status.NO_SPEECH else self.stt.transcribe(rec.audio)[0]
+            finally:
+                self.on_event("notice", id="confirm", level="confirm", title="", text="", sticky=False)
+                self.mixworker.restore()
             self.out(f"  answer: {answer or '(nothing)'}")
             yes = is_yes(answer) or bool(re.search(r"\b(go on|hit me|let's hear it|read it|brief me)\b", answer.lower()))
             self.commands.write(outcome="briefing_offer", answer=answer, ok=yes)
@@ -425,16 +446,17 @@ class VoiceLoop:
                     play_chime("ok")
 
     def _read_briefing_from_page(self) -> None:
-        """The page's HEAR IT button (from the page server's thread)."""
-        if not self.busy.acquire(timeout=30):
-            return
-        try:
+        """The page's HEAR IT button, called on the page server's thread: only asks; the voice loop
+        reads it on its own thread within a second (so it isn't listening to itself meanwhile).
+        Clicks while one is waiting count once."""
+        self.page_read.set()
+
+    def _read_briefing(self) -> None:
+        with self.busy:
             result = self.toolbox.run("briefing", {"action": "read"})
+            self.out(f"[briefing] {result.message}")
             if not self._say(result.message):
                 play_chime("ok" if result.ok else "fail")
-        finally:
-            self.busy.release()
-            self._idle_state()
 
     def _emit_level(self, values: list[float]) -> None:
         self.on_event("level", bands=values)

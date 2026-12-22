@@ -41,22 +41,29 @@ def describe(code: int | None) -> str:
     return _CODES.get(int(code), "mixed") if code is not None else "unknown"
 
 
-def imperial_by_default() -> bool:
-    """Fahrenheit for the US (and a few others), from Windows' region or the locale."""
-    region = ""
+def region() -> str:
+    """The two-letter country set in Windows (Settings > Time & language > Region), e.g. "US".
+    Used for Fahrenheit and for Steam store prices. "" if unknown."""
+    code = ""
     if sys.platform == "win32":
         try:
             import ctypes
 
             buf = ctypes.create_unicode_buffer(16)
             if ctypes.windll.kernel32.GetUserDefaultGeoName(buf, 16):
-                region = buf.value
+                code = buf.value
         except Exception:
             pass
-    if not region:
+    if not code:
         loc = locale.getlocale()[0] or ""
-        region = loc.split("_")[-1] if "_" in loc else ""
-    return region.upper() in {"US", "LR", "MM", "BS", "BZ", "KY", "PW"}
+        code = loc.split("_")[-1] if "_" in loc else ""
+    code = code.upper()
+    return code if len(code) == 2 and code.isalpha() else ""
+
+
+def imperial_by_default() -> bool:
+    """Fahrenheit for the US (and a few others)."""
+    return region() in {"US", "LR", "MM", "BS", "BZ", "KY", "PW"}
 
 
 # -- location ------------------------------------------------------------------------------------
@@ -80,11 +87,18 @@ def windows_location(timeout_s: float = 8.0) -> tuple[float, float] | None:
         p = pos.coordinate.point.position
         return round(p.latitude, 2), round(p.longitude, 2)  # about 1 km: enough for weather
 
+    import ctypes
+
+    # Each build runs on a fresh worker thread: give it its own COM apartment for the call.
+    inited = ctypes.windll.ole32.CoInitializeEx(None, 0) in (0, 1)  # S_OK / S_FALSE
     try:
         return asyncio.run(ask())
     except Exception as e:
         log.info("Windows location failed: %s", e)
         return None
+    finally:
+        if inited:
+            ctypes.windll.ole32.CoUninitialize()
 
 
 def geocode(city: str, client: httpx.Client) -> dict[str, Any] | None:
@@ -149,7 +163,7 @@ def summarize(raw: dict[str, Any], now: datetime, imperial: bool, place: str = "
     hours = []
     rain_from = None
     for i, t in enumerate(times):
-        if not t.startswith(today):
+        if not t.startswith(today) or (hourly.get("temperature_2m") or [None] * len(times))[i] is None:
             continue
         hour = int(t[11:13])
         code = (hourly.get("weather_code") or [None] * len(times))[i]
@@ -162,6 +176,8 @@ def summarize(raw: dict[str, Any], now: datetime, imperial: bool, place: str = "
                           "sky": describe(code)})
     days = []
     for i, d in enumerate(daily.get("time") or []):
+        if daily["temperature_2m_max"][i] is None or daily["temperature_2m_min"][i] is None:
+            continue
         days.append({
             "date": d, "sky": describe(daily["weather_code"][i]),
             "hi": round(daily["temperature_2m_max"][i]), "lo": round(daily["temperature_2m_min"][i]),
@@ -171,9 +187,9 @@ def summarize(raw: dict[str, Any], now: datetime, imperial: bool, place: str = "
     unit = "F" if imperial else "C"
     return {
         "place": place, "unit": unit, "wind_unit": "mph" if imperial else "km/h",
-        "temp": round(cur["temperature_2m"]) if "temperature_2m" in cur else None,
+        "temp": round(cur["temperature_2m"]) if cur.get("temperature_2m") is not None else None,
         "sky": describe(cur.get("weather_code")),
-        "wind": round(cur["wind_speed_10m"]) if "wind_speed_10m" in cur else None,
+        "wind": round(cur["wind_speed_10m"]) if cur.get("wind_speed_10m") is not None else None,
         "hi": days[0]["hi"] if days else None, "lo": days[0]["lo"] if days else None,
         "sunset": sunset[11:16] if len(sunset) >= 16 else "",
         "rain_from": rain_from, "hours": hours[:6], "days": days,

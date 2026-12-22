@@ -13,6 +13,7 @@ import http.server
 import logging
 import random
 import secrets
+import threading
 import time
 import urllib.parse
 import webbrowser
@@ -184,9 +185,17 @@ class Spotify:
         if tokens.get("refresh_token"):  # Spotify may rotate it
             self.store.put("spotify_refresh_token", tokens["refresh_token"])
 
+    _token_lock = threading.Lock()  # the briefing's sampler and a voice command may refresh at once
+
     def _token(self) -> str:
         if self._access_token and time.time() < self._expires_at:
             return self._access_token
+        with self._token_lock:
+            if self._access_token and time.time() < self._expires_at:
+                return self._access_token  # the other thread just refreshed it
+            return self._refresh_token()
+
+    def _refresh_token(self) -> str:
         refresh = self.store.get("spotify_refresh_token")
         if not refresh:
             raise ToolError(NOT_CONNECTED)

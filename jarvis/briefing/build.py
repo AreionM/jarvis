@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 ISSUES_DIR = BRIEFING_DIR / "issues"
 VERSION = 1
+DEADLINE_S = 20.0  # the whole build; a source still going after this is left out
 MAX_SPOKEN_WORDS = 115
 ON_SCREEN = "The full briefing is on your screen."
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -95,8 +96,18 @@ def build(cfg: BriefingConfig, src: Sources, now: datetime | None = None, kind: 
     weekly = kind == "weekly"
     imperial = cfg.units == "imperial" or (cfg.units == "auto" and weather.imperial_by_default())
     clock24 = (not imperial) if clock24 is None else clock24
+    own_client = src.http is None
     client = src.http or httpx.Client(timeout=httpx.Timeout(6.0, connect=3.0), follow_redirects=True)
     errors: list[str] = []
+    try:
+        return _build(cfg, src, now, kind, weekly, clock24, client, errors)
+    finally:
+        if own_client:
+            client.close()
+
+
+def _build(cfg: BriefingConfig, src: Sources, now: datetime, kind: str, weekly: bool, clock24: bool,
+           client: httpx.Client, errors: list[str]) -> dict[str, Any]:
 
     def run(name: str, default: Callable[[datetime], Any]) -> Any:
         fn = src.overrides.get(name, default)
@@ -105,23 +116,32 @@ def build(cfg: BriefingConfig, src: Sources, now: datetime | None = None, kind: 
     def steam_part(t: datetime) -> Any:
         if src.steam is None:
             return None
-        return steamfeed.section(src.steam, client, t, news_days=7 if weekly else 3)
+        return steamfeed.section(src.steam, client, t, news_days=7 if weekly else 3, country=weather.region())
 
     jobs = {
         "weather": lambda t: weather.section(cfg, t, client) if cfg.location != "off" else None,
         "games": steam_part,
         "news": lambda t: news_mod.section(cfg, client, t, src.log_dir / "commands.jsonl", days=7 if weekly else 2),
     }
-    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="briefing") as pool:
-        futures = {name: pool.submit(run, name, fn) for name, fn in jobs.items()}
-        parts = {name: f.result() for name, f in futures.items()}
+    pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="briefing")
+    futures = {name: pool.submit(run, name, fn) for name, fn in jobs.items()}
+    done, _ = wait(futures.values(), timeout=DEADLINE_S)
+    parts: dict[str, Any] = {}
+    for name, f in futures.items():
+        if f in done:
+            parts[name] = f.result()
+        else:
+            log.warning("Briefing: %s took too long; left out", name)
+            errors.append(name)
+            parts[name] = None
+    pool.shutdown(wait=False, cancel_futures=True)
 
     # The recap covers yesterday (daily) or the last seven days (weekly).
     midnight = datetime.combine(now.date(), datetime.min.time())
     start = midnight - timedelta(days=7 if weekly else 1)
     games = parts["games"] or {}
     names = {str(g["app_id"]): g["name"] for g in games.get("recent") or []}
-    rec = _safe("recap", lambda: recap(src.stats.data() if src.stats else {}, start, midnight, src.log_dir, names), errors)
+    rec = _safe("recap", lambda: recap(src.stats.snapshot() if src.stats else {}, start, midnight, src.log_dir, names), errors)
     if rec is not None and games.get("recent"):
         # Without play-time snapshots yet, at least say which games were played in the period.
         rec["played_games"] = [g["name"] for g in games["recent"] if start.timestamp() <= g["last_played"] < midnight.timestamp()]

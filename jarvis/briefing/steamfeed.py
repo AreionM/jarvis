@@ -75,7 +75,8 @@ def recent_games(games, playtime: dict[str, int], now: datetime, days: int = 30,
 
 def game_news(app_id: int, client: httpx.Client, since_ts: float, count: int = 4) -> list[dict[str, Any]]:
     """Official announcements and patch notes (Steam's own news feed), newest first."""
-    r = client.get(NEWS_URL, params={"appid": app_id, "count": count, "maxlength": 600, "format": "json"})
+    r = client.get(NEWS_URL, params={"appid": app_id, "count": count, "maxlength": 600, "format": "json",
+                                     "feeds": "steam_community_announcements"})
     r.raise_for_status()
     items = (r.json().get("appnews") or {}).get("newsitems") or []
     out = []
@@ -98,7 +99,10 @@ def wishlist_sales(sid: str, client: httpx.Client, country: str = "", limit: int
     if r.status_code in (401, 403):
         return None
     r.raise_for_status()
-    items = (r.json().get("response") or {}).get("items") or []
+    response = r.json().get("response") or {}
+    if "items" not in response:  # a private wishlist answers with an empty response
+        return None
+    items = response["items"] or []
     if not items:
         return {"count": 0, "sales": []}
     ids = [int(i["appid"]) for i in items if "appid" in i][:200]

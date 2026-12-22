@@ -149,18 +149,20 @@ class BriefingService:
         return "weekly" if is_weekly(self.b, day) else "daily"
 
     def current(self, max_age_s: float = FRESH_S, kind: str | None = None, rebuild: bool = False) -> dict[str, Any]:
-        """Today's issue, built now if there's none or it's stale."""
+        """Today's issue. One that exists is returned at once (a stale one is refreshed in the
+        background for next time), so the voice loop never waits on the internet for it; only
+        with none yet (or `rebuild`) is it built now, which takes a few seconds at most."""
         now = self._now()
         kind = kind or self.kind_for(now.date())
-        path = self._issue_path(now.date(), kind)
-        issue = read_json(path, None)
+        issue = read_json(self._issue_path(now.date(), kind), None)
         if not rebuild and isinstance(issue, dict):
             try:
                 age = (now - datetime.fromisoformat(issue["made"])).total_seconds()
             except (KeyError, ValueError):
                 age = 1e9
-            if age < max_age_s:
-                return issue
+            if age >= max_age_s:
+                self.prepare(kind)
+            return issue
         return self._build(kind)
 
     def _build(self, kind: str) -> dict[str, Any]:
@@ -174,7 +176,11 @@ class BriefingService:
             src = Sources(steam=steam, reminders=tb.reminders, stats=self.stats, log_dir=LOG_DIR)
             started = time.monotonic()
             issue = build(self.b, src, now=self._now(), kind=kind)
-            path = save_issue(issue, self.folder, self.b.keep_days)
+            try:
+                path = save_issue(issue, self.folder, self.b.keep_days)
+            except OSError as e:  # the page server reading it at that moment, say: still usable
+                log.warning("Couldn't save the briefing: %s", e)
+                return issue
             try:
                 write_html(path)
             except OSError as e:
@@ -183,7 +189,7 @@ class BriefingService:
                      ", ".join(issue["errors"]) or "nothing")
             return issue
 
-    def prepare(self) -> None:
+    def prepare(self, kind: str | None = None) -> None:
         """Build today's issue in the background (the offer waits for it)."""
         if self._building or time.monotonic() - self._last_build_failed < 600:
             return
@@ -191,7 +197,7 @@ class BriefingService:
 
         def work() -> None:
             try:
-                self.current()
+                self._build(kind or self.kind_for(self._now().date()))
             except Exception:
                 log.exception("Briefing build failed")
                 self._last_build_failed = time.monotonic()

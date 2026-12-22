@@ -204,14 +204,17 @@ def monitors() -> list[dict[str, Any]]:
     def each(hmon, hdc, rect, data) -> int:
         info = MONITORINFO()
         info.cbSize = ctypes.sizeof(MONITORINFO)
-        if ctypes.windll.user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
             r = info.rcWork
             found.append({"x": r.left, "y": r.top, "w": r.right - r.left, "h": r.bottom - r.top,
                           "primary": bool(info.dwFlags & 1)})
         return 1
 
+    user32 = ctypes.windll.user32
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+    user32.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.POINTER(wintypes.RECT), proc, wintypes.LPARAM]
     try:
-        ctypes.windll.user32.EnumDisplayMonitors(None, None, proc(each), 0)
+        user32.EnumDisplayMonitors(None, None, proc(each), 0)
     except Exception as e:
         log.debug("Couldn't list screens: %s", e)
     return found
