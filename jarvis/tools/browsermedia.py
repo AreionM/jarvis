@@ -199,14 +199,30 @@ def _run(coro):
 
 
 def browser_volume_sessions():
-    """The Windows mixer entries of running browsers."""
-    from pycaw.pycaw import AudioUtilities
+    """The Windows mixer entries of running browsers, on every active output device (a browser can play
+    to a device that isn't the default one, such as a Voicemeeter input)."""
+    import comtypes
+    from pycaw.pycaw import AudioUtilities, IAudioSessionControl2, IAudioSessionManager2
+    from pycaw.utils import AudioSession
 
     found = []
-    for s in AudioUtilities.GetAllSessions():
-        p = s.Process
-        if p is not None and is_browser(p.name()):
-            found.append(s)
+    devices = AudioUtilities.GetDeviceEnumerator().EnumAudioEndpoints(0, 1)  # eRender, DEVICE_STATE_ACTIVE
+    for i in range(devices.GetCount()):
+        try:
+            mgr = devices.Item(i).Activate(IAudioSessionManager2._iid_, comtypes.CLSCTX_ALL, None)
+            sessions = mgr.QueryInterface(IAudioSessionManager2).GetSessionEnumerator()
+            count = sessions.GetCount()
+        except Exception as e:  # one odd device shouldn't hide the others
+            log.debug("Mixer device %s: %s", i, e)
+            continue
+        for j in range(count):
+            try:
+                s = AudioSession(sessions.GetSession(j).QueryInterface(IAudioSessionControl2))
+                p = s.Process
+                if p is not None and is_browser(p.name()):
+                    found.append(s)
+            except Exception as e:  # a process that ended, or one we may not look at
+                log.debug("Mixer session: %s", e)
     return found
 
 
