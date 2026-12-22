@@ -181,6 +181,39 @@ class FollowupConfig:
 
 
 @dataclass
+class WebConfig:
+    # Jarvis can look things up on the web ("when does that game come out?"). Only the lookup
+    # itself goes online; it can't act on the PC, and nothing it reads can give it orders.
+    enabled: bool = True
+    # The model that does the searching, and how many searches one question may use.
+    model: str = "claude-haiku-5-5"
+    max_searches: int = 3
+    # Searches cost about 1 US cent each on your Claude account. This stops a bad day running up a bill.
+    daily_cap: int = 25
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.max_searches <= 8:
+            raise ValueError("web.max_searches should be 1 to 8")
+        if not 0 <= self.daily_cap <= 500:
+            raise ValueError("web.daily_cap should be 0 to 500")
+
+
+@dataclass
+class HistoryConfig:
+    # Jarvis keeps your questions and his answers on this PC (state/history.json) so he can
+    # recall them later ("what was that game I asked about yesterday?").
+    enabled: bool = True
+    max_entries: int = 200
+    keep_days: int = 90
+
+    def __post_init__(self) -> None:
+        if not 10 <= self.max_entries <= 1000:
+            raise ValueError("history.max_entries should be 10 to 1000")
+        if not 1 <= self.keep_days <= 365:
+            raise ValueError("history.keep_days should be 1 to 365")
+
+
+@dataclass
 class BriefingConfig:
     # A short spoken briefing plus a page with more on the second screen (v1.6).
     enabled: bool = True
@@ -311,6 +344,8 @@ class Config:
     routines: dict[str, Any] = field(default_factory=dict)
     music: MusicConfig = field(default_factory=MusicConfig)
     followup: FollowupConfig = field(default_factory=FollowupConfig)
+    web: WebConfig = field(default_factory=WebConfig)
+    history: HistoryConfig = field(default_factory=HistoryConfig)
     briefing: BriefingConfig = field(default_factory=BriefingConfig)
     user: UserConfig = field(default_factory=UserConfig)
 
@@ -324,7 +359,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music", "followup", "briefing", "user"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music", "followup", "web", "history", "briefing", "user"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -362,6 +397,8 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         routines=raw.get("routines", {}),
         music=_build(MusicConfig, raw.get("music")),
         followup=_build(FollowupConfig, raw.get("followup")),
+        web=_build(WebConfig, raw.get("web")),
+        history=_build(HistoryConfig, raw.get("history")),
         briefing=_build(BriefingConfig, raw.get("briefing")),
         user=_build(UserConfig, raw.get("user")),
     )
