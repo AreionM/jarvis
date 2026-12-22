@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis setup</title>
+<style>
+:root {
+  --red: #f75049; --dim: #c9605a; --pink: #ff9b94; --ink: #ffd9d5; --pale: #ffe3e0;
+  --cyan: #5ef6ff; --green: #1ded83; --gold: #f1b537; --err: #ff3b30; --bg: #0e0e17;
+  --line: rgba(247, 80, 73, 0.5); --line-soft: rgba(247, 80, 73, 0.25); --fill: rgba(247, 80, 73, 0.08);
+  --font: Rajdhani, Bahnschrift, "Segoe UI", system-ui, sans-serif;
+  --title: Orbitron, Bahnschrift, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 16px; }
+body { display: grid; grid-template-columns: 230px 1fr; min-height: 100vh;
+  background: radial-gradient(1200px 600px at 100% 0, rgba(247, 80, 73, 0.07), transparent 60%), var(--bg); }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+[hidden] { display: none !important; }
+button, input, select { font: inherit; color: inherit; }
+
+aside { border-right: 1px solid var(--line-soft); padding: 28px 0 20px; display: flex; flex-direction: column; }
+.brand { font-family: var(--title); font-weight: 700; letter-spacing: 0.18em; color: var(--red); font-size: 18px; padding: 0 24px 4px; }
+.brand-sub { color: var(--dim); font-size: 12px; letter-spacing: 0.16em; padding: 0 24px 26px; text-transform: uppercase; }
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+.steps li { counter-increment: s; }
+.steps button { width: 100%; text-align: left; background: none; border: 0; border-left: 3px solid transparent;
+  padding: 9px 24px; color: var(--dim); cursor: pointer; display: flex; gap: 10px; align-items: center; font-size: 15px; }
+.steps button::before { content: counter(s, decimal-leading-zero); font-size: 11px; letter-spacing: 0.1em; color: var(--line); width: 18px; }
+.steps button:hover { color: var(--pink); }
+.steps button[aria-current="step"] { color: var(--pale); border-left-color: var(--red); background: var(--fill); }
+.steps button.done::after { content: "✓"; margin-left: auto; color: var(--green); font-size: 13px; }
+.aside-foot { margin-top: auto; padding: 0 24px; color: var(--dim); font-size: 12px; line-height: 1.5; }
+
+main { padding: 36px 44px 28px; display: flex; flex-direction: column; min-width: 0; }
+section { display: none; flex: 1; max-width: 660px; }
+section.on { display: block; animation: in 0.18s ease-out; }
+@keyframes in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.kicker { color: var(--red); font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase; margin: 0 0 8px; }
+h1 { font-family: var(--title); font-weight: 600; font-size: 26px; letter-spacing: 0.04em; margin: 0 0 10px; color: var(--pale); }
+p { line-height: 1.5; margin: 0 0 14px; color: var(--ink); }
+.muted { color: var(--dim); font-size: 14px; }
+a { color: var(--cyan); }
+label.field { display: block; margin: 18px 0 6px; color: var(--pink); font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; }
+input[type=text], input[type=password], select { width: 100%; max-width: 460px; background: rgba(14, 14, 23, 0.9);
+  border: 1px solid var(--line); color: var(--pale); padding: 10px 12px; font-size: 16px; }
+input::placeholder { color: rgba(201, 96, 90, 0.7); }
+select option { background: var(--bg); }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.btn { border: 1px solid var(--red); background: rgba(247, 80, 73, 0.18); color: var(--pale); padding: 9px 18px;
+  cursor: pointer; letter-spacing: 0.06em; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
+.btn:hover:not(:disabled) { background: rgba(247, 80, 73, 0.35); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn.ghost { background: none; border-color: var(--line); color: var(--pink); }
+.btn.go { border-color: var(--cyan); background: rgba(94, 246, 255, 0.12); color: var(--cyan); }
+.status { font-size: 14px; min-height: 20px; margin-top: 8px; }
+.status.ok { color: var(--green); } .status.bad { color: var(--err); } .status.wait { color: var(--gold); }
+
+.meter { height: 14px; max-width: 460px; border: 1px solid var(--line); margin-top: 14px; position: relative; overflow: hidden; }
+.meter i { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, var(--red), var(--pink) 70%, var(--pale));
+  transition: width 0.08s linear; }
+.big-count { font-family: var(--title); font-size: 44px; color: var(--cyan); margin: 8px 0 2px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin-top: 14px; max-width: 640px; }
+.card { border: 1px solid var(--line-soft); padding: 10px 12px; display: flex; gap: 10px; align-items: center; cursor: pointer; background: rgba(14, 14, 23, 0.7); }
+.card:hover { border-color: var(--line); }
+.card input { accent-color: var(--red); width: 16px; height: 16px; }
+.card .k { color: var(--dim); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; }
+.card.added { opacity: 0.6; cursor: default; }
+.choice { border: 1px solid var(--line-soft); padding: 12px 14px; margin-top: 8px; display: flex; gap: 12px; align-items: flex-start; cursor: pointer; max-width: 560px; }
+.choice:has(input:checked) { border-color: var(--red); background: var(--fill); }
+.choice input { accent-color: var(--red); margin-top: 4px; }
+.choice b { color: var(--pale); font-weight: 600; display: block; }
+.toggle { display: flex; gap: 10px; align-items: center; margin-top: 12px; cursor: pointer; }
+.toggle input { accent-color: var(--red); width: 18px; height: 18px; }
+.block { border-left: 2px solid var(--line-soft); padding-left: 14px; margin-top: 22px; }
+.block h2 { font-size: 17px; color: var(--pale); margin: 0 0 6px; font-weight: 600; letter-spacing: 0.04em; }
+.pill { display: inline-block; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; padding: 2px 8px; border: 1px solid currentColor; margin-left: 8px; vertical-align: 2px; }
+.pill.ok { color: var(--green); } .pill.no { color: var(--dim); }
+ol.how { margin: 6px 0 10px 18px; padding: 0; line-height: 1.6; color: var(--ink); }
+code { color: var(--cyan); font-family: Consolas, monospace; font-size: 14px; }
+
+nav.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 26px; max-width: 660px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">JARVIS</div>
+  <div class="brand-sub">First-run setup</div>
+  <ol class="steps" id="steps"></ol>
+  <div class="aside-foot">Everything here can be changed later: right-click the tile &gt; Settings.</div>
+</aside>
+<main>
+  <section data-step="welcome" data-title="Welcome">
+    <p class="kicker">Hello</p>
+    <h1>Let's set up Jarvis</h1>
+    <p>A few quick steps: your microphone, a wake-word check, your apps, a voice and your accounts. Anything you skip simply stays off.</p>
+    <p class="muted" id="again" hidden>Jarvis was set up before. Change whatever you like, or jump to Finish.</p>
+    <label class="field" for="name">What should Jarvis call you?</label>
+    <input type="text" id="name" maxlength="40" placeholder="Your first name or a nickname (optional)" autocomplete="off">
+  </section>
+
+  <section data-step="mic" data-title="Microphone">
+    <p class="kicker">Step</p>
+    <h1>Microphone</h1>
+    <p>Pick the microphone you talk into, then say something. The bar should move.</p>
+    <label class="field" for="mic">Microphone</label>
+    <select id="mic"></select>
+    <div class="meter" aria-hidden="true"><i id="meter"></i></div>
+    <div class="status" id="mic-status"></div>
+  </section>
+
+  <section data-step="wake" data-title="Wake word">
+    <p class="kicker">Step</p>
+    <h1>Wake word</h1>
+    <p>Click Start, then say <b>"hey Jarvis"</b> three times in your normal voice, with a short pause between.</p>
+    <div class="row"><button class="btn go" id="wake-start">Start the test</button></div>
+    <div id="wake-live" hidden>
+      <div class="big-count" id="wake-count">0</div>
+      <div class="muted" id="wake-left"></div>
+    </div>
+    <div class="status" id="wake-status"></div>
+    <div class="row" id="wake-fix" hidden>
+      <button class="btn" id="wake-apply"></button>
+    </div>
+    <p class="muted" style="margin-top:18px">If Jarvis still misses you later, you can make the wake word easier to trigger in Settings &gt; Wake word.</p>
+  </section>
+
+  <section data-step="apps" data-title="Apps and games">
+    <p class="kicker">Step</p>
+    <h1>Apps and games</h1>
+    <p id="steam-line"></p>
+    <p>Jarvis can open and close the apps you pick here ("open Discord", "close the browser"). Only apps on this list can be controlled.</p>
+    <div class="cards" id="apps"></div>
+    <div class="row"><button class="btn" id="apps-add">Add the ticked apps</button></div>
+    <div class="status" id="apps-status"></div>
+  </section>
+
+  <section data-step="voice" data-title="Voice">
+    <p class="kicker">Step</p>
+    <h1>Jarvis's voice</h1>
+    <p>The free voices run on this PC, with no account. The online ones sound most natural but need your own key (and cost a little per reply).</p>
+    <label class="choice"><input type="radio" name="voice" value="piper"><span><b>Piper</b><span class="muted">Free, quick, on this PC. A British male voice.</span></span></label>
+    <label class="choice"><input type="radio" name="voice" value="kokoro"><span><b>Kokoro</b><span class="muted">Free, on this PC, more natural. Downloads about 120 MB.</span></span></label>
+    <label class="choice"><input type="radio" name="voice" value="elevenlabs"><span><b>ElevenLabs</b><span class="muted">Online. Needs an ElevenLabs API key.</span></span></label>
+    <label class="choice"><input type="radio" name="voice" value="cartesia"><span><b>Cartesia</b><span class="muted">Online. Needs a Cartesia API key and a voice picked later in Settings.</span></span></label>
+    <div id="voice-key" hidden>
+      <label class="field" for="voice-key-input" id="voice-key-label">API key</label>
+      <div class="row" style="margin-top:0"><input type="password" id="voice-key-input" autocomplete="off" placeholder="Paste the key"><button class="btn ghost" id="voice-key-save">Save key</button></div>
+    </div>
+    <div class="row"><button class="btn" id="voice-use">Use this voice</button><button class="btn ghost" id="voice-test">Hear it</button></div>
+    <div class="status" id="voice-status"></div>
+  </section>
+
+  <section data-step="accounts" data-title="Accounts">
+    <p class="kicker">Step</p>
+    <h1>Accounts</h1>
+    <p>Your keys are kept in Windows Credential Manager on this PC and never shown again.</p>
+    <div class="block">
+      <h2>Claude <span class="pill no" id="claude-pill">not set</span></h2>
+      <p class="muted">Jarvis asks Claude about anything that isn't a simple fixed phrase. Make an API key in your own account at <a href="https://console.anthropic.com/settings/keys" data-link="claude">console.anthropic.com</a> and set a monthly spend limit there. A command costs a small fraction of a cent.</p>
+      <div class="row"><input type="password" id="claude-key" autocomplete="off" placeholder="sk-ant-..."><button class="btn" id="claude-save">Check and save</button></div>
+      <div class="status" id="claude-status"></div>
+    </div>
+    <div class="block">
+      <h2>Spotify <span class="pill no" id="spotify-pill">not set</span></h2>
+      <p class="muted">Optional, needs Spotify Premium. Spotify asks each person to make their own free developer app:</p>
+      <ol class="how">
+        <li>Open <a href="https://developer.spotify.com/dashboard" data-link="spotify">developer.spotify.com/dashboard</a> and click Create app.</li>
+        <li>Any name. Redirect URI: <code>http://127.0.0.1:8888/callback</code>. Tick Web API.</li>
+        <li>Copy its Client ID here, then click Connect and allow Jarvis in the browser.</li>
+      </ol>
+      <div class="row"><input type="text" id="spotify-id" autocomplete="off" placeholder="Client ID"><button class="btn ghost" id="spotify-save">Save</button><button class="btn" id="spotify-connect">Connect</button></div>
+      <div class="status" id="spotify-status"></div>
+    </div>
+  </section>
+
+  <section data-step="mixer" data-title="Audio mixer">
+    <p class="kicker">Step</p>
+    <h1>Audio mixer</h1>
+    <div id="vm-none" hidden><p>Voicemeeter isn't installed, and that's fine. Music volume uses Spotify's own volume, and play, pause and skip use the media keys.</p><p class="muted">If you use Voicemeeter Banana later, turn these on in Settings &gt; Audio mixer.</p></div>
+    <div id="vm-installed" hidden><p>Voicemeeter is installed but not running. Start it, then click Check again.</p><div class="row"><button class="btn ghost" id="vm-check">Check again</button></div></div>
+    <div id="vm-other" hidden><p>Voicemeeter <span id="vm-edition"></span> is running. Jarvis's ready-made channels fit Voicemeeter Banana, so set yours in Settings &gt; Audio mixer before turning these on.</p></div>
+    <div id="vm-banana" hidden>
+      <p>Voicemeeter Banana is running. Jarvis can use it to:</p>
+      <label class="toggle"><input type="checkbox" id="vm-duck"> Lower the PC audio while you talk to Jarvis and while it answers</label>
+      <label class="toggle"><input type="checkbox" id="vm-mute"> Mute your mic for friends in a call while you give Jarvis a command</label>
+      <p class="muted" style="margin-top:12px">These assume Banana's usual layout: your mic on the first input, Windows audio on the Voicemeeter Input. Check Settings &gt; Audio mixer if yours differs.</p>
+      <div class="status" id="vm-status"></div>
+    </div>
+  </section>
+
+  <section data-step="done" data-title="Finish">
+    <p class="kicker">Ready</p>
+    <h1 id="done-title">All set</h1>
+    <div id="done-form">
+      <p>Say <b>"hey Jarvis"</b> (or just "Jarvis"), wait for the chime, then speak. Try "what time is it", "open Discord" or "play some music".</p>
+      <p class="muted">Ctrl+Alt+M stops and starts listening. Ctrl+Alt+J gives a command without the wake word. Ctrl+Alt+T shows or hides the tile.</p>
+      <label class="toggle"><input type="checkbox" id="startup" checked> Start Jarvis when I sign in to Windows</label>
+      <div class="row" style="margin-top:20px"><button class="btn go" id="finish">Start Jarvis</button></div>
+    </div>
+    <div class="status" id="done-status"></div>
+  </section>
+
+  <nav class="foot">
+    <button class="btn ghost" id="back">Back</button>
+    <span class="muted" id="where"></span>
+    <button class="btn" id="next">Next</button>
+  </nav>
+</main>
+<script>
+"use strict";
+const BASE = "/__SETUP_TOKEN__/api/";
+const $ = (id) => document.getElementById(id);
+const sections = [...document.querySelectorAll("section")];
+let at = 0;
+let st = null;
+const visited = new Set([0]);
+
+async function get(name) {
+  const r = await fetch(BASE + name, { cache: "no-store" });
+  return r.json();
+}
+async function post(name, body = {}) {
+  const r = await fetch(BASE + name, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Jarvis-Setup": "1" }, body: JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({ ok: false, error: "No answer from Jarvis." }));
+  if (!r.ok || data.ok === false) throw new Error(data.error || "That didn't work.");
+  return data;
+}
+function say(id, text, kind = "") { const el = $(id); el.textContent = text; el.className = "status " + kind; }
+
+// ---- navigation
+function buildSteps() {
+  const ol = $("steps");
+  ol.textContent = "";
+  sections.forEach((s, i) => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.textContent = s.dataset.title;
+    b.addEventListener("click", () => go(i));
+    li.append(b);
+    ol.append(li);
+  });
+}
+function go(i) {
+  leave(sections[at].dataset.step);
+  at = Math.max(0, Math.min(sections.length - 1, i));
+  visited.add(at);
+  sections.forEach((s, j) => s.classList.toggle("on", j === at));
+  [...$("steps").querySelectorAll("button")].forEach((b, j) => {
+    if (j === at) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+    b.classList.toggle("done", visited.has(j) && j < at);
+  });
+  $("back").disabled = at === 0;
+  $("next").hidden = at === sections.length - 1;
+  $("where").textContent = `${at + 1} of ${sections.length}`;
+  enter(sections[at].dataset.step);
+}
+$("back").addEventListener("click", () => go(at - 1));
+$("next").addEventListener("click", async () => {
+  if (sections[at].dataset.step === "welcome") {
+    try { await post("name", { name: $("name").value }); } catch (e) { /* the name is optional */ }
+  }
+  go(at + 1);
+});
+
+let meterTimer = 0;
+function enter(step) {
+  if (step === "mic") { meterTimer = setInterval(pollLevel, 120); }
+  if (step === "mixer") refresh().then(showMixer);
+}
+function leave(step) {
+  if (step === "mic") { clearInterval(meterTimer); $("meter").style.width = "0"; }
+}
+
+// ---- state
+async function refresh() { st = await get("state"); return st; }
+
+// Form fields are filled once; lists and badges on every refresh (so typing isn't undone).
+function fillForms() {
+  $("name").value = st.name || "";
+  $("again").hidden = !st.done;
+  $("startup").checked = st.done ? !!st.startup : true;
+  const radio = [...document.querySelectorAll("input[name=voice]")].find((r) => r.value === st.voice.engine);
+  if (radio) radio.checked = true;
+  const mic = $("mic");
+  mic.textContent = "";
+  const def = new Option("Windows default microphone", "");
+  mic.append(def);
+  for (const m of st.mics) mic.append(new Option(m, m));
+  if (st.mic && !st.mics.includes(st.mic)) mic.append(new Option(st.mic + " (not found now)", st.mic));
+  mic.value = st.mic;
+  fill();
+}
+function fill() {
+  // apps
+  const s = st.steam;
+  $("steam-line").textContent = !s.found
+    ? "Steam wasn't found. If you install it later, Jarvis will find your games by itself."
+    : s.games
+      ? `Steam found with ${s.games} installed game${s.games === 1 ? "" : "s"}. Say "launch" and a game's name; Jarvis knows them all.`
+      : "Steam found. Games you install are found by themselves: say \"launch\" and the game's name.";
+  const box = $("apps");
+  box.textContent = "";
+  for (const a of st.apps) {
+    const card = document.createElement("label");
+    card.className = "card" + (a.added ? " added" : "");
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.value = a.name; cb.checked = true; cb.disabled = a.added;
+    const txt = document.createElement("span");
+    const nm = document.createElement("div"); nm.textContent = a.name;
+    const k = document.createElement("div"); k.className = "k"; k.textContent = a.added ? "added" : a.kind;
+    txt.append(nm, k);
+    card.append(cb, txt);
+    box.append(card);
+  }
+  showVoiceKey();
+  pill("claude-pill", st.keys.anthropic_api_key);
+  pill("spotify-pill", st.keys.spotify_client_id, st.jobs.spotify.state === "done" ? "connected" : "ID saved");
+}
+function pill(id, on, text = "saved") { const p = $(id); p.textContent = on ? text : "not set"; p.className = "pill " + (on ? "ok" : "no"); }
+
+// ---- mic
+$("mic").addEventListener("change", async () => {
+  try { await post("mic", { device: $("mic").value }); say("mic-status", "Saved.", "ok"); }
+  catch (e) { say("mic-status", e.message, "bad"); }
+});
+async function pollLevel() {
+  try {
+    const r = await get("level");
+    $("meter").style.width = Math.round(r.level * 100) + "%";
+    if (r.error) say("mic-status", r.error, "bad");
+  } catch (e) { /* keep trying */ }
+}
+
+// ---- wake test
+let wakeTimer = 0;
+$("wake-start").addEventListener("click", async () => {
+  $("wake-fix").hidden = true;
+  say("wake-status", "Listening. Say \"hey Jarvis\" three times.", "wait");
+  $("wake-live").hidden = false;
+  $("wake-start").disabled = true;
+  try { await post("wake_test"); } catch (e) { say("wake-status", e.message, "bad"); $("wake-start").disabled = false; return; }
+  clearInterval(wakeTimer);
+  wakeTimer = setInterval(async () => {
+    let r;
+    try { r = await get("wake"); }
+    catch (e) { clearInterval(wakeTimer); $("wake-start").disabled = false; say("wake-status", "Lost contact with Jarvis's setup.", "bad"); return; }
+    $("wake-count").textContent = r.heard;
+    $("wake-left").textContent = r.running ? `${Math.ceil(r.left_s)} s left` : "";
+    if (r.error) { say("wake-status", r.error, "bad"); }
+    if (!r.running) {
+      clearInterval(wakeTimer);
+      $("wake-start").disabled = false;
+      $("wake-start").textContent = "Test again";
+      if (r.heard >= 3) say("wake-status", "Jarvis heard you every time. Nice.", "ok");
+      else if (r.suggestion) {
+        say("wake-status", `Jarvis heard ${r.heard} of your ${Math.max(r.tries, 3)} tries.`, "wait");
+        $("wake-apply").textContent = `Make it hear me more easily (sensitivity ${r.suggestion})`;
+        $("wake-apply").dataset.value = r.suggestion;
+        $("wake-fix").hidden = false;
+      } else if (r.tries === 0) say("wake-status", "Nothing was heard. Check the microphone step: the bar should move when you talk.", "bad");
+      else say("wake-status", `Jarvis heard ${r.heard}. Try again a little closer to the mic, or carry on: you can tune it later.`, "wait");
+    }
+  }, 250);
+});
+$("wake-apply").addEventListener("click", async () => {
+  try { await post("threshold", { value: Number($("wake-apply").dataset.value) }); say("wake-status", "Done. Try the test again to check.", "ok"); $("wake-fix").hidden = true; }
+  catch (e) { say("wake-status", e.message, "bad"); }
+});
+
+// ---- apps
+$("apps-add").addEventListener("click", async () => {
+  const names = [...$("apps").querySelectorAll("input:checked:not(:disabled)")].map((c) => c.value);
+  try {
+    const r = await post("apps", { names });
+    say("apps-status", r.added ? `Added ${r.added} app${r.added === 1 ? "" : "s"}.` : "Nothing new to add.", "ok");
+    await refresh(); fill();
+  } catch (e) { say("apps-status", e.message, "bad"); }
+});
+
+// ---- voice
+const voiceKeyName = { elevenlabs: "elevenlabs_api_key", cartesia: "cartesia_api_key" };
+function chosenVoice() { const r = document.querySelector("input[name=voice]:checked"); return r ? r.value : "piper"; }
+function showVoiceKey() {
+  const v = chosenVoice();
+  const key = voiceKeyName[v];
+  $("voice-key").hidden = !key;
+  if (key) $("voice-key-label").textContent = (v === "elevenlabs" ? "ElevenLabs" : "Cartesia") + " API key" + (st && st.keys[key] ? " (saved)" : "");
+}
+document.querySelectorAll("input[name=voice]").forEach((r) => r.addEventListener("change", showVoiceKey));
+$("voice-key-save").addEventListener("click", async () => {
+  if (!$("voice-key-input").value.trim()) { say("voice-status", "Paste the key first.", "bad"); return; }
+  try { await post("key", { name: voiceKeyName[chosenVoice()], value: $("voice-key-input").value }); $("voice-key-input").value = ""; await refresh(); showVoiceKey(); say("voice-status", "Key saved.", "ok"); }
+  catch (e) { say("voice-status", e.message, "bad"); }
+});
+const jobTimers = {};
+function watchJob(name, statusId, then) {
+  clearInterval(jobTimers[name]);
+  jobTimers[name] = setInterval(async () => {
+    let jobs;
+    try { jobs = await get("jobs"); } catch (e) { clearInterval(jobTimers[name]); return; }
+    const j = jobs[name];
+    if (j.state === "running") { if (j.message) say(statusId, j.message, "wait"); return; }
+    clearInterval(jobTimers[name]);
+    if (st) st.jobs[name] = j;
+    if (j.state === "failed") say(statusId, j.message, "bad");
+    else if (then) then(j);
+  }, 600);
+}
+document.querySelectorAll("a[data-link]").forEach((a) => a.addEventListener("click", (ev) => {
+  ev.preventDefault();
+  post("open_link", { which: a.dataset.link }).catch(() => {});
+}));
+$("voice-use").addEventListener("click", async () => {
+  try {
+    await post("voice", { engine: chosenVoice() });
+    say("voice-status", "Saved.", "ok");
+    await refresh();
+    if (st.jobs.voice.state === "running") watchJob("voice", "voice-status", () => say("voice-status", "Voice ready. Click Hear it.", "ok"));
+  } catch (e) { say("voice-status", e.message, "bad"); }
+});
+$("voice-test").addEventListener("click", async () => {
+  say("voice-status", "Speaking...", "wait");
+  try { await post("voice_test"); watchJob("speak", "voice-status", () => say("voice-status", "", "")); }
+  catch (e) { say("voice-status", e.message, "bad"); }
+});
+
+// ---- accounts
+$("claude-save").addEventListener("click", async () => {
+  if (!$("claude-key").value.trim()) { say("claude-status", "Paste the key first.", "bad"); return; }
+  say("claude-status", "Checking the key with Claude...", "wait");
+  try {
+    const r = await post("key", { name: "anthropic_api_key", value: $("claude-key").value });
+    $("claude-key").value = "";
+    if (r.warning) say("claude-status", r.warning, "wait"); else say("claude-status", "Claude accepted the key. Saved.", "ok");
+    await refresh(); fill();
+  }
+  catch (e) { say("claude-status", e.message, "bad"); }
+});
+$("spotify-save").addEventListener("click", async () => {
+  if (!$("spotify-id").value.trim()) { say("spotify-status", "Paste the Client ID first.", "bad"); return; }
+  try { await post("key", { name: "spotify_client_id", value: $("spotify-id").value }); $("spotify-id").value = ""; say("spotify-status", "Saved. Now click Connect.", "ok"); await refresh(); fill(); }
+  catch (e) { say("spotify-status", e.message, "bad"); }
+});
+$("spotify-connect").addEventListener("click", async () => {
+  try { await post("spotify_login"); say("spotify-status", "Finish signing in in your browser...", "wait"); watchJob("spotify", "spotify-status", (j) => { say("spotify-status", j.message, "ok"); fill(); }); }
+  catch (e) { say("spotify-status", e.message, "bad"); }
+});
+
+// ---- mixer
+function showMixer() {
+  const ed = st.voicemeeter;
+  $("vm-none").hidden = ed !== "";
+  $("vm-installed").hidden = ed !== "installed";
+  $("vm-other").hidden = !(ed === "potato" || ed === "basic");
+  $("vm-edition").textContent = ed === "potato" ? "Potato" : "(basic)";
+  $("vm-banana").hidden = ed !== "banana";
+  $("vm-duck").checked = st.mixer.ducking || ed === "banana";
+  $("vm-mute").checked = st.mixer.mic_mute || ed === "banana";
+  if (ed === "banana" && !(st.mixer.ducking && st.mixer.mic_mute) && !showMixer.saved) { showMixer.saved = true; saveMixer(); }
+}
+async function saveMixer() {
+  try { await post("mixer", { ducking: $("vm-duck").checked, mic_mute: $("vm-mute").checked }); say("vm-status", "Saved.", "ok"); }
+  catch (e) { say("vm-status", e.message, "bad"); }
+}
+$("vm-duck").addEventListener("change", saveMixer);
+$("vm-mute").addEventListener("change", saveMixer);
+$("vm-check").addEventListener("click", () => refresh().then(showMixer));
+
+// ---- finish
+$("finish").addEventListener("click", async () => {
+  $("finish").disabled = true;
+  say("done-status", "Starting Jarvis...", "wait");
+  try {
+    const r = await post("finish", { startup: $("startup").checked, start_now: true });
+    $("done-form").hidden = true;
+    $("done-title").textContent = r.jarvis === "already running" ? "Saved" : "Jarvis is starting";
+    say("done-status", r.jarvis === "already running"
+      ? "Jarvis was already running. Restart it (tray icon > Quit, then Start > Jarvis) to use everything you set here."
+      : "Give it a few seconds, then say \"hey Jarvis\". You can close this window.", "ok");
+    $("back").hidden = true;
+  } catch (e) { say("done-status", e.message, "bad"); $("finish").disabled = false; }
+});
+
+setInterval(() => get("ping").catch(() => {}), 10000);
+buildSteps();
+refresh().then(() => { fillForms(); go(0); }).catch(() => { go(0); say("mic-status", "Couldn't reach Jarvis's setup. Close this window and start Jarvis setup again.", "bad"); });
+</script>
+</body>
+</html>

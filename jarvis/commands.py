@@ -256,4 +256,4 @@ def default_brain(toolbox: Toolbox) -> Brain:
     except Exception as e:  # no Steam is fine; Claude just won't know the names
         log.warning("Couldn't list Steam games for Claude: %s", e)
         games = []
-    return Brain(toolbox.definitions(), games)
+    return Brain(toolbox.definitions(), games, user_name=toolbox.cfg.user.name)

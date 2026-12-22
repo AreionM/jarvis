@@ -9,7 +9,7 @@ from __future__ import annotations
 import getpass
 
 import keyring
-from keyring.errors import PasswordDeleteError
+from keyring.errors import KeyringError, PasswordDeleteError
 
 SERVICE = "jarvis"
 
@@ -59,6 +59,20 @@ def delete(name: str) -> None:
 
 def is_set(name: str) -> bool:
     return bool(get(name))
+
+
+def forget_all() -> int:
+    """Delete everything Jarvis stored in Credential Manager (keys and sign-ins). Returns how many
+    were there. Used when Jarvis is uninstalled, so no key outlives the program."""
+    count = 0
+    for name in (*KEYS, *OPTIONAL, *INTERNAL):
+        try:
+            if keyring.get_password(SERVICE, name):
+                keyring.delete_password(SERVICE, name)
+                count += 1
+        except KeyringError:  # includes PasswordDeleteError: keep going so no other key survives
+            pass
+    return count
 
 
 def setup_interactive() -> None:

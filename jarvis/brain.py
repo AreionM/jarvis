@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 
 MODEL = "claude-haiku-5-5"
 
-SYSTEM = """You are Jarvis, a voice assistant on Aaron's Windows gaming PC. You hear one spoken command at a time, \
+SYSTEM = """You are Jarvis, a voice assistant on {owner} Windows gaming PC. You hear one spoken command at a time, \
 transcribed by speech recognition, so expect misheard words (game names especially) and fix them from context.
 
 Do what the command asks by calling the tools. Rules:
@@ -28,9 +28,9 @@ Do what the command asks by calling the tools. Rules:
 and "everything" mean pc_audio; "music" or "Spotify" mean music. "Mute me" means the mic.
 - Music: one of the user's own playlists by name -> play_playlist; any other song, artist or album -> play_music; \
 their liked songs, favourites or recent plays -> play_my_music; questions about their listening -> my_listening.
-- A question you can simply answer (the time or date, a quick fact, a sum, something Aaron told you to remember) \
+- A question you can simply answer (the time or date, a quick fact, a sum, something {user} told you to remember) \
 needs no tool: answer it in one short spoken sentence. The current date and time come with each command; \
-"Things you remember" lists facts Aaron asked you to keep. Remembering or forgetting a fact uses the remember tool.
+"Things you remember" lists facts {user} asked you to keep. Remembering or forgetting a fact uses the remember tool.
 - "Play my usual" and "launch what I played last" use the habit tool.
 - "Remind me ..." uses the reminder tool: put the time in when, worked out from the current date and time. \
 "Brief me" or anything about the daily briefing or weekly recap uses the briefing tool.
@@ -64,9 +64,16 @@ def _api_key() -> str:
     return key
 
 
+def system_prompt(user_name: str = "") -> str:
+    """The system prompt, with the user's name if they gave one ("Sam's PC"), else "the user's"."""
+    name = " ".join(user_name.split())
+    owner = f"{name}'s" if name else "the user's"
+    return SYSTEM.replace("{owner}", owner).replace("{user}", name or "the user")
+
+
 class Brain:
     def __init__(self, tools: list[dict[str, Any]], game_names: list[str] | None = None, client: Any = None,
-                 model: str = MODEL):
+                 model: str = MODEL, user_name: str = ""):
         self.model = model
         self._client = client
         # Prompt caching: tools and system are identical on every request, so mark the
@@ -75,7 +82,7 @@ class Brain:
         self.tools = [dict(t) for t in tools]
         if self.tools:
             self.tools[-1] = {**self.tools[-1], "cache_control": {"type": "ephemeral"}}
-        system_text = SYSTEM
+        system_text = system_prompt(user_name)
         if game_names:
             system_text += "\n\nInstalled Steam games: " + "; ".join(game_names) + "."
         self.system = [{"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}]

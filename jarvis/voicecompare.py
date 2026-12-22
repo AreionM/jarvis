@@ -23,7 +23,7 @@ LINES = [
     "Spotify wasn't open, so I started it. Playing your liked songs.",
 ]
 
-# British voices first: that's the one Aaron is leaning towards.
+# British voices first: the most asked-for accent.
 LOCAL_CANDIDATES = [Choice(*PRESETS[n]) for n in ("george", "daniel", "lewis", "fable", "alan")]
 
 

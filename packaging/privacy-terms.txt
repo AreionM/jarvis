@@ -1,0 +1,7 @@
+# Words that must never appear in a file the installer carries (case doesn't matter).
+# Private words go in privacy-terms.local.txt beside this file instead: it is git-ignored.
+# Values from your own config.toml (microphone name, app paths, playlist IDs) are added automatically.
+Aaron
+AreionM
+fifine
+D:\Projects

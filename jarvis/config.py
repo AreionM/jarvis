@@ -124,6 +124,15 @@ class RepliesConfig:
 
 
 @dataclass
+class UserConfig:
+    # What Jarvis calls you ("" = it doesn't use a name).
+    name: str = ""
+
+    def __post_init__(self) -> None:
+        self.name = " ".join(str(self.name).split())[:40]
+
+
+@dataclass
 class HotkeysConfig:
     mute_listening: str = "<ctrl>+<alt>+m"
     push_to_talk: str = "<ctrl>+<alt>+j"
@@ -292,6 +301,7 @@ class Config:
     music: MusicConfig = field(default_factory=MusicConfig)
     followup: FollowupConfig = field(default_factory=FollowupConfig)
     briefing: BriefingConfig = field(default_factory=BriefingConfig)
+    user: UserConfig = field(default_factory=UserConfig)
 
 
 def _build(cls, data: dict[str, Any] | None):
@@ -303,7 +313,7 @@ def _build(cls, data: dict[str, Any] | None):
     return cls(**data)
 
 
-_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music", "followup", "briefing"}
+_SECTIONS = {"audio", "wake", "record", "stt", "replies", "hotkeys", "discord", "ducking", "voicemeeter", "spotify", "apps", "games", "steam", "tile", "pc", "routines", "music", "followup", "briefing", "user"}
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -342,4 +352,5 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         music=_build(MusicConfig, raw.get("music")),
         followup=_build(FollowupConfig, raw.get("followup")),
         briefing=_build(BriefingConfig, raw.get("briefing")),
+        user=_build(UserConfig, raw.get("user")),
     )
