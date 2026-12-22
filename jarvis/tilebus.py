@@ -43,9 +43,9 @@ MAX_CLIENTS = 4  # the tile, its console, and slack for a reconnect race
 HELLO_TIMEOUT_S = 5.0
 # Events that only matter while they are fresh are not kept for late joiners. `tile` events are
 # commands to the window (hide, layout, step): replayed after a reconnect they would act again.
-EPHEMERAL = {"level", "readout", "now_playing", "tile"}
+EPHEMERAL = {"level", "readout", "now_playing", "tile", "briefing"}
 # Of those, the latest one of each kind is still sent to a tile that joins.
-LATEST = {"readout", "now_playing"}
+LATEST = {"readout", "now_playing", "briefing"}
 SEND_QUEUE = 500  # messages waiting for a slow tile before it is dropped
 
 Handler = Callable[[dict[str, Any]], Any]

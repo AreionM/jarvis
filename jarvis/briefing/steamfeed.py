@@ -82,15 +82,18 @@ def plain(text: str, limit: int = 220) -> str:
     return (cut[: stop + 1] if stop > limit * 0.5 else cut.rsplit(" ", 1)[0] + "…").strip()
 
 
-def recent_games(games, playtime: dict[str, int], now: datetime, days: int = 30, limit: int = 8) -> list[dict[str, Any]]:
-    """Installed games played in the last `days` days, most recent first."""
+def recent_games(games, playtime: dict[str, int], now: datetime, days: int = 30, limit: int = 8,
+                 two_weeks: dict[str, int] | None = None) -> list[dict[str, Any]]:
+    """Installed games played in the last `days` days, most recent first. total_min is all time;
+    recent_min is Steam's last-two-weeks figure (None when Steam doesn't give one)."""
     since = now.timestamp() - days * 86400
     out = []
     for g in sorted(games, key=lambda g: g.last_played, reverse=True):
         if g.last_played < since:
             break
         out.append({"app_id": int(g.app_id), "name": g.name, "last_played": g.last_played,
-                    "total_min": playtime.get(str(g.app_id), 0)})
+                    "total_min": playtime.get(str(g.app_id), 0),
+                    "recent_min": two_weeks.get(str(g.app_id), 0) if two_weeks else None})
         if len(out) >= limit:
             break
     return out
@@ -175,7 +178,12 @@ def section(steam, client: httpx.Client, now: datetime, news_days: int, country:
     except Exception as e:
         log.info("No Steam play times: %s", e)
         playtime = {}
-    games = recent_games(steam.games(refresh=True), playtime, now)
+    try:
+        two_weeks = steam.playtime_minutes("Playtime2wks")
+    except Exception as e:
+        log.info("No two-week play times: %s", e)
+        two_weeks = {}
+    games = recent_games(steam.games(refresh=True), playtime, now, two_weeks=two_weeks or None)
     try:
         art = store_art([int(g["app_id"]) for g in games], client)
     except (httpx.HTTPError, ValueError, TypeError) as e:

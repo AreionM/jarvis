@@ -32,9 +32,12 @@ def sample_issue(now: datetime, folder: Path, kind: str = "daily", style: str = 
 
     def games(t: datetime) -> dict[str, Any]:
         recent = [
-            {"app_id": 553850, "name": "HELLDIVERS™ 2", "last_played": ts - 20 * 3600, "total_min": 14 * 60},
-            {"app_id": 1091500, "name": "Cyberpunk 2077", "last_played": ts - 4 * 86400, "total_min": 390},
-            {"app_id": 1086940, "name": "Baldur's Gate 3", "last_played": ts - 10 * 86400, "total_min": 126},
+            {"app_id": 553850, "name": "HELLDIVERS™ 2", "last_played": ts - 20 * 3600, "total_min": 14 * 60,
+             "recent_min": 260},
+            {"app_id": 1091500, "name": "Cyberpunk 2077", "last_played": ts - 4 * 86400, "total_min": 390,
+             "recent_min": 95},
+            {"app_id": 1086940, "name": "Baldur's Gate 3", "last_played": ts - 10 * 86400, "total_min": 126,
+             "recent_min": 40},
         ]
         for g in recent:
             g["art"] = f"https://cdn.cloudflare.steamstatic.com/steam/apps/{g['app_id']}/header.jpg"
@@ -51,7 +54,9 @@ def sample_issue(now: datetime, folder: Path, kind: str = "daily", style: str = 
                   "ends": ts + 5 * 86400, "url": "https://store.steampowered.com/app/548430/"},
                  {"app_id": 1145350, "name": "Hades II", "pct": 25, "price": "$22.49", "was": "$29.99",
                   "ends": ts + 5 * 86400, "url": "https://store.steampowered.com/app/1145350/"}]
-        return {"recent": recent, "news": news, "wishlist": {"count": 11, "sales": sales}}
+        since = (t - timedelta(days=9)).date().isoformat()  # as if tracking began nine days ago
+        month = {"minutes": {"553850": 300, "1091500": 95, "1086940": 40}, "since": since}
+        return {"recent": recent, "news": news, "wishlist": {"count": 11, "sales": sales}, "month": month}
 
     def news(t: datetime) -> dict[str, Any]:
         stories = [{"title": title, "url": f"https://example.com/sample-{i}", "summary": summary, "image": "",
@@ -75,7 +80,7 @@ def sample_issue(now: datetime, folder: Path, kind: str = "daily", style: str = 
                 "mentions": [{"who": "Friend A", "text": "patch is out", "when": stamp(8, 2), "channel": "0"}]}
 
     cfg = BriefingConfig(style=style, units="metric")
-    issue = build(cfg, Sources(reminders=rem, overrides={"weather": weather, "games": games, "news": news, "discord": discord}),
+    issue = build(cfg, Sources(reminders=rem, temps=lambda: (64.0, 51.0), overrides={"weather": weather, "games": games, "news": news, "discord": discord}),
                   now=now, kind=kind, clock24=True)
     rec: dict[str, Any] = dict(issue["recap"] or {})
     none: list[int | None] = [None] * 19

@@ -51,6 +51,7 @@ class Stats:
                 for key in ("playtime", "names", "health"):
                     self._data.setdefault(key, {})
                 self._data.setdefault("plays", [])
+                self._data.setdefault("sessions", [])
             return self._data
 
     def snapshot(self) -> dict[str, Any]:
@@ -66,6 +67,7 @@ class Stats:
             for key in ("playtime", "health"):
                 d[key] = {k: v for k, v in d[key].items() if k >= cutoff}
             d["plays"] = [p for p in d["plays"] if p.get("at", "") >= cutoff][-5000:]
+            d["sessions"] = [x for x in d["sessions"] if x.get("end", "") >= cutoff][-2000:]
             write_json(self.path, d)
 
     # -- recording -------------------------------------------------------------------------------
@@ -75,6 +77,30 @@ class Stats:
         with self._lock:
             d["playtime"][_day(now)] = {k: v for k, v in minutes.items() if v}
             d["names"].update(names)
+
+    def record_game(self, now: datetime, app: str | None, name: str = "", gap_s: float = 180) -> bool:
+        """Note that `app` is running at `now` (None: no game). A session grows while the same game
+        keeps being seen; a gap longer than gap_s (Jarvis off, PC asleep) starts a new one.
+        Returns True if anything changed."""
+        d = self.data()
+        stamp = now.isoformat(timespec="seconds")
+        with self._lock:
+            sessions = d["sessions"]
+            last = sessions[-1] if sessions else None
+            if app is None:
+                return False
+            if last and last.get("app") == app:
+                try:
+                    gap = (now - datetime.fromisoformat(last["end"])).total_seconds()
+                except (KeyError, ValueError):
+                    gap = gap_s + 1
+                if 0 <= gap <= gap_s:
+                    last["end"] = stamp
+                    return True
+            sessions.append({"app": app, "name": name, "start": stamp, "end": stamp})
+            if name:
+                d["names"][app] = name
+            return True
 
     def record_temps(self, now: datetime, gpu: float | None, cpu: float | None) -> None:
         d = self.data()
@@ -117,8 +143,10 @@ class Sampler:
 
     def __init__(self, stats: Stats, *, temps: Callable[[], tuple[float | None, float | None]] | None = None,
                  playtime: Callable[[], tuple[dict[str, int], dict[str, str]]] | None = None,
-                 plays: Callable[[], list[dict[str, Any]]] | None = None, now=datetime.now):
+                 plays: Callable[[], list[dict[str, Any]]] | None = None,
+                 game: Callable[[], tuple[str, str] | None] | None = None, now=datetime.now):
         self.stats, self._temps, self._playtime, self._plays, self._now = stats, temps, playtime, plays, now
+        self._game = game  # (app_id, name) of the game running now, or None
         self.stop = threading.Event()
         self._next = {"temps": 0.0, "playtime": 0.0, "plays": 0.0}
         self._temps_fail = 0
@@ -140,8 +168,9 @@ class Sampler:
             except Exception as e:
                 self._temps_fail += 1
                 log.debug("Temperatures: %s", e)
-            # No sensor source: look again every 10 minutes instead of every minute.
-            self._next["temps"] = mono + (60 if self._temps_fail < 3 else 600)
+            # No sensor source: look again every 2 minutes instead of every minute, so a monitor
+            # started later is picked up soon.
+            self._next["temps"] = mono + (60 if self._temps_fail < 3 else 120)
         if self._playtime and mono >= self._next["playtime"]:
             try:
                 minutes, names = self._playtime()
@@ -150,6 +179,15 @@ class Sampler:
             except Exception as e:
                 log.debug("Play time snapshot: %s", e)
             self._next["playtime"] = mono + 3600
+        if self._game:  # every tick (30 s): which game is running, for exact play time
+            try:
+                g = self._game()
+                if self.stats.record_game(now, g[0] if g else None, g[1] if g else ""):
+                    dirty = dirty or mono >= self._next.get("game_save", 0.0)
+            except Exception as e:
+                log.debug("Running game: %s", e)
+            if dirty:
+                self._next["game_save"] = mono + 300  # sessions are saved every 5 minutes at most
         if self._plays and mono >= self._next["plays"]:
             try:
                 if self.stats.record_plays(self._plays()):
@@ -171,12 +209,51 @@ class Sampler:
 
 # -- the recap ------------------------------------------------------------------------------------
 
+def session_minutes(stats: dict[str, Any], day: date) -> dict[str, int] | None:
+    """{app_id: minutes} from the game sessions Jarvis saw on `day` (split at midnight); None when
+    Jarvis wasn't watching that day at all (no sessions recorded yet, or none from before it)."""
+    sessions = stats.get("sessions") or []
+    if not sessions or sessions[0].get("start", "9999") >= (day + timedelta(days=1)).isoformat():
+        return None
+    lo = datetime.combine(day, datetime.min.time())
+    hi = lo + timedelta(days=1)
+    out: dict[str, float] = {}
+    for x in sessions:
+        try:
+            a, b = datetime.fromisoformat(x["start"]), datetime.fromisoformat(x["end"])
+        except (KeyError, ValueError):
+            continue
+        secs = (min(b, hi) - max(a, lo)).total_seconds()
+        if secs > 0:
+            out[x["app"]] = out.get(x["app"], 0) + secs / 60
+    return {k: round(v) for k, v in out.items() if round(v) > 0}
+
+
+def played_last(stats: dict[str, Any], end: date, days: int = 30) -> tuple[dict[str, int], str]:
+    """({app_id: minutes} over the `days` days before `end`, the first day Jarvis tracked play
+    time, or "" if it never has). Days before tracking started count as nothing, so the caller
+    should say "since <date>" until a full span exists."""
+    snaps = stats.get("playtime") or {}
+    starts = [k for k in snaps] + [x.get("start", "")[:10] for x in stats.get("sessions") or [] if x.get("start")]
+    since = min(starts) if starts else ""
+    span = [end - timedelta(days=i) for i in range(days, 0, -1)]
+    total: dict[str, int] = {}
+    for minutes in played_per_day(stats, span).values():
+        for app, m in minutes.items():
+            total[app] = total.get(app, 0) + m
+    return total, since
+
+
 def played_per_day(stats: dict[str, Any], days: list[date]) -> dict[str, dict[str, int]]:
-    """{day: {app_id: minutes played that day}}, from the difference between daily snapshots.
-    A day with no snapshot before it has no number (unknown, not zero)."""
+    """{day: {app_id: minutes played that day}}: the larger of Steam's play-time difference
+    between daily snapshots and the sessions Jarvis saw. A day with neither has no number
+    (unknown, not zero)."""
     snaps = stats.get("playtime") or {}
     out: dict[str, dict[str, int]] = {}
     for d in days:
+        seen = session_minutes(stats, d)
+        if seen:  # a day Jarvis wasn't running stays unknown rather than zero
+            out[d.isoformat()] = dict(seen)
         today, before = snaps.get(d.isoformat()), None
         for back in range(1, 4):  # Jarvis may not have run every day: the last snapshot before it
             before = snaps.get((d - timedelta(days=back)).isoformat())
@@ -184,7 +261,10 @@ def played_per_day(stats: dict[str, Any], days: list[date]) -> dict[str, dict[st
                 break
         if today is None or before is None:
             continue
-        out[d.isoformat()] = {a: m - before.get(a, 0) for a, m in today.items() if m - before.get(a, 0) > 0}
+        diff = {a: m - before.get(a, 0) for a, m in today.items() if m - before.get(a, 0) > 0}
+        merged = out.setdefault(d.isoformat(), {})
+        for a, m in diff.items():
+            merged[a] = max(merged.get(a, 0), m)
     return out
 
 

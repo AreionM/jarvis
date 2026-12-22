@@ -81,6 +81,7 @@ nav .issues{margin-left:auto;font-family:var(--label);font-size:12px;letter-spac
 .spark{display:flex;align-items:flex-end;gap:2px;height:34px}
 .spark i{display:block;width:12px;background:var(--second);opacity:.85}
 .spark i.none{background:rgba(var(--second-rgb),.15);height:2px}
+.switch{display:inline-flex;gap:6px}.chip.sw{background:transparent;color:var(--dim);cursor:pointer}.chip.sw[aria-pressed="true"]{color:var(--bg);background:var(--accent)}
 .chip{font-family:var(--label);font-size:11px;letter-spacing:.12em;padding:2px 8px;border:1px solid currentColor;text-transform:uppercase}
 footer{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-top:auto}
 .cur{display:inline-block;width:11px;height:20px;background:var(--second);vertical-align:-4px;animation:blink 1s steps(1) infinite}
@@ -252,6 +253,13 @@ function headlineRows(stories, n) {
   if (!stories.length) box.append(empty(B.errors && B.errors.includes("news") ? "Couldn't reach the news feeds." : "No fresh headlines."));
   return box;
 }
+// Play time; with no hours yet (tracking just started), the games Steam says were played instead.
+function playedStat(period, size) {
+  if (RC.played_min !== null && RC.played_min !== undefined) return stat("Played", hours(RC.played_min), period, "", size);
+  const g = RC.played_games || [];
+  if (g.length) return stat("Played", g.length + (g.length === 1 ? " GAME" : " GAMES"), g.slice(0, 2).join(", ") + " · hours from tomorrow", "", size ? size * 0.6 : 34);
+  return stat("Played", "—", "tracking started today", "", size);
+}
 function stat(label, value, note, cls, size) {
   return h("div", {class: "cell"}, h("div", {class: "lbl"}, span(cls || "", label)), h("div", {class: "big", style: "font-size:" + (size || 56) + "px"}, value), h("div", {class: "dim tiny"}, note));
 }
@@ -279,7 +287,7 @@ function today() {
   if ((W && W.days || []).length) p.append(cell("03 · Week ahead", "", wk));
   p.append(cell("04 · Headlines", h("a", {href: "#news", onclick: (e) => { e.preventDefault(); pick("news"); }}, "MORE IN NEWS ›"), headlineRows([...(N.asked || []), ...(N.stories || [])], 3)));
   p.append(h("div", {class: "grid4"},
-    stat("Played", hours(RC.played_min), weekly ? "this week" : "yesterday"),
+    playedStat(weekly ? "this week" : "yesterday"),
     stat("Songs", RC.songs_n || 0, RC.top_songs && RC.top_songs[0] ? "top: " + RC.top_songs[0].track : "on Spotify", "gr"),
     stat("Asked", (RC.commands || {}).total || 0, "commands", "cy"),
     stat("GPU peak", RC.gpu_peak ? RC.gpu_peak + "°" : "—", (RC.restarts || 0) + " restarts")));
@@ -295,16 +303,42 @@ function games() {
   for (const g of RC.games || []) per[g.app_id] = g.minutes;
   const newsFor = {};
   for (const n of G.news || []) newsFor[n.app_id] = newsFor[n.app_id] || (n.patch ? "patch notes" : "news");
-  const tbl = h("div", {class: "tbl mono", style: "grid-template-columns:minmax(0,1.6fr) 70px minmax(0,1fr) 110px 120px"});
-  tbl.append(span("dim", "GAME"), span("dim", "HOURS"), span("dim", ""), span("dim", "LAST PLAYED"), span("dim", "NEWS"));
-  const maxMin = Math.max(1, ...recent.map(g => g.total_min || 0));
-  for (const g of recent) {
-    const last = new Date(g.last_played * 1000);
-    tbl.append(span("wh", g.name), span("", hours(g.total_min)), h("span", {}, h("i", {class: "bar", style: "width:" + Math.max(2, 100 * (g.total_min || 0) / maxMin) + "%"})),
-      span("dim", last.toLocaleDateString("en", {day: "2-digit", month: "short"}).toLowerCase()), span(newsFor[g.app_id] ? "au" : "dim", newsFor[g.app_id] || "—"));
+  // Hours over a span: 14 days from Steam's own two-week figure, 30 days from Jarvis's tracking
+  // (marked with the day tracking started until a full month exists). All time is a small column.
+  const MONTH = G.month || {minutes: {}, since: ""};
+  const monthFull = MONTH.since && (new Date(B.date) - new Date(MONTH.since)) / 864e5 >= 30;
+  const steam14 = recent.some(g => g.recent_min !== null && g.recent_min !== undefined);
+  let spanDays = steam14 ? 14 : 30;
+  const box = h("div", {});
+  const sw = h("span", {class: "switch", role: "group", "aria-label": "Hours over"});
+  function spanLabel() {
+    if (spanDays === 14) return steam14 ? "HOURS: LAST 14 DAYS (STEAM)" : "STEAM GAVE NO 14-DAY HOURS";
+    if (!MONTH.since) return "30-DAY HOURS START WITH TRACKING";
+    return monthFull ? "HOURS: LAST 30 DAYS" : "HOURS SINCE " + new Date(MONTH.since + "T12:00").toLocaleDateString("en", {day: "2-digit", month: "short"}).toUpperCase();
   }
-  if (!recent.length) tbl.append(h("div", {class: "empty", style: "grid-column:1/-1"}, B.errors && B.errors.includes("games") ? "Couldn't read Steam." : "No games played in the last 30 days."));
-  p.append(cell("01 · Your games · last 30 days", "HOURS ARE ALL TIME", tbl));
+  function minutesFor(g) {
+    if (spanDays === 14) return steam14 ? (g.recent_min || 0) : null;
+    return MONTH.since ? (MONTH.minutes[String(g.app_id)] || 0) : null;
+  }
+  function draw() {
+    box.replaceChildren();
+    const tbl = h("div", {class: "tbl mono", style: "grid-template-columns:minmax(0,1.5fr) 70px minmax(0,.8fr) 92px 124px 110px"});
+    tbl.append(span("dim", "GAME"), span("dim", spanDays === 14 ? "14 DAYS" : "30 DAYS"), span("dim", ""), span("dim", "ALL TIME"), span("dim", "LAST PLAYED"), span("dim", "NEWS"));
+    const maxMin = Math.max(1, ...recent.map(g => minutesFor(g) || 0));
+    for (const g of recent) {
+      const last = new Date(g.last_played * 1000), m = minutesFor(g);
+      tbl.append(span("wh", g.name), span("", m === null ? "—" : hours(m)),
+        h("span", {}, m === null ? null : h("i", {class: "bar", style: "width:" + Math.max(2, 100 * m / maxMin) + "%"})),
+        span("dim small", hours(g.total_min)),
+        span("dim", last.toLocaleDateString("en", {day: "2-digit", month: "short"}).toLowerCase()), span(newsFor[g.app_id] ? "au" : "dim", newsFor[g.app_id] || "—"));
+    }
+    if (!recent.length) tbl.append(h("div", {class: "empty", style: "grid-column:1/-1"}, B.errors && B.errors.includes("games") ? "Couldn't read Steam." : "No games played in the last 30 days."));
+    box.append(h("div", {class: "dim small", style: "margin-bottom:8px"}, spanLabel()), tbl);
+    for (const btn of sw.children) btn.setAttribute("aria-pressed", String(Number(btn.dataset.span) === spanDays));
+  }
+  for (const d of [14, 30]) sw.append(h("button", {class: "chip sw", type: "button", "data-span": d, onclick: () => { spanDays = d; draw(); }}, d + " DAYS"));
+  draw();
+  p.append(cell("01 · Games played · last 30 days", sw, box));
   const upd = h("div", {class: "lines", style: "gap:14px"});
   for (const n of G.news || []) upd.append(h("div", {class: "story"}, art([n.art, n.image]), h("div", {}, h("div", {class: "wh", style: "font-size:18px;font-weight:700"}, n.game + " · " + n.title), h("div", {}, n.summary), h("div", {class: "dim small"}, ago(n.date), " · ", link(n.url, n.patch ? "patch notes ›" : "read ›")))));
   if (!(G.news || []).length) upd.append(empty("No announcements from your games lately."));
@@ -395,7 +429,7 @@ function recapTab() {
   const p = h("div", {class: "panel", id: "panel-recap", role: "tabpanel", "aria-labelledby": "tab-recap", hidden: true});
   const C = RC.commands || {};
   p.append(h("div", {class: "grid4"},
-    stat("Played", hours(RC.played_min), weekly ? "last 7 days" : "yesterday", "", 64),
+    playedStat(weekly ? "last 7 days" : "yesterday", 64),
     stat("Songs", RC.songs_n || 0, (RC.songs_min || 0) + " min", "gr", 64),
     stat("Asked", C.total || 0, "commands", "cy", 64),
     stat("Restarts", RC.restarts || 0, "jarvis watchdog", "", 64)));
@@ -414,17 +448,30 @@ function recapTab() {
   if (!(C.top || []).length) asked.append(h("div", {class: "empty", style: "grid-column:1/-1"}, "No commands in this period."));
   asked.append(h("div", {class: "dim small", style: "grid-column:1/-1"}, (C.failed || 0) + " didn't work · " + (C.misfires || 0) + " woke for nothing"));
   p.append(h("div", {class: "grid2"}, cell("02 · Top songs", "SPOTIFY", songs), cell("03 · What you asked me", "", asked)));
+  // Now and today first (the recap below only covers the last full day).
+  const HL = B.health || {};
+  const nowT = HL.now || {}, todayT = HL.today_peak || {};
   const health = h("div", {class: "lines"});
+  const label = h("div", {class: "dim small"}, "NOW · TODAY'S PEAK" + (HL.at ? " · CHECKED " + new Date(HL.at).toLocaleTimeString("en", {hour: "numeric", minute: "2-digit", hour12: !B.clock24}).toUpperCase() : ""));
+  health.append(label);
+  for (const k of ["gpu", "cpu"]) {
+    const n = nowT[k], t = todayT[k];
+    health.append(h("div", {class: "tbl", style: "grid-template-columns:50px 120px minmax(0,1fr)"}, span("cy", k.toUpperCase()),
+      span("wh", n ? n + "°C now" : "—"), span("dim", t ? "today peak " + t + "°C" : "")));
+  }
+  if (HL.checked && !HL.monitor) health.append(h("div", {class: "au small"}, "Temperature monitor isn't running. Start LibreHardwareMonitor (web server on) or HWiNFO."));
+  health.append(h("div", {class: "dim small", style: "margin-top:8px"}, weekly ? "LAST 7 DAYS" : "YESTERDAY"));
   for (const k of ["gpu", "cpu"]) {
     const peak = RC[k + "_peak"], hrs = RC[k + "_hours"] || [];
     const top = Math.max(1, ...hrs.filter(x => x));
     const spark = h("span", {class: "spark", "aria-hidden": "true"});
     for (const x of hrs) spark.append(h("i", {class: x ? "" : "none", style: x ? "height:" + Math.max(3, 34 * x / top) + "px" : ""}));
-    health.append(h("div", {class: "tbl", style: "grid-template-columns:50px 120px minmax(0,1fr)"}, span("cy", k.toUpperCase()), span("wh", peak ? "peak " + peak + "°C" : "—"), spark));
+    health.append(h("div", {class: "tbl", style: "grid-template-columns:50px 120px minmax(0,1fr)"}, span("cy", k.toUpperCase()), span("wh", peak ? "peak " + peak + "°C" : "not recorded"), spark));
   }
-  if (!RC.gpu_peak && !RC.cpu_peak) health.append(h("div", {class: "dim small"}, "Temperatures need LibreHardwareMonitor (web server on) or HWiNFO running."));
   health.append(h("div", {class: "small"}, span("", "WAKE misfires "), span((C.misfires || 0) > 3 ? "au" : "wh", C.misfires || 0), span("dim", (C.misfires || 0) > 3 ? " · try `jarvis tune wake`" : "")));
-  p.append(cell("04 · PC health", (RC.gpu_peak || 0) >= 85 ? h("span", {class: "au"}, "RUNNING WARM") : h("span", {class: "cy"}, "ALL NOMINAL"), health));
+  const warm = Math.max(RC.gpu_peak || 0, todayT.gpu || 0, nowT.gpu || 0) >= 85;
+  p.append(cell("04 · PC health", warm ? h("span", {class: "au"}, "RUNNING WARM")
+    : HL.checked && !HL.monitor && !RC.gpu_peak ? h("span", {class: "dim"}, "NO SENSOR DATA") : h("span", {class: "cy"}, "ALL NOMINAL"), health));
   return p;
 }
 

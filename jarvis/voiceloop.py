@@ -172,6 +172,7 @@ class VoiceLoop:
 
             self.briefing = BriefingService(self.cfg, self.toolbox)
             self.briefing.on_read = self._read_briefing_from_page
+            self.briefing.on_status = lambda ready, seen: self.on_event("briefing", ready=ready, seen=seen)
             self.toolbox.set_briefing(self.briefing)
             self.briefing.start()
         except Exception:  # the briefing is extra: never stop Jarvis over it

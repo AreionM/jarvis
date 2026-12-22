@@ -153,7 +153,7 @@ def test_offline_route_records_time_spent_on_claude(tmp_path):
             raise BrainError("I can't reach Claude.")
 
     handler = CommandHandler(Toolbox(cfg), brain=Down())
-    out = handler.process("what's the weather like")
+    out = handler.process("who won the game last night")
     assert out.route == "error" and "brain" in out.timings
 
 
