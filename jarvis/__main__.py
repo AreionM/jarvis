@@ -10,9 +10,21 @@ import sys
 from .config import DEFAULT_CONFIG_PATH, LOG_DIR, load_config
 
 
+class _SafeRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """On Windows the rename fails while another process (the watchdog, or the app next to it) has the
+    log open, and the stock handler then stops logging for good. Keep writing to the same file instead."""
+
+    def doRollover(self) -> None:
+        try:
+            super().doRollover()
+        except OSError:
+            if self.stream is None or getattr(self.stream, "closed", False):
+                self.stream = self._open()
+
+
 def _setup_logging(verbose: bool) -> None:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    file_handler = logging.handlers.RotatingFileHandler(
+    file_handler = _SafeRotatingFileHandler(
         LOG_DIR / "jarvis.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
     )
     file_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))

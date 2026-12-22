@@ -391,3 +391,13 @@ def test_nicknames_setting_shows_names_and_saves_ids(link):
     call(link, "set_setting", {"key": "discord.nicknames", "value": {"Freya": "Metal Wolf"}})
     assert call(link, "get_settings")["values"]["discord.nicknames"] == {"Freya": "Metal Wolf"}
     assert link.cfg.discord.nicknames == {"2": "Metal Wolf"}
+
+
+def test_tile_traffic_log_leaves_out_discord_message_text(link, tmp_path, monkeypatch):
+    import jarvis.tile as tile_mod
+
+    monkeypatch.setattr(tile_mod, "LOG_DIR", tmp_path)
+    link._log_traffic("out", {"kind": "command", "tool": "discord", "result": "Sam says secret words"})
+    link._log_traffic("out", {"kind": "notice", "id": "discord-ask-1", "text": "wanna game? secret"})
+    out = (tmp_path / "tile.jsonl").read_text(encoding="utf-8")
+    assert "secret" not in out and out.count("(private)") == 2
