@@ -41,7 +41,7 @@ interface GroupView { name: string; block: HTMLElement; head: HTMLElement; secti
 
 /** One line under each page's title: what lives there. */
 const BLURB: Record<string, string> = {
-  General: 'Starting Jarvis, and the tile window.',
+  General: 'Your name, starting Jarvis, web lookups and question history.',
   Tile: 'How the tile looks, where it sits, and where alerts pop up.',
   'Wake word': 'When Jarvis wakes up, and how sure it must be that you said its name.',
   Listening: 'Your microphone, how long Jarvis listens, and follow-up questions.',
@@ -51,8 +51,18 @@ const BLURB: Record<string, string> = {
   Music: 'Spotify and music playing in a browser.',
   'Apps and games': 'What Jarvis may open and close, nicknames, and the PC readout.',
   'Audio mixer': 'Turning other sound down while you talk, and which mixer channels are which.',
-  Discord: 'Keeping your commands off a call, and the link to the Discord app.',
+  Discord: 'Keeping your commands off a call, the link to the Discord app, call alerts and nicknames.',
   Briefing: 'The daily briefing: when it’s offered, weather, news and the page.',
+};
+
+/** Hints for the two boxes of a row in a name -> value list, so an empty row says what goes where. */
+const MAP_HINTS: Record<string, [string, string]> = {
+  'spotify.playlists': ['Name you say', 'Share link or id'],
+  'apps.programs': ['Name you say', 'Program'],
+  'apps.nicknames': ['Nickname', 'App'],
+  'apps.processes': ['App', 'Program to close'],
+  'games.aliases': ['Nickname', 'Game'],
+  'discord.nicknames': ['Nickname', 'Discord name'],
 };
 
 const LS_ADV = 'jarvis.settings.advanced';
@@ -553,10 +563,12 @@ export class SettingsView {
         const add = h('button', { class: 'pbtn ghost', text: 'Add row', attrs: { type: 'button' } });
         const first = h('input', { class: 'field', attrs: { id, type: 'text', 'aria-label': `${item.label}: first name`, spellcheck: 'false' } });
         const mark = () => { save.hidden = false; };
+        const [hk, hv] = MAP_HINTS[item.key] ?? ['', ''];
         const pair = (k = '', v = '', input?: HTMLInputElement) => {
-          const a = input ?? h('input', { class: 'field', attrs: { type: 'text', 'aria-label': 'name', spellcheck: 'false' } });
+          const a = input ?? h('input', { class: 'field', attrs: { type: 'text', 'aria-label': hk || 'name', spellcheck: 'false' } });
           a.value = k;
-          const b = h('input', { class: 'field', attrs: { type: 'text', 'aria-label': 'value', spellcheck: 'false' } });
+          if (hk) a.placeholder = hk;
+          const b = h('input', { class: 'field', attrs: { type: 'text', 'aria-label': hv || 'value', spellcheck: 'false', ...(hv ? { placeholder: hv } : {}) } });
           b.value = v;
           const rm = h('button', { class: 'btn small', text: '×', attrs: { type: 'button', 'aria-label': 'Remove this row' }, on: { click: () => { r.remove(); mark(); check(); } } });
           const r = h('div', { class: 'maprow' }, a, h('span', { class: 'arrow', text: '→' }), b, rm);

@@ -410,7 +410,11 @@ planned. Every change that touches the tile updates the canvas and this section.
     waiting ones with "Restart Jarvis" (Jarvis exits with code 75 and the watchdog starts it again).
     The tray menu has Restart too.
   - The Tile page gains "Screen for alerts", and screen pickers include Automatic.
-  - General starts with "What Jarvis calls you" (`user.name`, PR 74, for shared copies).
+  - General starts with "What Jarvis calls you" (`user.name`, PR 74, for shared copies), then
+    Startup, Web lookups (PR 89: on/off, most searches per day, most per question) and Question
+    history (remember my questions, how many days), with "For testing" last.
+  - Name -> value lists show what goes in each box of an empty row ("Nickname" -> "Discord name",
+    "Nickname" -> "Game", and so on).
 
 - **Discord call alerts and lists (built, PRs 80-83).** On the tile, a friend joining a watched
   Discord voice channel you're not in shows one quiet notice, "Discord call", that names who is
@@ -421,7 +425,9 @@ planned. Every change that touches the tile updates the canvas and this section.
   drop-down (PR 85): a field naming the first two picks ("Sam, Kai and 3 more"), and a panel with a
   search box and a scrolling list of square ticks (filled red when picked, cyan outline on keyboard
   focus). It stays open while you tick; Esc or a click outside closes it. "Most channels to watch" (advanced,
-  0 = no limit) is new, and the watch settings apply at once, without a restart.
+  0 = no limit) is new, and the watch settings apply at once, without a restart. "Nicknames for
+  people" (PR 88) is a name -> value list: what you call someone, and their Discord name (Jarvis
+  shows names, not ids, and stores the id); "call that person Metal Wolf" fills it by voice.
 
 ## Build plan after Aaron picks a look
 
