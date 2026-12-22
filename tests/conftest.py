@@ -33,23 +33,23 @@ def no_real_browser_media(monkeypatch):
 def default_state_files_in_tmp(monkeypatch, tmp_path):
     """Objects built with their default file (ducking, question history) get one in the test's
     own folder instead of state/."""
-    from jarvis import ducking, history
+    from jarvis import commandlog, ducking, history
 
     monkeypatch.setattr(ducking.Ducker.__init__, "__defaults__", (tmp_path / "duck.json",))
+    monkeypatch.setattr(commandlog.CommandLog.__init__, "__defaults__", (tmp_path / "commands.jsonl",))
     monkeypatch.setattr(history.History.__init__, "__defaults__", (None, tmp_path / "history.json"))
 
 
 @pytest.fixture(autouse=True)
 def no_writes_to_real_state(request):
-    """A test must not create or change files in the repo's own state/ folder (on the PC that
-    is Aaron's real memory, history, voice choice and so on). Use tmp_path."""
+    """A test must not create or change files in the repo's own state/ or the command log in
+    logs/ (on the PC that is the user's real memory, history, voice choice and command log).
+    Use tmp_path."""
     from jarvis.config import PROJECT_ROOT
 
     def snapshot() -> dict:
-        folder = PROJECT_ROOT / "state"
-        if not folder.exists():
-            return {}
-        return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in folder.rglob("*") if p.is_file()}
+        files = list((PROJECT_ROOT / "state").rglob("*")) + [PROJECT_ROOT / "logs" / "commands.jsonl"]
+        return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in files if p.is_file()}
 
     before = snapshot()
     yield
