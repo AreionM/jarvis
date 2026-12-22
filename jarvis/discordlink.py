@@ -273,6 +273,7 @@ class DiscordLink:
             except RpcError as e:
                 log.info("Discord link: can't list servers (%s)", e)
                 guilds = []
+            per_server: list[list[tuple[str, str]]] = []
             for g in guilds:
                 if str(g.get("name", "")).lower().strip() in wanted:
                     try:
@@ -280,9 +281,12 @@ class DiscordLink:
                     except RpcError as e:
                         log.info("Discord link: can't list channels of a server (%s)", e)
                         continue
-                    for c in chans:
-                        if c.get("type") in VOICE_TYPES:
-                            found[str(c["id"])] = str(c.get("name", c["id"]))
+                    per_server.append([(str(c["id"]), str(c.get("name", c["id"]))) for c in chans if c.get("type") in VOICE_TYPES])
+            # Take turns between servers, so one with many channels can't use up all 10.
+            for i in range(max((len(x) for x in per_server), default=0)):
+                for chans_ in per_server:
+                    if i < len(chans_):
+                        found.setdefault(*chans_[i])
         if len(found) > MAX_WATCH:
             log.info("Discord link: watching the first %d of %d voice channels (Discord's limit)", MAX_WATCH, len(found))
         return dict(list(found.items())[:MAX_WATCH])
