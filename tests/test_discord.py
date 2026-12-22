@@ -729,3 +729,47 @@ def test_people_names_show_a_person_once_with_clean_spelling():
     lk, _ = link()
     lk.people = {"1": {"name": "Freya", "last": "b", "count": 3}, "2": {"name": "♰ Freya ♰", "last": "a", "count": 1}}
     assert lk.people_names() == ["Freya"]
+
+
+def test_clean_name_fixes_lookalike_letters_only_in_mixed_words():
+    assert dl.clean_name("Μεταℓ Ѡοℓƒ") == "Metal Wolf"
+    assert dl.clean_name("Москва") == "Москва"  # a real Russian word is left alone
+    assert dl.clean_name("Αλφα") == "Αλφα"
+
+
+def test_nickname_by_that_person_after_reading_a_message_then_used_everywhere(tmp_path):
+    cfg = DiscordConfig(enabled=True, watch_channels=["20"], friends=["Freya"])
+    chan = {"id": "20", "name": "Book", "voice_states": [vs("2", "Freya"), vs("3", "Sam")]}
+    lk, rpc, _ = friend_link(cfg, chan)
+    lk.on_notification({"title": "Freya", "body": "hello there", "message": {"author": {"id": "2", "username": "freya", "global_name": "Freya"}}})
+    assert "Freya says hello there" in lk._read_messages()
+    say, _ = lk.command("nickname_set", "that person", nickname="Metal Wolf")
+    assert say == "Okay, I'll call Freya Metal Wolf." and cfg.nicknames == {"2": "Metal Wolf"}
+    lk.read_rooms(rpc)
+    assert "Metal Wolf says hello" not in lk._read_messages()  # old message kept its old name
+    lk.on_notification({"title": "Freya", "body": "again", "message": {"author": {"id": "2", "username": "freya", "global_name": "Freya"}}})
+    assert "Metal Wolf says again" in lk._read_messages()
+    assert lk.command("friends_in_call")[0] == "Yes, Metal Wolf is in Book with one other." or "Metal Wolf is in Book" in lk.command("friends_in_call")[0]
+    assert "Metal Wolf is in Book with Sam" in lk.command("with", "her")[0]
+    assert lk.command("with", "Metal Wolf")[0].startswith("Metal Wolf is in Book")
+    # friends still match by their real name
+    assert lk.command("friends_in_call")[0].startswith("Yes")
+    assert "Metal Wolf for Freya" in lk.command("nicknames")[0]
+    say, _ = lk.command("nickname_set", "Freya", nickname="Wolfie")  # change it
+    assert cfg.nicknames == {"2": "Wolfie"}
+    say, _ = lk.command("nickname_clear", "Wolfie")
+    assert cfg.nicknames == {} and "back to calling them Freya" in say
+
+
+def test_nickname_with_nobody_mentioned_asks_who():
+    lk, _ = link()
+    lk.save_setting = lambda k, v: None
+    with pytest.raises(ToolError):
+        lk.command("nickname_set", "that person", nickname="X")
+
+
+def test_nickname_settings_view_shows_names_and_stores_ids():
+    lk, _ = link()
+    lk.people = {"2": {"name": "Freya", "last": "", "count": 1}}
+    assert lk.nick_view({"2": "Metal Wolf", "9": "Z"}) == {"Freya": "Metal Wolf", "9": "Z"}
+    assert lk.nick_store({"freya": "Metal Wolf", "Other": "O"}) == {"2": "Metal Wolf", "Other": "O"}

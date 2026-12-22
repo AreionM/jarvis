@@ -80,6 +80,17 @@ These are the unknowns. `jarvis discord watch` shows most of them (`voice_events
 | "is anyone in a call" | Everyone in the watched calls |
 | "who's in VC in Afterlife" | Only that server (a channel name works too) |
 
+Message reading is proven live (2026-12-22): "what was my most recent message?" read a real Discord message aloud.
+The text is kept out of `commands.jsonl` (logged as "(private)") when the `messages` action ran; it only appears on
+the tile's live log line on your own screen.
+
+**Nicknames.** "Call that person Metal Wolf" (the person just mentioned: the sender of the message just read, or the one
+named in "are my friends in a call") or "call Freya Metal Wolf" saves a nickname under their Discord id, so it survives
+a name change. Say "stop calling him that" to remove it and "who has a nickname" to list them. Jarvis then uses the
+nickname when it reads messages, says who is in a call, in alerts, reminders and the briefing, and you can say it
+("friend volume for Metal Wolf"). Edit them in Settings > Discord > "Nicknames for people". Friends are still matched by
+their real Discord name.
+
 Names and channel names are read and shown cleaned: "† Freya †" becomes "Freya" and fancy lettering becomes plain text.
 | "read my Discord messages" | The last three popped-up messages |
 | "mute / unmute me on Discord", "deafen myself" | Discord's own mute and deafen (not the Voicemeeter mic) |

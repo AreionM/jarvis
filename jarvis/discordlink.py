@@ -72,6 +72,7 @@ class Room:
     name: str
     guild: str = ""
     members: dict[str, str] = field(default_factory=dict)  # user id -> display name
+    real: dict[str, str] = field(default_factory=dict)  # user id -> their Discord name (members may hold a nickname)
 
 
 @dataclass
@@ -160,6 +161,7 @@ class DiscordLink:
         self.people: dict[str, dict[str, Any]] = {k: v for k, v in loaded.items()
                                                  if isinstance(v, dict) and v.get("name")} if isinstance(loaded, dict) else {}
         self._people_dirty = False
+        self.last_person: tuple[str, str] | None = None  # the person just mentioned: (user id, Discord name)
         self._seen_in: dict[str, set[str]] = {}  # room -> who was there at the last look
         self.guilds: list[dict[str, str]] = []  # servers you're in, from Discord
         self.save_servers: Callable[[list[str]], None] | None = None  # writes [discord] watch_servers
@@ -407,21 +409,21 @@ class DiscordLink:
             sel = {}
         cur = str(sel.get("id") or "")
         if cur:
-            rooms[cur] = _room(sel)
+            rooms[cur] = _room(sel, nick=self._nick)
             if cur not in self.watched:
                 self._subscribe_channel(rpc, cur)
         for cid, name in self.watched.items():
             if cid == cur:
                 continue
             try:
-                rooms[cid] = _room(rpc.request("GET_CHANNEL", {"channel_id": cid}), fallback=name)
+                rooms[cid] = _room(rpc.request("GET_CHANNEL", {"channel_id": cid}), fallback=name, nick=self._nick)
             except RpcError as e:
                 log.info("Discord link: can't read a watched channel (%s)", e)
         now = self._now()
         for cid, room in rooms.items():
             for uid, who in room.members.items():
                 if uid not in self._seen_in.get(cid, set()):  # just arrived (or first look)
-                    self._see(uid, who, now)
+                    self._see(uid, room.real.get(uid, who), now)
             self._seen_in[cid] = set(room.members)
         for gone in set(self._seen_in) - set(rooms):
             del self._seen_in[gone]
@@ -430,6 +432,29 @@ class DiscordLink:
             self.prev_current, self.current = self.current, cur
             self.rooms = rooms
         self.check_alerts()
+
+    def _nick(self, uid: str, real: str) -> str:
+        """What the user calls this person: a nickname saved under their id (or their Discord name), else their name."""
+        nn = self.cfg.nicknames
+        if not nn:
+            return real
+        hit = nn.get(uid)
+        if not hit:
+            key = clean_name(real).lower()
+            hit = next((v for k, v in nn.items() if clean_name(k).lower() == key), None)
+        return str(hit).strip() or real if hit else real
+
+    def nick_view(self, nicknames: dict[str, str]) -> dict[str, str]:
+        """Nicknames as the settings page shows them: the person's name instead of their Discord id."""
+        with self._lock:
+            names = {uid: clean_name(str(p.get("name", uid))) for uid, p in self.people.items()}
+        return {names.get(k, k): v for k, v in nicknames.items()}
+
+    def nick_store(self, view: dict[str, str]) -> dict[str, str]:
+        """The reverse: a name typed on the settings page is saved under the person's id when Jarvis knows them."""
+        with self._lock:
+            by_name = {clean_name(str(p.get("name", ""))).lower(): uid for uid, p in self.people.items()}
+        return {by_name.get(clean_name(k).lower(), k): v for k, v in view.items()}
 
     def _is_friend(self, uid: str, name: str) -> bool:
         """Discord won't give an unapproved app the friends list (relationships.read needs Discord's
@@ -472,7 +497,7 @@ class DiscordLink:
 
     def _others(self, room: Room, friends_only: bool = False) -> list[str]:
         return [n for uid, n in room.members.items()
-                if uid != self.me_id and (not friends_only or self._is_friend(uid, n))]
+                if uid != self.me_id and (not friends_only or self._is_friend(uid, room.real.get(uid, n)))]
 
     def _call_text(self, room: Room, friends: list[str], rest: list[str]) -> str:
         """ "2 friends in Book: A, B, plus 3 others: C, D, E": friends first."""
@@ -536,8 +561,10 @@ class DiscordLink:
         text = " ".join(str(data.get("body") or msg.get("content") or "").split())
         if not text:
             return
-        who, text = who[:60], text[:300]
+        real, text = who[:60], text[:300]
         at = self._now()
+        uid = str(author.get("id") or "")
+        who = self._nick(uid, real)[:60]
         # Bots, webhooks and announcement posts aren't people: keep them out of the people list (and drop
         # one that got in earlier), and never turn what they say into a reminder.
         automated = bool(author.get("bot") or author.get("system") or msg.get("webhook_id"))
@@ -546,10 +573,13 @@ class DiscordLink:
                 if self.people.pop(str(author.get("id") or ""), None) is not None:
                     self._people_dirty = True
         else:
-            self._see(str(author.get("id") or ""), who, at)
+            self._see(uid, real, at)
+            if uid:
+                self.last_person = (uid, real)
         self.save_people()
         ask = looks_like_ask(text) and not automated
-        item = {"who": who, "text": text, "when": at.isoformat(timespec="minutes"), "channel": str(data.get("channel_id") or ""), "ask": ask}
+        item = {"who": who, "text": text, "when": at.isoformat(timespec="minutes"), "channel": str(data.get("channel_id") or ""), "ask": ask,
+                "uid": "" if automated else uid, "real": real}
         with self._lock:
             self.messages.append(item)
             # One ask per person per half hour, and at most 5 an hour: a busy server mustn't fill the reminders.
@@ -603,19 +633,21 @@ class DiscordLink:
         with self._lock:
             return {uid: (n, cid) for cid, r in self.rooms.items() for uid, n in r.members.items()}
 
-    def command(self, action: str, name: str = "", amount: float | None = None) -> tuple[str, bool]:
+    def command(self, action: str, name: str = "", amount: float | None = None, nickname: str = "") -> tuple[str, bool]:
         """Run a voice command. Returns (what to say, is it news)."""
         if action == "messages":
             return self._read_messages(), True
+        if action in ("nickname_set", "nickname_clear", "nicknames"):  # needs no live link
+            return self._nickname_command(action, name, nickname)
         rpc = self._need()
         try:
-            return self._command(rpc, action, name, amount)
+            return self._command(rpc, action, name, amount, nickname)
         except RpcError as e:
             if e.code == 5003:
                 return "You're already in a call. Leave it first.", True
             raise ToolError(f"Discord said: {e}") from e
 
-    def _command(self, rpc: RpcClient, action: str, name: str, amount: float | None) -> tuple[str, bool]:
+    def _command(self, rpc: RpcClient, action: str, name: str, amount: float | None, nickname: str = "") -> tuple[str, bool]:
         if action in ("mute", "unmute"):
             rpc.request("SET_VOICE_SETTINGS", {"mute": action == "mute"})
             return ("Muted in Discord." if action == "mute" else "Unmuted in Discord."), False
@@ -667,7 +699,14 @@ class DiscordLink:
 
     def _find_member(self, name: str) -> tuple[str, str]:
         people = {n: uid for uid, (n, _c) in self._members().items() if uid != self.me_id}
-        hit = fuzzy.best_match(name, people) if name.strip() else None
+        with self._lock:
+            for r in self.rooms.values():  # their Discord name works as well as the nickname
+                people.update({real: uid for uid, real in r.real.items() if uid != self.me_id})
+        pron = _is_pronoun(name)
+        if pron and self.last_person and self.last_person[0] in people.values():
+            uid = self.last_person[0]
+            return uid, next(n for n, u in people.items() if u == uid)
+        hit = fuzzy.best_match(name, people) if name.strip() and not pron else None
         if not hit:
             raise ToolError(f"I don't see {name or 'them'} in a call.")
         return people[hit[0]], hit[0]
@@ -691,14 +730,20 @@ class DiscordLink:
         room_hit = fuzzy.best_match(name, [r.name for r in rooms]) if name.strip() else None
         if room_hit:
             room = next(r for r in rooms if r.name == room_hit[0])
-            added = [n for uid, n in room.members.items() if uid != self.me_id]
+            added = [room.real.get(uid, n) for uid, n in room.members.items() if uid != self.me_id]
         else:
-            seen = {n: u for r in rooms for u, n in r.members.items() if u != self.me_id}
+            seen = {n: u for r in rooms for u, n in r.real.items() if u != self.me_id}
+            seen.update({n: u for r in rooms for u, n in r.members.items() if u != self.me_id})
             seen.update({v["name"]: k for k, v in self.people.items() if k != self.me_id})
-            hit = fuzzy.best_match(name, seen) if name.strip() else None
-            if not hit:
+            pron = _is_pronoun(name)
+            hit = fuzzy.best_match(name, seen) if name.strip() and not pron else None
+            if pron and self.last_person:
+                added = [self.last_person[1]]
+            elif not hit:
                 raise ToolError(f"I don't see {name or 'them'} in a call. Name a person or a call I can see.")
-            added = [hit[0]]
+            else:  # always the Discord name, even if they were asked for by nickname
+                uid = seen[hit[0]]
+                added = [next((r.real[uid] for r in rooms if uid in r.real), None) or clean_name(str(self.people.get(uid, {}).get("name", hit[0])))]
         have = {n.lower() for n in names}
         new = [n for n in added if n.lower() not in have]
         if not new:
@@ -736,6 +781,59 @@ class DiscordLink:
         self.reload_watch()
         return said, True
 
+    def _target(self, name: str) -> tuple[str, str]:
+        """Who a nickname command means: "that person" is the one just mentioned; otherwise a name or nickname
+        of someone in a call, a message, or the people Jarvis has seen. Returns (user id, Discord name)."""
+        if _is_pronoun(name):
+            if self.last_person:
+                return self.last_person
+            raise ToolError("Who do you mean? Say their name, or ask who's in a call or read your messages first.")
+        labels: dict[str, str] = {}
+        real: dict[str, str] = {}
+        with self._lock:
+            for uid, p in self.people.items():
+                real[uid] = clean_name(str(p.get("name", uid)))
+            for r in self.rooms.values():
+                for uid, n in r.real.items():
+                    real.setdefault(uid, n)
+        for uid, n in real.items():
+            labels[n] = uid
+            nick = self._nick(uid, n)
+            if nick != n:
+                labels[nick] = uid
+        for k, v in self.cfg.nicknames.items():  # a nickname set by hand under a name
+            if k in real:
+                labels[v] = k
+        hit = fuzzy.best_match(name, labels) if name.strip() else None
+        if not hit:
+            raise ToolError(f"I don't know who {name or 'that'} is. Say their name as it shows in Discord.")
+        uid = labels[hit[0]]
+        return uid, real.get(uid, hit[0])
+
+    def _nickname_command(self, action: str, name: str, nickname: str) -> tuple[str, bool]:
+        if action == "nicknames":
+            with self._lock:
+                names = {uid: clean_name(str(p.get("name", uid))) for uid, p in self.people.items()}
+            pairs = [f"{v} for {names.get(k, k)}" for k, v in self.cfg.nicknames.items()]
+            return (f"You call {_join(pairs)}." if pairs else "You haven't given anyone a nickname yet."), True
+        if self.save_setting is None:
+            raise ToolError("I can't save that here.")
+        uid, real = self._target(name)
+        key = clean_name(real).lower()
+        keep = {k: v for k, v in self.cfg.nicknames.items() if k != uid and clean_name(k).lower() != key}
+        if action == "nickname_clear":
+            if len(keep) == len(self.cfg.nicknames):
+                return f"I wasn't using a nickname for {real}.", True
+            self.save_setting("discord.nicknames", keep)
+            return f"Okay, back to calling them {real}.", True
+        nick = " ".join(nickname.split())[:40]
+        if not nick:
+            raise ToolError("What should I call them?")
+        keep[uid] = nick
+        self.save_setting("discord.nicknames", keep)
+        self.last_person = (uid, real)
+        return f"Okay, I'll call {real} {nick}.", True
+
     def _guild_name(self, room: Room) -> str:
         return next((g["name"] for g in self.guilds if g["id"] == room.guild), "")
 
@@ -750,12 +848,16 @@ class DiscordLink:
                     "in a call as friends.")
         with self._lock:
             rooms = list(self.rooms.values())
-        parts = []
+        parts: list[str] = []
         for r in rooms:
             fr = self._others(r, friends_only=True)
             if not fr:
                 continue
             rest = len(self._others(r)) - len(fr)
+            if len(fr) == 1 and not parts:  # "who is she with?" afterwards means this person
+                uid = next((u for u, n in r.members.items() if n == fr[0]), "")
+                if uid:
+                    self.last_person = (uid, r.real.get(uid, fr[0]))
             parts.append(self._are(fr, r.name) + (f" with {_count_word(rest)} other{'s' if rest != 1 else ''}" if rest else ""))
         if not parts:
             return "No, none of your friends are in a call I can see."
@@ -766,15 +868,22 @@ class DiscordLink:
     def _who_with(self, name: str) -> str:
         with self._lock:
             rooms = list(self.rooms.values())
-        people = {n: r for r in rooms for uid, n in r.members.items() if uid != self.me_id}
-        hit = fuzzy.best_match(name, people) if name.strip() else None
+        people = {n: (r, uid) for r in rooms for uid, n in r.real.items() if uid != self.me_id}
+        people.update({n: (r, uid) for r in rooms for uid, n in r.members.items() if uid != self.me_id})  # nicknames too
+        if _is_pronoun(name) and self.last_person:
+            hit = next(((n, v) for n, v in people.items() if v[1] == self.last_person[0]), None)
+        else:
+            m = fuzzy.best_match(name, people) if name.strip() else None
+            hit = (m[0], people[m[0]]) if m else None
         if not hit:
             raise ToolError(f"I don't see {name or 'them'} in a call.")
-        room = people[hit[0]]
-        others = [n for n in self._others(room) if n != hit[0]]
+        room, uid = hit[1]
+        who = room.members.get(uid, hit[0])
+        self.last_person = (uid, room.real.get(uid, who))
+        others = [n for u, n in room.members.items() if u != self.me_id and u != uid]
         if not others:
-            return f"{hit[0]} is on their own in {room.name}."
-        return f"{hit[0]} is in {room.name} with {_join(others)}."
+            return f"{who} is on their own in {room.name}."
+        return f"{who} is in {room.name} with {_join(others)}."
 
     def _who(self, name: str = "") -> str:
         """Everyone, not just friends. No name: the call I'm in, else every watched call. "anyone": every
@@ -811,6 +920,8 @@ class DiscordLink:
         recent = self._recent(self.messages)[-3:]
         if not recent:
             return "No new Discord messages."
+        if recent[-1].get("uid"):
+            self.last_person = (recent[-1]["uid"], recent[-1].get("real") or recent[-1]["who"])
         return " ".join(f"{m['who']} says {m['text']}." for m in recent)
 
     def status(self) -> dict[str, Any]:
@@ -823,14 +934,115 @@ class DiscordLink:
                     "friends": len(self.cfg.friends), "people_seen": len(self.people)}
 
 
+_PRONOUNS = {"", "him", "her", "them", "he", "she", "they", "that person", "this person", "that guy", "that girl",
+             "that one", "that user", "that friend", "the person", "that dude", "this guy"}
+
+
+def _is_pronoun(name: str) -> bool:
+    return name.strip().lower().rstrip(".") in _PRONOUNS
+
+
 def _join(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+# Letters from other alphabets that are drawn like a Latin letter. Used only inside a word that already
+# mixes in plain Latin letters, so a real Greek or Russian name is left alone.
+_LOOKALIKE = {
+    0x391: "A",
+    0x392: "B",
+    0x395: "E",
+    0x396: "Z",
+    0x397: "H",
+    0x399: "I",
+    0x39a: "K",
+    0x39c: "M",
+    0x39d: "N",
+    0x39f: "O",
+    0x3a1: "P",
+    0x3a4: "T",
+    0x3a5: "Y",
+    0x3a7: "X",
+    0x3b1: "a",
+    0x3b5: "e",
+    0x3b9: "i",
+    0x3ba: "k",
+    0x3bd: "v",
+    0x3bf: "o",
+    0x3c1: "p",
+    0x3c4: "t",
+    0x3c5: "u",
+    0x3c7: "x",
+    0x3c9: "w",
+    0x410: "A",
+    0x412: "B",
+    0x415: "E",
+    0x41a: "K",
+    0x41c: "M",
+    0x41d: "H",
+    0x41e: "O",
+    0x420: "P",
+    0x421: "C",
+    0x422: "T",
+    0x425: "X",
+    0x430: "a",
+    0x435: "e",
+    0x43e: "o",
+    0x440: "p",
+    0x441: "c",
+    0x443: "y",
+    0x445: "x",
+    0x455: "s",
+    0x456: "i",
+    0x458: "j",
+    0x461: "w",
+    0x460: "W",
+    0x251: "a",
+    0x192: "f",
+    0x142: "l",
+    0x141: "L",
+    0xf8: "o",
+    0xd8: "O",
+    0x111: "d",
+    0x110: "D",
+    0x131: "i",
+    0x261: "g",
+    0x280: "r",
+    0x274: "n",
+    0x1d00: "a",
+    0x299: "b",
+    0x1d04: "c",
+    0x1d05: "d",
+    0x1d07: "e",
+    0x262: "g",
+    0x29c: "h",
+    0x1d0a: "j",
+    0x1d0b: "k",
+    0x29f: "l",
+    0x1d0d: "m",
+    0x1d0f: "o",
+    0x1d18: "p",
+    0xa731: "s",
+    0x1d1b: "t",
+    0x1d1c: "u",
+    0x1d20: "v",
+    0x1d21: "w",
+    0x28f: "y",
+    0x1d22: "z",
+}
+
+
+def _unlook(word: str) -> str:
+    """Swap look-alike letters for Latin ones, but only in a word that mixes them with plain Latin letters."""
+    if any(c.isascii() and c.isalpha() for c in word) and any(ord(c) in _LOOKALIKE for c in word):
+        return word.translate(_LOOKALIKE)
+    return word
 
 
 def clean_name(text: str) -> str:
     """A name as it is said and shown: fancy lettering becomes plain ("𝐋𝐢𝐯𝐢𝐧𝐠 𝐑𝐨𝐨𝐦" -> "Living Room") and
     decoration is dropped ("† Freya †" -> "Freya"). Falls back to the original if nothing is left."""
-    plain = unicodedata.normalize("NFKC", text)
+    plain = " ".join(_unlook(w) for w in unicodedata.normalize("NFKC", text).split())
     kept = "".join(c if (c.isalnum() or c in " -_.'&") else " " for c in plain)
     out = " ".join(kept.split()).strip(" -_.")
     return out or text.strip()
@@ -841,10 +1053,14 @@ def _count_word(n: int) -> str:
     return words[n] if 0 <= n < len(words) else str(n)
 
 
-def _room(data: dict[str, Any], fallback: str = "") -> Room:
+def _room(data: dict[str, Any], fallback: str = "", nick: Callable[[str, str], str] | None = None) -> Room:
     members: dict[str, str] = {}
+    real: dict[str, str] = {}
     for vs in data.get("voice_states") or []:
         user = vs.get("user") if isinstance(vs, dict) else None
         if isinstance(user, dict) and user.get("id"):
-            members[str(user["id"])] = clean_name(str(vs.get("nick") or user.get("global_name") or user.get("username") or "someone"))
-    return Room(name=clean_name(str(data.get("name") or fallback or "a call")), guild=str(data.get("guild_id") or ""), members=members)
+            uid = str(user["id"])
+            real[uid] = clean_name(str(vs.get("nick") or user.get("global_name") or user.get("username") or "someone"))
+            members[uid] = nick(uid, real[uid]) if nick else real[uid]
+    return Room(name=clean_name(str(data.get("name") or fallback or "a call")), guild=str(data.get("guild_id") or ""),
+                members=members, real=real)

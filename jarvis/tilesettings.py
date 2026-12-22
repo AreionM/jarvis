@@ -444,6 +444,10 @@ SCHEMA: tuple[Item, ...] = (
        "Discord names or ids that count as friends for the call alert. Discord won't let this app read "
        "your friends list, so you can also say \"add everyone in <call> as friends\" while they're in "
        "a call. With nobody listed, everyone counts.", "list", restart=False, words="friends list people names"),
+    _i("discord.nicknames", "Call alerts", "Nicknames for people",
+       "What you call someone, and who they are on Discord. Say \"call that person Metal Wolf\" and Jarvis "
+       "saves it here. Jarvis uses the nickname when it reads messages and says who's in a call, and you can say it.",
+       "map", restart=False, words="nickname name call person friend alias"),
     _i("discord.call_alert", "Call alerts", "Tell me when friends join a call",
        "A quiet note on the tile when enough friends are in a watched voice channel you're not in. "
        "It names who is there, friends first.",

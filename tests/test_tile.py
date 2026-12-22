@@ -340,7 +340,7 @@ def test_microphone_choices_come_from_the_pc(link, monkeypatch):
 def test_settings_offer_the_servers_you_are_in_and_changes_reload_the_watch(link):
     reloaded = []
     link.loop.discord = SimpleNamespace(server_names=lambda: ["Afterlife", "Ace Server"], people={}, people_names=lambda: [],
-                                        reload_watch=lambda: reloaded.append(1))
+                                        reload_watch=lambda: reloaded.append(1), nick_view=lambda m: m, nick_store=lambda m: m)
     schema = {d["key"]: d for d in call(link, "get_settings")["schema"]}
     assert schema["discord.watch_servers"]["item_choices"] == ["Afterlife", "Ace Server"]
     call(link, "set_setting", {"key": "discord.watch_servers", "value": ["Ace Server", "Old Place"]})
@@ -366,7 +366,7 @@ def wait_until(cond, timeout=3.0):
 
 def test_friends_setting_offers_the_people_seen(link):
     link.loop.discord = SimpleNamespace(server_names=lambda: [], people={"1": {}}, people_names=lambda: ["Sam", "Kim"],
-                                        reload_watch=lambda: None)
+                                        reload_watch=lambda: None, nick_view=lambda m: m, nick_store=lambda m: m)
     schema = {d["key"]: d for d in call(link, "get_settings")["schema"]}
     assert schema["discord.friends"]["item_choices"] == ["Sam", "Kim"]
     call(link, "set_setting", {"key": "discord.friends", "value": ["Kim", "Old Friend"]})
@@ -376,9 +376,18 @@ def test_friends_setting_offers_the_people_seen(link):
 
 def test_friends_setting_merges_decorated_and_plain_spellings(link):
     link.loop.discord = SimpleNamespace(server_names=lambda: [], people={"1": {}}, people_names=lambda: ["Freya", "Kim"],
-                                        reload_watch=lambda: None)
+                                        reload_watch=lambda: None, nick_view=lambda m: m, nick_store=lambda m: m)
     call(link, "set_setting", {"key": "discord.friends", "value": ["♰ Freya ♰", "Freya"]})
     got = call(link, "get_settings")
     schema = {d["key"]: d for d in got["schema"]}
     assert got["values"]["discord.friends"] == ["Freya"]
     assert schema["discord.friends"]["item_choices"] == ["Freya", "Kim"]
+
+
+def test_nicknames_setting_shows_names_and_saves_ids(link):
+    link.loop.discord = SimpleNamespace(server_names=lambda: [], people={}, people_names=lambda: [], reload_watch=lambda: None,
+                                        nick_view=lambda m: {"Freya": "Metal Wolf"},
+                                        nick_store=lambda m: {"2": "Metal Wolf"})
+    call(link, "set_setting", {"key": "discord.nicknames", "value": {"Freya": "Metal Wolf"}})
+    assert call(link, "get_settings")["values"]["discord.nicknames"] == {"Freya": "Metal Wolf"}
+    assert link.cfg.discord.nicknames == {"2": "Metal Wolf"}
