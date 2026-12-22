@@ -1297,15 +1297,34 @@
    "group": "Discord",
    "section": "Call alerts",
    "label": "Servers to watch",
-   "help": "Server names whose voice channels Jarvis keeps an eye on. Their voice channels are shared out between them, up to 40 in all.",
+   "help": "Server names whose voice channels Jarvis keeps an eye on. Their voice channels are shared out between them. Changes apply at once.",
    "type": "list",
-   "restart": true,
+   "restart": false,
    "keywords": [
     "guilds",
     "voice",
-    "channels"
+    "channels",
+    "monitor"
    ],
    "default": []
+  },
+  {
+   "key": "discord.watch_limit",
+   "group": "Discord",
+   "section": "Call alerts",
+   "label": "Most channels to watch",
+   "help": "The most voice channels to watch in all. 0 means no limit.",
+   "type": "int",
+   "restart": false,
+   "min": 0,
+   "max": 500,
+   "advanced": true,
+   "keywords": [
+    "limit",
+    "channels",
+    "cap"
+   ],
+   "default": 0
   },
   {
    "key": "discord.watch_channels",
@@ -1314,7 +1333,7 @@
    "label": "Extra channels to watch",
    "help": "Voice channel ids (Discord: Settings > Advanced > Developer Mode, then right-click a channel > Copy Channel ID).",
    "type": "list",
-   "restart": true,
+   "restart": false,
    "advanced": true,
    "keywords": [
     "voice",
@@ -1330,7 +1349,7 @@
    "label": "My Discord friends",
    "help": "Discord names or ids that count as friends for the call alert. Discord won't let this app read your friends list, so you can also say \"add everyone in <call> as friends\" while they're in a call. With nobody listed, everyone counts.",
    "type": "list",
-   "restart": true,
+   "restart": false,
    "keywords": [
     "friends",
     "list",

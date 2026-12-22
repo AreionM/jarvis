@@ -334,3 +334,41 @@ def test_microphone_choices_come_from_the_pc(link, monkeypatch):
     monkeypatch.setattr(tilesettings, "list_input_devices", lambda: ["Headset Mic"])
     item = next(d for d in call(link, "get_settings")["schema"] if d["key"] == "audio.input_device")
     assert item["choices"][-1]["label"].endswith("(not found now)")
+
+
+
+def test_settings_offer_the_servers_you_are_in_and_changes_reload_the_watch(link):
+    reloaded = []
+    link.loop.discord = SimpleNamespace(server_names=lambda: ["Afterlife", "Ace Server"], people={}, people_names=lambda: [],
+                                        reload_watch=lambda: reloaded.append(1))
+    schema = {d["key"]: d for d in call(link, "get_settings")["schema"]}
+    assert schema["discord.watch_servers"]["item_choices"] == ["Afterlife", "Ace Server"]
+    call(link, "set_setting", {"key": "discord.watch_servers", "value": ["Ace Server", "Old Place"]})
+    assert wait_until(lambda: reloaded)
+    assert link.cfg.discord.watch_servers == ["Ace Server", "Old Place"]
+    schema = {d["key"]: d for d in call(link, "get_settings")["schema"]}
+    assert schema["discord.watch_servers"]["item_choices"] == ["Afterlife", "Ace Server", "Old Place"]
+
+
+def test_settings_page_without_discord_keeps_the_typed_list(link):
+    schema = {d["key"]: d for d in call(link, "get_settings")["schema"]}
+    assert "item_choices" not in schema["discord.watch_servers"]
+
+
+def wait_until(cond, timeout=3.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_friends_setting_offers_the_people_seen(link):
+    link.loop.discord = SimpleNamespace(server_names=lambda: [], people={"1": {}}, people_names=lambda: ["Sam", "Kim"],
+                                        reload_watch=lambda: None)
+    schema = {d["key"]: d for d in call(link, "get_settings")["schema"]}
+    assert schema["discord.friends"]["item_choices"] == ["Sam", "Kim"]
+    call(link, "set_setting", {"key": "discord.friends", "value": ["Kim", "Old Friend"]})
+    schema = {d["key"]: d for d in call(link, "get_settings")["schema"]}
+    assert schema["discord.friends"]["item_choices"] == ["Sam", "Kim", "Old Friend"]

@@ -149,12 +149,20 @@ class DiscordLink:
                  connect: Callable[[], Transport] = open_pipe, http: httpx.Client | None = None,
                  get: Callable[[str], str | None] = creds.get, put: Callable[[str, str], None] = creds.put,
                  now: Callable[[], datetime] = datetime.now, retry_s: float = RETRY_S,
-                 friends_path: Path | None = None):
+                 people_path: Path | None = None):
         self.cfg = cfg
-        # Friends added by voice ("add everyone in Book as my friends"): [{"id", "name"}]. None = not saved.
-        self._friends_path = friends_path
-        saved = read_json(friends_path, []) if friends_path else []
-        self.friends: list[dict[str, str]] = [f for f in saved if isinstance(f, dict) and f.get("id")]
+        # People Jarvis has come across (in watched calls, and DM notifications that arrive while it runs):
+        # {user id: {"name", "last", "count"}}. Only these four things, no message text. For the
+        # settings page's "pick your friends" list.
+        self._people_path = people_path
+        loaded = read_json(people_path, {}) if people_path else {}
+        self.people: dict[str, dict[str, Any]] = {k: v for k, v in loaded.items()
+                                                 if isinstance(v, dict) and v.get("name")} if isinstance(loaded, dict) else {}
+        self._people_dirty = False
+        self._seen_in: dict[str, set[str]] = {}  # room -> who was there at the last look
+        self.guilds: list[dict[str, str]] = []  # servers you're in, from Discord
+        self.save_servers: Callable[[list[str]], None] | None = None  # writes [discord] watch_servers
+        self.save_setting: Callable[[str, Any], None] | None = None  # writes any [discord] setting, live
         self.notify = notify or (lambda kind, **data: None)
         self.reminders = reminders
         self._connect, self._http, self._get, self._put = connect, http, get, put
@@ -266,9 +274,46 @@ class DiscordLink:
                 rpc.subscribe(evt)
             except RpcError as e:
                 log.info("Discord link: can't subscribe to %s (%s)", evt, e)
+        self.guilds = self._read_guilds(rpc)
         self.watched = self._resolve_watched(rpc)
         for cid in self.watched:
             self._subscribe_channel(rpc, cid)
+
+    def _read_guilds(self, rpc: RpcClient) -> list[dict[str, str]]:
+        try:
+            raw = rpc.request("GET_GUILDS").get("guilds") or []
+        except RpcError as e:
+            log.info("Discord link: can't list servers (%s)", e)
+            return self.guilds  # keep what we knew
+        return [{"id": str(g["id"]), "name": str(g.get("name", ""))} for g in raw if isinstance(g, dict) and g.get("id")]
+
+    def server_names(self) -> list[str]:
+        """Names of the servers you're in (as of connecting), for the settings picker and voice."""
+        return [g["name"] for g in self.guilds if g["name"]]
+
+    def reload_watch(self) -> None:
+        """[discord] watch_servers or watch_channels changed: watch the new set now, no restart."""
+        rpc = self.rpc
+        if rpc is None or not self.connected:
+            return
+        new = self._resolve_watched(rpc)
+        with self._lock:
+            old = self.watched
+        for cid in set(old) - set(new):
+            for evt in ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"):
+                try:
+                    rpc.request("UNSUBSCRIBE", {"channel_id": cid}, evt=evt)
+                except RpcError:
+                    pass
+            self._subscribed.discard(cid)
+            self._above.pop(cid, None)
+            self._announced.pop(cid, None)
+        with self._lock:
+            self.watched = new
+        for cid in new:
+            self._subscribe_channel(rpc, cid)
+        self._first_read = True  # calls already running in the newly watched servers stay quiet
+        self._refresh.set()
 
     def _resolve_watched(self, rpc: RpcClient) -> dict[str, str]:
         found: dict[str, str] = {}
@@ -276,11 +321,7 @@ class DiscordLink:
             found[str(cid)] = str(cid)
         wanted = [s.lower().strip() for s in self.cfg.watch_servers if s.strip()]
         if wanted:
-            try:
-                guilds = rpc.request("GET_GUILDS").get("guilds") or []
-            except RpcError as e:
-                log.info("Discord link: can't list servers (%s)", e)
-                guilds = []
+            guilds = self.guilds
             per_server: list[list[tuple[str, str]]] = []
             for g in guilds:
                 if str(g.get("name", "")).lower().strip() in wanted:
@@ -295,10 +336,11 @@ class DiscordLink:
                 for chans_ in per_server:
                     if i < len(chans_):
                         found.setdefault(*chans_[i])
-        limit = self.cfg.watch_limit
-        if len(found) > limit:
+        limit = self.cfg.watch_limit  # 0 = no limit
+        if limit and len(found) > limit:
             log.info("Discord link: watching the first %d of %d voice channels ([discord] watch_limit)", limit, len(found))
-        return dict(list(found.items())[:limit])
+            return dict(list(found.items())[:limit])
+        return found
 
     def _subscribe_channel(self, rpc: RpcClient, cid: str) -> None:
         if cid in self._subscribed:
@@ -309,8 +351,13 @@ class DiscordLink:
                 rpc.subscribe(evt, {"channel_id": cid})
             except RpcError as e:
                 log.info("Discord link: can't watch a voice channel (%s)", e)
+                first = not self.subscribe_errors
                 self.subscribe_errors.append(f"{e.code}: {e}")
                 del self.subscribe_errors[:-5]
+                if first:  # the channels that worked stay watched; say so once
+                    self.notify("notice", id="discord-limit", level="quiet", title="Discord",
+                                text=f"Discord wouldn't let me watch every channel ({e}). The ones that worked stay watched.",
+                                sticky=False)
                 return
 
     # -- events -------------------------------------------------------------------------------------
@@ -369,6 +416,15 @@ class DiscordLink:
                 rooms[cid] = _room(rpc.request("GET_CHANNEL", {"channel_id": cid}), fallback=name)
             except RpcError as e:
                 log.info("Discord link: can't read a watched channel (%s)", e)
+        now = self._now()
+        for cid, room in rooms.items():
+            for uid, who in room.members.items():
+                if uid not in self._seen_in.get(cid, set()):  # just arrived (or first look)
+                    self._see(uid, who, now)
+            self._seen_in[cid] = set(room.members)
+        for gone in set(self._seen_in) - set(rooms):
+            del self._seen_in[gone]
+        self.save_people()
         with self._lock:
             self.prev_current, self.current = self.current, cur
             self.rooms = rooms
@@ -376,12 +432,39 @@ class DiscordLink:
 
     def _is_friend(self, uid: str, name: str) -> bool:
         """Discord won't give an unapproved app the friends list (relationships.read needs Discord's
-        approval), so "friends" is a list kept here. With no list at all, everyone counts."""
-        if not self.friends and not self.cfg.friends:
+        approval), so "friends" is a list kept in [discord] friends. With no list, everyone counts."""
+        if not self.cfg.friends:
             return True
         wanted = {str(x).lower().strip() for x in self.cfg.friends}
-        return (uid in wanted or name.lower() in wanted
-                or any(f["id"] == uid for f in self.friends))
+        return uid in wanted or name.lower() in wanted
+
+    def _see(self, uid: str, name: str, now: datetime) -> None:
+        """Note that this person was seen (in a call, or sent a notification)."""
+        if not uid or uid == self.me_id or not name:
+            return
+        with self._lock:
+            p = self.people.setdefault(uid, {"name": name, "last": "", "count": 0})
+            p["name"], p["last"], p["count"] = name, now.isoformat(timespec="minutes"), int(p.get("count", 0)) + 1
+            if len(self.people) > 500:  # keep the 500 most seen
+                keep = sorted(self.people.items(), key=lambda kv: (kv[1].get("count", 0), kv[1].get("last", "")), reverse=True)[:500]
+                self.people = dict(keep)
+            self._people_dirty = True
+
+    def people_names(self, limit: int = 60) -> list[str]:
+        """Names of people Jarvis has come across, the most often seen first (ties: most recent first)."""
+        with self._lock:
+            ranked = sorted(self.people.values(), key=lambda v: (v.get("count", 0), v.get("last", "")), reverse=True)
+        names: list[str] = []
+        for v in ranked:
+            if v["name"] not in names:
+                names.append(v["name"])
+        return names[:limit]
+
+    def save_people(self) -> None:
+        if self._people_path and self._people_dirty:
+            with self._lock:
+                data, self._people_dirty = dict(self.people), False
+            write_json(self._people_path, data)
 
     def _others(self, room: Room, friends_only: bool = False) -> list[str]:
         return [n for uid, n in room.members.items()
@@ -391,7 +474,7 @@ class DiscordLink:
         """ "2 friends in Book: A, B, plus 3 others: C, D, E": friends first."""
         noun = "friend" if len(friends) == 1 else "friends"
         text = f"{len(friends)} {noun} in {room.name}: {', '.join(friends[:4])}" + (f" and {len(friends) - 4} more" if len(friends) > 4 else "")
-        if rest and (self.friends or self.cfg.friends):  # without a friends list everyone is already listed
+        if rest and self.cfg.friends:  # without a friends list everyone is already listed
             text += f", plus {len(rest)} {'other' if len(rest) == 1 else 'others'}: {', '.join(rest[:3])}" + ("…" if len(rest) > 3 else "")
         return text
 
@@ -451,6 +534,8 @@ class DiscordLink:
             return
         who, text = who[:60], text[:300]
         at = self._now()
+        self._see(str(author.get("id") or ""), who, at)
+        self.save_people()
         ask = looks_like_ask(text)
         item = {"who": who, "text": text, "when": at.isoformat(timespec="minutes"), "channel": str(data.get("channel_id") or ""), "ask": ask}
         with self._lock:
@@ -538,6 +623,16 @@ class DiscordLink:
             return self._who(), True
         if action in ("friend_add", "friend_remove", "friends"):
             return self._friends_command(action, name)
+        if action in ("watch_server", "unwatch_server", "servers"):
+            return self._servers_command(action, name)
+        if action == "watch_limit":
+            if amount is None or not 0 <= amount <= 500:
+                raise ToolError("Give a number from 0 to 500. 0 means no limit.")
+            if self.save_setting is None:
+                raise ToolError("I can't save that here.")
+            self.save_setting("discord.watch_limit", int(amount))
+            self.reload_watch()
+            return ("No limit on watched channels now." if not amount else f"Watching at most {int(amount)} channels."), True
         if action == "friend_volume":
             if amount is None or not 0 <= amount <= 200:
                 raise ToolError("Give a volume from 0 to 200 percent.")
@@ -562,41 +657,68 @@ class DiscordLink:
         return people[hit[0]], hit[0]
 
     def _friends_command(self, action: str, name: str) -> tuple[str, bool]:
+        names = [str(x) for x in self.cfg.friends]
         if action == "friends":
-            names = [f["name"] for f in self.friends] + [str(x) for x in self.cfg.friends]
-            return (f"Your Discord friends list has {', '.join(names)}." if names else
+            return (f"Your Discord friends list has {_join(names)}." if names else
                     "No friends list yet, so the call alert counts everyone. Say add everyone in a call as friends."), True
-        with self._lock:
-            rooms = list(self.rooms.values())
+        if self.save_setting is None:
+            raise ToolError("I can't save that here.")
         if action == "friend_remove":
-            hit = fuzzy.best_match(name, [f["name"] for f in self.friends]) if name.strip() else None
+            hit = fuzzy.best_match(name, names) if name.strip() else None
             if not hit:
                 raise ToolError(f"{name or 'That person'} isn't on your friends list.")
-            self.friends = [f for f in self.friends if f["name"] != hit[0]]
-            self._save_friends()
+            self.save_setting("discord.friends", [n for n in names if n != hit[0]])
             return f"Removed {hit[0]}.", False
-        # friend_add: a call's name adds everyone in it; otherwise one person seen in a call
+        # friend_add: a call's name adds everyone in it; otherwise one person seen in a call or before
+        with self._lock:
+            rooms = list(self.rooms.values())
         room_hit = fuzzy.best_match(name, [r.name for r in rooms]) if name.strip() else None
         if room_hit:
             room = next(r for r in rooms if r.name == room_hit[0])
-            added = [(uid, n) for uid, n in room.members.items() if uid != self.me_id]
+            added = [n for uid, n in room.members.items() if uid != self.me_id]
         else:
-            people = {n: uid for r in rooms for uid, n in r.members.items() if uid != self.me_id}
-            hit = fuzzy.best_match(name, people) if name.strip() else None
+            seen = {n: u for r in rooms for u, n in r.members.items() if u != self.me_id}
+            seen.update({v["name"]: k for k, v in self.people.items() if k != self.me_id})
+            hit = fuzzy.best_match(name, seen) if name.strip() else None
             if not hit:
                 raise ToolError(f"I don't see {name or 'them'} in a call. Name a person or a call I can see.")
-            added = [(people[hit[0]], hit[0])]
-        have = {f["id"] for f in self.friends}
-        new = [(u, n) for u, n in added if u not in have]
-        self.friends += [{"id": u, "name": n} for u, n in new]
-        self._save_friends()
+            added = [hit[0]]
+        have = {n.lower() for n in names}
+        new = [n for n in added if n.lower() not in have]
         if not new:
             return "They're already on your friends list.", False
-        return f"Added {', '.join(n for _u, n in new[:5])}" + (f" and {len(new) - 5} more" if len(new) > 5 else "") + " as friends.", True
+        self.save_setting("discord.friends", names + new)
+        return f"Added {', '.join(new[:5])}" + (f" and {len(new) - 5} more" if len(new) > 5 else "") + " as friends.", True
 
-    def _save_friends(self) -> None:
-        if self._friends_path:
-            write_json(self._friends_path, self.friends)
+    def _servers_command(self, action: str, name: str) -> tuple[str, bool]:
+        """Start or stop monitoring a server by (roughly) its name, and say which one was meant."""
+        watching = list(self.cfg.watch_servers)
+        if action == "servers":
+            if not watching:
+                return "I'm not monitoring any servers.", True
+            return f"I'm monitoring {_join(watching)}.", True
+        if not name.strip():
+            raise ToolError("Which server?")
+        if action == "watch_server":
+            hit = fuzzy.best_match(name, self.server_names(), min_score=0.6)
+            if not hit:
+                mine = self.server_names()
+                raise ToolError(f"I can't find a server like {name}." + (f" You're in {_join(mine[:6])}." if mine else ""))
+            if hit[0] in watching:
+                return f"I'm already monitoring {hit[0]}.", True
+            new = watching + [hit[0]]
+            said = f"Now monitoring {hit[0]}."
+        else:
+            hit = fuzzy.best_match(name, watching, min_score=0.6)
+            if not hit:
+                raise ToolError(f"I'm not monitoring a server like {name}.")
+            new = [w for w in watching if w != hit[0]]
+            said = f"Stopped monitoring {hit[0]}."
+        if self.save_servers is None:
+            raise ToolError("I can't save that here.")
+        self.save_servers(new)  # writes config.toml and updates the live setting
+        self.reload_watch()
+        return said, True
 
     def _who(self) -> str:
         with self._lock:
@@ -625,7 +747,11 @@ class DiscordLink:
                     "rooms": {r.name: len(r.members) for r in self.rooms.values()},
                     "messages_kept": len(self.messages), "last_error": self.last_error,
                     "watch_count": len(self.watched), "subscribe_errors": list(self.subscribe_errors),
-                    "friends": len(self.friends) + len(self.cfg.friends)}
+                    "friends": len(self.cfg.friends), "people_seen": len(self.people)}
+
+
+def _join(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _room(data: dict[str, Any], fallback: str = "") -> Room:

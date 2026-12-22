@@ -432,14 +432,18 @@ SCHEMA: tuple[Item, ...] = (
        "reminder.", "bool", restart=False, words="game tonight invite"),
     _i("discord.watch_servers", "Call alerts", "Servers to watch",
        "Server names whose voice channels Jarvis keeps an eye on. Their voice channels are "
-       "shared out between them, up to 40 in all.", "list", words="guilds voice channels"),
+       "shared out between them. Changes apply at once.", "list", restart=False,
+       words="guilds voice channels monitor"),
+    _i("discord.watch_limit", "Call alerts", "Most channels to watch",
+       "The most voice channels to watch in all. 0 means no limit.", "int", min=0, max=500,
+       restart=False, advanced=True, words="limit channels cap"),
     _i("discord.watch_channels", "Call alerts", "Extra channels to watch",
        "Voice channel ids (Discord: Settings > Advanced > Developer Mode, then right-click a "
-       "channel > Copy Channel ID).", "list", advanced=True, words="voice channel id"),
+       "channel > Copy Channel ID).", "list", advanced=True, restart=False, words="voice channel id"),
     _i("discord.friends", "Call alerts", "My Discord friends",
        "Discord names or ids that count as friends for the call alert. Discord won't let this app read "
        "your friends list, so you can also say \"add everyone in <call> as friends\" while they're in "
-       "a call. With nobody listed, everyone counts.", "list", words="friends list people names"),
+       "a call. With nobody listed, everyone counts.", "list", restart=False, words="friends list people names"),
     _i("discord.call_alert", "Call alerts", "Tell me when friends join a call",
        "A quiet note on the tile when enough friends are in a watched voice channel you're not in. "
        "It names who is there, friends first.",

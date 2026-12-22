@@ -187,12 +187,22 @@ class VoiceLoop:
             from .discordlink import DiscordLink
 
             self.discord = DiscordLink(self.cfg.discord, notify=self.on_event, reminders=self.toolbox.reminders,
-                                       friends_path=PROJECT_ROOT / "state" / "discord-friends.json")
+                                       people_path=PROJECT_ROOT / "state" / "discord-people.json")
+            self.discord.save_servers = lambda names: self._save_discord_setting("discord.watch_servers", names)
+            self.discord.save_setting = self._save_discord_setting
             self.toolbox.set_discord(self.discord)
             self.discord.start()
         except Exception:  # extra: never stop Jarvis over it
             log.exception("Discord link failed to start")
             self.discord = None
+
+    def _save_discord_setting(self, key: str, value: object) -> None:
+        """A Discord setting changed by voice ("start monitoring X"): saved like the settings page does,
+        and applied to the running config."""
+        from . import tilesettings
+
+        tilesettings.set_setting(key, value)
+        tilesettings.apply_live(self.cfg, tilesettings.DEFAULT_CONFIG_PATH, key)
 
     def _build_checker(self) -> WakeChecker | None:
         w = self.cfg.wake

@@ -56,7 +56,7 @@ SAMPLES: dict[str, object] = {
     "pc.sensors_url": "http://127.0.0.1:8086/data.json", "discord.enabled": True,
     "discord.read_messages": False, "discord.asks_to_reminders": False,
     "discord.watch_servers": ["Squad"], "discord.watch_channels": ["123456789012345678"],
-    "discord.friends": ["Sam", "123456789"], "discord.call_alert": False, "discord.call_alert_friends": 4, "discord.call_alert_cooldown_min": 45,
+    "discord.friends": ["Sam", "123456789"], "discord.watch_limit": 12, "discord.call_alert": False, "discord.call_alert_friends": 4, "discord.call_alert_cooldown_min": 45,
 }
 FILE_KEYS = [k for k in ts.SCHEMA_BY_KEY if k != "startup.logon"]
 

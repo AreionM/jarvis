@@ -175,6 +175,19 @@ class TileLink:
         for d in data["schema"]:
             if d["key"] == "audio.input_device":
                 d["choices"] = choices
+        link = getattr(self.loop, "discord", None)
+        servers = link.server_names() if link is not None else []
+        if servers:  # pick from the servers you're in; saved names no longer found stay pickable
+            chosen = [str(x) for x in data["values"].get("discord.watch_servers") or []]
+            for d in data["schema"]:
+                if d["key"] == "discord.watch_servers":
+                    d["item_choices"] = servers + [c for c in chosen if c not in servers]
+        if link is not None and link.people:  # tick the friends from the people Jarvis has come across
+            chosen = [str(x) for x in data["values"].get("discord.friends") or []]
+            names = link.people_names()
+            for d in data["schema"]:
+                if d["key"] == "discord.friends":
+                    d["item_choices"] = names + [c for c in chosen if c not in names]
         data["pending_restart"] = sorted(self._pending_restart)
         data["can_restart"] = self.restart is not None
         return data
@@ -218,6 +231,10 @@ class TileLink:
         forget = getattr(toolbox, "forget", None)
         if section and forget is not None:
             forget(*REBUILD.get(section, ()))
+        if key in ("discord.watch_servers", "discord.watch_channels", "discord.watch_limit"):
+            link = getattr(self.loop, "discord", None)
+            if link is not None:  # re-read the channels in the background: it talks to Discord
+                threading.Thread(target=link.reload_watch, name="discord-reload", daemon=True).start()
         if key == "replies.mode" and toolbox is not None:
             toolbox.assistant.mode = self.cfg.replies.mode
         if key == "replies.speed":

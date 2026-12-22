@@ -480,6 +480,7 @@ def test_watching_takes_turns_between_servers():
     rpc.connect("cid")
     real = rpc.request
     rpc.request = lambda cmd, args=None, **kw: ({"channels": answers[args["guild_id"]]} if cmd == "GET_CHANNELS" else real(cmd, args, **kw))
+    lk.guilds = lk._read_guilds(rpc)
     watched = lk._resolve_watched(rpc)
     assert len(watched) == 10 and "b0" in watched and "b1" in watched
 
@@ -496,7 +497,8 @@ def friend_link(cfg, chan, now=lambda: NOW, notify=None, path=None):
     seen = []
     fake = FakeDiscord({"GET_CHANNEL": chan})
     lk = dl.DiscordLink(cfg, notify=notify or (lambda k, **d: seen.append(d)), connect=lambda: fake.sock,
-                        get={}.get, put=lambda k, v: None, now=now, retry_s=60, friends_path=path)
+                        get={}.get, put=lambda k, v: None, now=now, retry_s=60, people_path=path)
+    lk.save_setting = lambda key, value: setattr(cfg, key.split(".")[1], value)
     rpc = connect(lk, fake)
     return lk, rpc, seen
 
@@ -541,17 +543,101 @@ def test_more_friends_joining_update_the_same_notice_quietly_and_not_too_often()
     assert len(seen) == 2
 
 
-def test_adding_friends_by_voice_from_a_call_and_saving_them(tmp_path):
-    path = tmp_path / "friends.json"
+def test_adding_friends_by_voice_from_a_call_updates_the_one_friends_list():
     chan = {"id": "20", "name": "Book", "voice_states": [vs("2", "Sam"), vs("3", "Kim")]}
-    lk, rpc, seen = friend_link(DiscordConfig(enabled=True, watch_channels=["20"]), chan, path=path)
+    cfg = DiscordConfig(enabled=True, watch_channels=["20"])
+    lk, rpc, seen = friend_link(cfg, chan)
     lk.read_rooms(rpc)
     assert "counts everyone" in lk.command("friends")[0]
     assert lk.command("friend_add", "book")[0] == "Added Sam, Kim as friends."
+    assert cfg.friends == ["Sam", "Kim"]
     assert lk.command("friend_add", "book")[0] == "They're already on your friends list."
-    again = dl.DiscordLink(DiscordConfig(enabled=True), friends_path=path)
-    assert {f["name"] for f in again.friends} == {"Sam", "Kim"}
+    assert lk.command("friends")[0] == "Your Discord friends list has Sam and Kim."
     assert lk.command("friend_remove", "kim")[0] == "Removed Kim."
-    assert [f["name"] for f in lk.friends] == ["Sam"]
+    assert cfg.friends == ["Sam"]
     with pytest.raises(ToolError):
         lk.command("friend_add", "nobody here")
+
+
+def test_people_seen_are_ranked_saved_without_message_text_and_offered_as_choices(tmp_path):
+    path = tmp_path / "people.json"
+    clock = [NOW]
+    chan = {"id": "20", "name": "Book", "voice_states": [vs("2", "Sam")]}
+    lk, rpc, _ = friend_link(DiscordConfig(enabled=True, watch_channels=["20"]), chan, now=lambda: clock[0], path=path)
+    lk.read_rooms(rpc)  # Sam seen once
+    chan["voice_states"] = []
+    lk.read_rooms(rpc)
+    chan["voice_states"] = [vs("2", "Sam"), vs("3", "Kim")]
+    clock[0] = NOW + timedelta(hours=1)
+    lk.read_rooms(rpc)  # Sam again (left and came back), Kim new
+    lk.on_notification({"title": "Lee", "body": "my private words", "message": {"author": {"id": "4", "username": "lee"}}})
+    assert lk.people_names() == ["Sam", "lee", "Kim"] or lk.people_names()[0] == "Sam"
+    assert lk.people["2"]["count"] == 2
+    saved = path.read_text(encoding="utf-8")
+    assert "private words" not in saved and '"count"' in saved and "Lee" not in saved.replace("lee", "")
+    again = dl.DiscordLink(DiscordConfig(enabled=True), people_path=path)
+    assert again.people_names()[0] == "Sam"
+    lk.read_rooms(rpc)  # nobody new: counts stay
+    assert lk.people["2"]["count"] == 2
+
+
+GUILDS = {"guilds": [{"id": "g1", "name": "Afterlife"}, {"id": "g2", "name": "Ace Server"}, {"id": "g3", "name": "Maid Core 💚"}]}
+CHANNELS = {"g1": [{"id": "a1", "name": "Book", "type": 2}], "g2": [{"id": "b1", "name": "Lobby", "type": 2}],
+            "g3": [{"id": "c1", "name": "Tea", "type": 2}]}
+
+
+def server_link(watch=("Afterlife",)):
+    fake = FakeDiscord({"GET_GUILDS": GUILDS})
+    cfg = DiscordConfig(enabled=True, watch_servers=list(watch))
+    lk, _ = link(cfg, fake=fake)
+    rpc = RpcClient(fake.sock, on_event=lk._on_event)
+    real = rpc.request
+    rpc.request = lambda cmd, args=None, **kw: ({"channels": CHANNELS[args["guild_id"]]} if cmd == "GET_CHANNELS" else real(cmd, args, **kw))
+    lk.rpc = rpc
+    rpc.connect("cid")
+    lk.me_id = "1"
+    lk._setup_subscriptions(rpc)
+    lk._first_read = False
+    saved = []
+    lk.save_servers = lambda names: (saved.append(names), setattr(cfg, "watch_servers", names))
+    return lk, fake, saved
+
+
+def test_servers_are_listed_and_the_watch_starts_from_the_config():
+    lk, fake, _ = server_link()
+    assert lk.server_names() == ["Afterlife", "Ace Server", "Maid Core 💚"]
+    assert lk.watched == {"a1": "Book"}
+
+
+def test_start_monitoring_a_server_by_a_garbled_name_says_which_one_and_applies_at_once():
+    lk, fake, saved = server_link()
+    say, _ = lk.command("watch_server", "ace servers")
+    assert say == "Now monitoring Ace Server." and saved == [["Afterlife", "Ace Server"]]
+    assert set(lk.watched) == {"a1", "b1"}
+    say, _ = lk.command("watch_server", "made core")
+    assert say == "Now monitoring Maid Core 💚."
+    assert "c1" in lk.watched
+    assert lk.command("watch_server", "afterlife")[0] == "I'm already monitoring Afterlife."
+
+
+def test_stop_monitoring_unsubscribes_and_forgets_the_channels():
+    lk, fake, saved = server_link(("Afterlife", "Ace Server"))
+    assert lk.command("unwatch_server", "afterlife")[0] == "Stopped monitoring Afterlife."
+    assert set(lk.watched) == {"b1"}
+    assert [c for c in fake.seen if c[0] == "UNSUBSCRIBE"]
+    assert lk.command("servers")[0] == "I'm monitoring Ace Server."
+    with pytest.raises(ToolError, match="not monitoring"):
+        lk.command("unwatch_server", "zzzz")
+
+
+def test_unknown_server_names_the_ones_you_are_in():
+    lk, _, _ = server_link()
+    with pytest.raises(ToolError, match="You're in Afterlife, Ace Server and Maid Core"):
+        lk.command("watch_server", "quantum cheese")
+    with pytest.raises(ToolError):
+        lk.command("watch_server", "")
+
+
+def test_servers_command_with_nothing_monitored():
+    lk, _, _ = server_link(())
+    assert lk.command("servers")[0] == "I'm not monitoring any servers."
