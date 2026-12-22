@@ -220,20 +220,60 @@ def count(n: int) -> str:
 
 def speakable(name: str) -> str:
     """ "HELLDIVERS™ 2" -> "Helldivers 2": no symbols, and shouted words in normal case so the voice
-    doesn't spell them out (short ones like "XCOM" or "DOOM" stay)."""
+    doesn't spell them out. In a mixed name short ones like "DOOM Eternal" or "XCOM 2" stay; a name
+    written all in capitals is shouted throughout ("PUKEY GODDESS SHOT TRICK"), so every word of
+    four letters or more is evened out."""
     name = re.sub(r"[™®©]", "", name)
-    return " ".join(w.capitalize() if w.isupper() and len(w) > 4 else w for w in name.split())
+    words = name.split()
+    lettered = [w for w in words if any(c.isalpha() for c in w)]
+    shouted = len(lettered) >= 2 and all(w.isupper() for w in lettered)
+    least = 4 if shouted else 5
+    return " ".join(w.capitalize() if w.isupper() and len(w) >= least else w for w in words)
 
 
-def _clean_title(title: str) -> str:
-    t = re.sub(r"\s*[|•·]\s*.*$", "", title)  # "Patch 1.2 | Out now" -> "Patch 1.2"
-    return t.strip(" .!:-")[:90]
+# Words the butler doesn't say out loud. A story whose title has one is left out of the spoken
+# version (it stays on the page).
+_PROFANE = re.compile(r"(?<![a-z])(?:\w*fuck\w*|(?!shitake|shiitake)\w*shit\w*|bitch\w*|cunt\w*|asshole\w*|dickhead\w*|"
+                      r"motherf\w*|bastard\w*|piss(?:ed)?|wank\w*|twat\w*)(?![a-z])", re.IGNORECASE)
+
+
+def profane(text: str) -> bool:
+    return bool(_PROFANE.search(text or ""))
+
+
+def _clean_title(title: str, limit: int = 90) -> str:
+    """A headline fit to read out: no "| Site" tail, and if it's long, cut at a clause or a word
+    boundary rather than in the middle of a word."""
+    t = re.sub(r"\s*[|•·]\s*.*$", "", title).strip(" .!:-")
+    if len(t) <= limit:
+        return t
+    head = t[:limit + 1]
+    for mark in (": ", " — ", " - ", "; ", ", "):  # a whole clause reads best
+        cut = head.rfind(mark)
+        if cut >= limit // 2:
+            return t[:cut].strip(" .!:-,;—")
+    if " " not in head:
+        return t[:limit]
+    words = head[:head.rfind(" ")].split()
+    while len(words) > 3 and words[-1].lower().strip(",;:") in _DANGLING:  # not "...after two years of"
+        words.pop()
+    return " ".join(words).strip(" .!:-,;—")
+
+
+_DANGLING = {"a", "an", "the", "of", "and", "or", "but", "to", "for", "in", "on", "at", "by", "with", "from", "as",
+             "is", "are", "was", "its", "their", "his", "her", "your", "our", "my", "that", "this"}
+
+
+def greeting(now: datetime) -> str:
+    """Morning from 5 AM; after midnight until then it's still the evening."""
+    h = now.hour
+    return "Good morning." if 5 <= h < 12 else "Good afternoon." if 12 <= h < 18 else "Good evening."
 
 
 def spoken(issue: dict[str, Any], now: datetime) -> str:
     """The read-out version: a dry, calm butler. Parts in order of importance; the least important
     are dropped to stay near 40 seconds."""
-    greet = "Good morning." if now.hour < 12 else "Good afternoon." if now.hour < 18 else "Good evening."
+    greet = greeting(now)
     if issue["kind"] == "weekly":
         greet += " Your weekly briefing."
     parts: list[str] = []
@@ -273,6 +313,8 @@ def spoken(issue: dict[str, Any], now: datetime) -> str:
         game = speakable(n["game"])
         if seen:  # the second game gets a shorter line
             parts.append(f"{game} has {'an update' if n['patch'] else 'news'} too.")
+        elif profane(n["title"]):
+            parts.append(f"{game} has {'patch notes out' if n['patch'] else 'news'}.")
         else:
             title = _clean_title(n["title"])
             parts.append(f"{game} has patch notes out: {title}." if n["patch"] else f"News from {game}: {title}.")
@@ -284,7 +326,7 @@ def spoken(issue: dict[str, Any], now: datetime) -> str:
         more = (" Another from your wishlist is on sale as well." if extra == 1
                 else f" {count(extra).capitalize()} more wishlist games are on sale too." if extra > 1 else "")
         parts.append(f"{speakable(s['name'])} is {s['pct']} percent off.{more}")
-    asked = (issue.get("news") or {}).get("asked") or []
+    asked = [a for a in (issue.get("news") or {}).get("asked") or [] if not profane(a["title"])]
     if asked:
         parts.append(f"On something you asked about: {_clean_title(asked[0]['title'])}.")
     rec = issue.get("recap") or {}

@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -231,35 +231,141 @@ def pick_screen(screens: list[dict[str, Any]], which: str) -> dict[str, Any] | N
     return primary
 
 
-def find_edge() -> str | None:
-    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
-        if base:
-            p = Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
-            if p.is_file():
-                return str(p)
-    return shutil.which("msedge")
+# Browsers that can show a page as a plain app window (Chromium's --app). Edge comes with Windows
+# but can be removed, so the others are tried too. Opera is last: it takes Chromium's switches,
+# but its app mode isn't documented; placement is fixed up afterwards either way.
+APP_BROWSERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("edge", ("Microsoft/Edge/Application/msedge.exe",)),
+    ("chrome", ("Google/Chrome/Application/chrome.exe",)),
+    ("brave", ("BraveSoftware/Brave-Browser/Application/brave.exe",)),
+    ("vivaldi", ("Vivaldi/Application/vivaldi.exe",)),
+    ("chromium", ("Chromium/Application/chrome.exe",)),
+    ("opera gx", ("Programs/Opera GX/opera.exe",)),
+    ("opera", ("Programs/Opera/opera.exe",)),
+)
+_EXE_NAMES = {"edge": "msedge", "chrome": "chrome", "brave": "brave", "vivaldi": "vivaldi"}
 
 
-def window_command(edge: str, url: str, screen: dict[str, Any] | None, profile: Path = WINDOW_PROFILE) -> list[str]:
-    """Edge in app mode: a plain window with no tabs or address bar, using its own small profile
-    (so it doesn't touch your browsing), placed on the chosen screen."""
-    cmd = [edge, f"--app={url}", f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+def find_browser(env: Mapping[str, str] | None = None, which=shutil.which) -> tuple[str, str] | None:
+    """(name, path) of the first installed browser that can open an app window."""
+    env = os.environ if env is None else env  # os.environ itself: on Windows its keys ignore case
+    bases = [env.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+    for name, rels in APP_BROWSERS:
+        for base in bases:
+            if not base:
+                continue
+            for rel in rels:
+                p = Path(base) / rel
+                if p.is_file():
+                    return name, str(p)
+        exe = _EXE_NAMES.get(name)
+        found = which(exe) if exe else None
+        if found:
+            return name, found
+    return None
+
+
+def window_rect(screen: dict[str, Any]) -> tuple[int, int, int, int]:
+    """(x, y, w, h): the whole height of the screen; on a landscape screen a portrait-shaped column."""
+    w = min(screen["w"], max(720, round(screen["h"] * 0.5625))) if screen["w"] > screen["h"] else screen["w"]
+    return screen["x"], screen["y"], w, screen["h"]
+
+
+def window_command(browser: str, url: str, screen: dict[str, Any] | None, profile: Path = WINDOW_PROFILE) -> list[str]:
+    """The browser in app mode: a plain window with no tabs or address bar, using its own small
+    profile (so it doesn't touch your browsing), placed on the chosen screen."""
+    cmd = [browser, f"--app={url}", f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
            "--disable-features=Translate"]
     if screen:
-        w = min(screen["w"], max(720, round(screen["h"] * 0.5625))) if screen["w"] > screen["h"] else screen["w"]
-        cmd += [f"--window-position={screen['x']},{screen['y']}", f"--window-size={w},{screen['h']}"]
+        x, y, w, h = window_rect(screen)
+        cmd += [f"--window-position={x},{y}", f"--window-size={w},{h}"]
     return cmd
 
 
-def open_window(url: str, which: str = "second", popen=subprocess.Popen) -> str:
-    """Show the page. Returns how: "edge" or "browser"."""
-    edge = find_edge()
-    if edge:
+PAGE_TITLE = "Jarvis briefing"
+
+
+def _user32():
+    """A private handle on user32: argtypes set here don't change other modules' calls."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [proc, wintypes.LPARAM]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_uint]
+    return user32, proc
+
+
+def briefing_windows(title: str = PAGE_TITLE) -> set[int]:
+    """Visible top-level windows whose title starts with `title` (Windows only; else empty)."""
+    if sys.platform != "win32":
+        return set()
+    import ctypes
+
+    user32, proc = _user32()
+    hits: set[int] = set()
+
+    def each(hwnd, _lparam) -> bool:
+        buf = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, buf, 256)
+        if user32.IsWindowVisible(hwnd) and buf.value.startswith(title):
+            hits.add(int(hwnd))
+        return True
+
+    try:
+        user32.EnumWindows(proc(each), 0)
+    except OSError as e:
+        log.debug("Couldn't list windows: %s", e)
+    return hits
+
+
+def place_window(rect: tuple[int, int, int, int], skip: frozenset[int] = frozenset(), wait_s: float = 12.0,
+                 title: str = PAGE_TITLE) -> bool:
+    """Move the new briefing window to `rect` once it appears (windows in `skip` were already open
+    before it). Browsers that ignore --window-position, or remember their last spot, end up in the
+    right place anyway. Windows only."""
+    if sys.platform != "win32":
+        return False
+    import time
+
+    user32, _ = _user32()
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        new = briefing_windows(title) - skip
+        if new:
+            x, y, w, h = rect
+            for hwnd in new:
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE: a maximized window ignores the move
+                user32.SetWindowPos(hwnd, None, x, y, w, h, 0x0004 | 0x0010)  # NOZORDER | NOACTIVATE
+            return True
+        time.sleep(0.25)
+    log.info("The briefing window didn't show up to be placed")
+    return False
+
+
+def open_window(url: str, which: str = "second", popen=subprocess.Popen,
+                browser: tuple[str, str] | None | bool = True, placer=place_window, wait: bool = False) -> str:
+    """Show the page. Returns how: the app-window browser's name ("edge", "chrome", ...) or
+    "browser" (a tab in your normal browser). With wait, returns only once the window is placed."""
+    found = find_browser() if browser is True else browser or None
+    if found:
+        name, path = found
         try:
             screen = pick_screen(monitors(), which)
-            popen(window_command(edge, url, screen), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            before = frozenset(briefing_windows()) if screen else frozenset()
+            popen(window_command(path, url, screen), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            return "edge"
+            if screen and wait:  # the command line exits right after, so place it before returning
+                placer(window_rect(screen), before)
+            elif screen:
+                threading.Thread(target=placer, args=(window_rect(screen), before), name="briefing-place",
+                                 daemon=True).start()
+            return name
         except OSError as e:
             log.warning("Couldn't open the briefing window: %s", e)
     webbrowser.open(url)

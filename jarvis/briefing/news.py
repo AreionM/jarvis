@@ -144,6 +144,31 @@ def recent_questions(path: Path, now: datetime, days: int = 7, limit: int = 40) 
     return asked
 
 
+# Ordinary words that one alone can't tie a story to a question ("what's the weather" isn't
+# interest in a weather story). Names and products are what a single shared word should be.
+_COMMON = set("""weather temperature outside rain snow music song songs album artist video videos news update updates
+patch price prices money people world computer phone movie movies show shows window windows screen mouse keyboard
+sound volume friend friends player players review reviews release released launch launches version free sale deal
+deals store online offline internet battery power light lights water house home work office school family thing
+things stuff something anything everything story stories problem problems question answer reminder reminders
+remember minute minutes hour hours morning evening night""".split())
+_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9+'-]*")
+
+
+def _names(text: str) -> set[str]:
+    """Words written like names (capitalised, or with a digit; everyday words are filtered by the
+    caller). Headlines in Title Case capitalise everything, so there only digits and acronyms count."""
+    words = _WORD.findall(text)
+    caps = [w for w in words if w[0].isupper()]
+    if len(words) >= 4 and len(caps) / len(words) > 0.6:
+        return {_stem(w.lower().strip("'-")) for w in words if any(c.isdigit() for c in w) or (w.isupper() and len(w) > 1)}
+    out = set()
+    for w in words:
+        if any(c.isdigit() for c in w) or w[0].isupper():
+            out.add(_stem(w.lower().strip("'-")))
+    return out
+
+
 def because_you_asked(stories: list[dict[str, Any]], asked: list[dict[str, Any]], topics: list[str],
                       limit: int = 3) -> list[dict[str, Any]]:
     """Stories sharing a meaningful word with something you asked about (or a configured topic).
@@ -154,11 +179,14 @@ def because_you_asked(stories: list[dict[str, Any]], asked: list[dict[str, Any]]
     seen: set[str] = set()
     for s in sorted(stories, key=lambda s: s["date"], reverse=True):
         words = keywords(s["title"] + " " + s["summary"])
+        names = _names(s["title"]) | _names(s["summary"])
         for kw, why in reasons:
             hit = kw & words
-            # A topic you set matches on any of its words. From a question, one rare-looking word
-            # (a name, a product) is enough; common words need two.
-            if hit and (why.get("topic") or len(hit) >= 2 or any(len(w) >= 6 or any(c.isdigit() for c in w) for w in hit)):
+            # A topic you set matches on any of its words. From a question, one shared word is
+            # enough only if the story writes it like a name ("Valve", "RX 9070") and it isn't an
+            # everyday word; otherwise two shared words are needed.
+            single = any(w in names and w not in _COMMON and (len(w) >= 4 or any(c.isdigit() for c in w)) for w in hit)
+            if hit and (why.get("topic") or len(hit - _COMMON) >= 2 or single):
                 if s["url"] not in seen:
                     seen.add(s["url"])
                     picks.append({**s, "why": why["text"], "why_ts": why.get("ts", ""), "topic": bool(why.get("topic"))})

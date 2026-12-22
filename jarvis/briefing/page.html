@@ -168,6 +168,10 @@ function empty(text) { return h("div", {class: "empty"}, text); }
 
 const D = new Date(B.date + "T12:00");
 const W = B.weather, R = B.reminders || {}, G = B.games || {}, N = B.news || {}, RC = B.recap || {};
+// Discord: absent or without lists = the link isn't set up; lists present = set up (connected says
+// whether the Discord app was reachable when the briefing was made).
+const DC = B.discord || {}, DC_ON = Array.isArray(DC.asks);
+const dcState = () => !DC_ON ? "DISCORD OFF" : DC.connected ? "DISCORD LINKED" : "DISCORD OFFLINE";
 const weekly = B.kind === "weekly";
 
 // -- header ---------------------------------------------------------------------------------------
@@ -183,7 +187,7 @@ function header() {
   const made = new Date(B.made);
   return h("header", {},
     h("div", {class: "row small"}, span("dim", "jarvis@desk:~$ briefing --" + (weekly ? "weekly" : "today")),
-      span(B.sample ? "au" : "cy", (B.sample ? "SAMPLE DATA · " : "LINK OK · ") + sources + " SOURCES · DISCORD PENDING" + (B.errors && B.errors.length ? " · " + B.errors.length + " OFFLINE" : ""))),
+      span(B.sample ? "au" : "cy", (B.sample ? "SAMPLE DATA · " : "LINK OK · ") + sources + " SOURCES · " + dcState() + (B.errors && B.errors.length ? " · " + B.errors.length + " OFFLINE" : ""))),
     h("div", {class: "row top"}, h("h1", {}, weekly ? "WEEKLY" : "BRIEFING", h("span", {}, " // " + date)), hear),
     h("div", {class: "row meta"},
       span("", D.toLocaleDateString("en", {weekday: "short"}).toUpperCase() + " " + made.toTimeString().slice(0, 5) + (weekly ? " · WEEKLY RECAP" : " · DAILY")),
@@ -235,7 +239,7 @@ function remindersCell() {
     span(r.when === "overdue" ? "ac" : (R.today || []).includes(r) ? "au" : "cy", pad(r.when || "ANY TIME", 9)), " ", span("wh", r.text))));
   if (!list.length) rows.append(empty("Nothing to remind you of. Say “remind me to …”."));
   return cell("02 · Reminders", (R.open || 0) + " OPEN", [rows,
-    h("div", {class: "dim small", style: "margin-top:12px"}, "src: things you told me", h("br"), "calendar: not connected · Discord asks: coming soon")]);
+    h("div", {class: "dim small", style: "margin-top:12px"}, "src: things you told me", h("br"), "calendar: not connected · Discord asks: " + (!DC_ON ? "not linked" : (DC.asks.length ? DC.asks.length + " (Discord tab)" : "none")))]);
 }
 function headlineRows(stories, n) {
   const box = h("div", {class: "lines"});
@@ -291,7 +295,7 @@ function games() {
   const maxMin = Math.max(1, ...recent.map(g => g.total_min || 0));
   for (const g of recent) {
     const last = new Date(g.last_played * 1000);
-    tbl.append(span("wh", g.name.toLowerCase()), span("", hours(g.total_min)), h("span", {}, h("i", {class: "bar", style: "width:" + Math.max(2, 100 * (g.total_min || 0) / maxMin) + "%"})),
+    tbl.append(span("wh", g.name), span("", hours(g.total_min)), h("span", {}, h("i", {class: "bar", style: "width:" + Math.max(2, 100 * (g.total_min || 0) / maxMin) + "%"})),
       span("dim", last.toLocaleDateString("en", {day: "2-digit", month: "short"}).toLowerCase()), span(newsFor[g.app_id] ? "au" : "dim", newsFor[g.app_id] || "—"));
   }
   if (!recent.length) tbl.append(h("div", {class: "empty", style: "grid-column:1/-1"}, B.errors && B.errors.includes("games") ? "Couldn't read Steam." : "No games played in the last 30 days."));
@@ -304,12 +308,12 @@ function games() {
   const sales = h("div", {class: "tbl mono", style: "grid-template-columns:minmax(0,1fr) 60px 90px auto"});
   for (const s of (wl && wl.sales) || []) {
     const ends = s.ends ? "ends " + new Date(s.ends * 1000).toLocaleDateString("en", {weekday: "short", day: "2-digit", month: "short"}).toLowerCase() : "";
-    sales.append(link(s.url, s.name.toLowerCase(), "wh"), span("gr", "−" + s.pct + "%"), span("", s.price), span("dim", ends));
+    sales.append(link(s.url, s.name, "wh"), span("gr", "−" + s.pct + "%"), span("", s.price), span("dim", ends));
   }
   if (!wl) sales.append(h("div", {class: "empty", style: "grid-column:1/-1"}, "Wishlist not readable. Set Steam profile > Privacy > Game details to Public to see sales here."));
   else if (!wl.sales.length) sales.append(h("div", {class: "empty", style: "grid-column:1/-1"}, "Nothing on your wishlist is on sale."));
   p.append(cell("03 · Wishlist on sale", wl ? h("span", {class: "au"}, wl.sales.length + " OF " + wl.count) : "", sales));
-  p.append(h("div", {class: "dim small", style: "margin-top:auto"}, "say “launch " + (recent[0] ? recent[0].name.toLowerCase() : "a game") + "” · “what's downloading” · “how long have I played …”"));
+  p.append(h("div", {class: "dim small", style: "margin-top:auto"}, "say “launch " + (recent[0] ? recent[0].name : "a game") + "” · “what's downloading” · “how long have I played …”"));
   return p;
 }
 
@@ -331,15 +335,53 @@ function newsTab() {
   return p;
 }
 
-// -- DISCORD (comes after briefings) ------------------------------------------------------------------
+// -- DISCORD ----------------------------------------------------------------------------------------
+function hhmm(iso) {
+  if (!iso) return "";
+  const t = new Date(iso);
+  if (isNaN(t)) return "";
+  const hm = B.clock24 ? String(t.getHours()).padStart(2, "0") + ":" + String(t.getMinutes()).padStart(2, "0")
+    : ((t.getHours() % 12) || 12) + ":" + String(t.getMinutes()).padStart(2, "0") + (t.getHours() < 12 ? "am" : "pm");
+  const sameDay = t.toDateString() === new Date(B.made).toDateString();
+  return sameDay ? hm : t.toLocaleDateString("en", {weekday: "short"}).toUpperCase() + " " + hm;
+}
 function discord() {
   const p = h("div", {class: "panel", id: "panel-discord", role: "tabpanel", "aria-labelledby": "tab-discord", hidden: true});
-  p.append(cell("Module offline", h("span", {class: "au"}, "COMING IN THE DISCORD UPDATE"),
-    h("div", {class: "wh", style: "font-size:18px"}, "Discord isn't linked yet. Once it is, this tab shows friends asking to play (they also become reminders), who was in voice while you were away, and your DMs and mentions since you were last here."), "off"));
-  p.append(cell("What it will show", "", h("div", {class: "lines"},
-    h("div", {}, span("cy", pad("INVITES", 11)), "“on tonight?” messages, turned into reminders until you answer"),
-    h("div", {}, span("cy", pad("SQUAD", 11)), "a heads-up when three or more friends join a voice call"),
-    h("div", {}, span("cy", pad("MESSAGES", 11)), "DMs and mentions, read out on request")), "alt"));
+  if (!DC_ON) {
+    p.append(cell("Module offline", h("span", {class: "au"}, "NOT LINKED"),
+      h("div", {class: "wh", style: "font-size:18px"}, "Discord isn't linked. Once it is, this tab shows friends asking to play (they also become reminders), calls your friends were in, and your DMs and mentions since you were last here."), "off"));
+    p.append(cell("Set it up", "", h("div", {class: "lines"},
+      h("div", {}, span("cy", pad("1", 4)), "make a Discord app and add its keys: docs/discord.md"),
+      h("div", {}, span("cy", pad("2", 4)), "with Discord open, run “jarvis discord login”"),
+      h("div", {}, span("cy", pad("3", 4)), "turn the link on ([discord] enabled) and restart Jarvis")), "alt"));
+    return p;
+  }
+  const asks = DC.asks || [], voice = DC.voice || [], mentions = DC.mentions || [];
+  if (!DC.connected) {
+    p.append(cell("Link status", h("span", {class: "au"}, "OFFLINE"),
+      h("div", {class: "wh"}, "The Discord app wasn't reachable when this briefing was made. What Jarvis heard earlier is below."), "off"));
+  }
+  const askRows = h("div", {class: "lines", style: "font-size:17px"});
+  for (const a of asks) askRows.append(h("div", {class: "tbl", style: "grid-template-columns:auto auto minmax(0,1fr)"},
+    span("au", pad(hhmm(a.when), 6)), span("cy", a.who), span("wh", "“" + a.text + "”")));
+  if (!asks.length) askRows.append(empty("Nobody asked to play."));
+  p.append(cell("Asked to play", asks.length ? asks.length + " ASKED" : "", [askRows,
+    h("div", {class: "dim small", style: "margin-top:10px"}, "asks also go on your reminders (Discord settings) until you say they are done")]));
+  const radar = h("div", {class: "lines"});
+  for (const v of voice) {
+    const friends = v.friends || [];
+    radar.append(h("div", {}, span("cy", pad(v.channel || "call", 14)), " ",
+      span("wh", friends.length + " in call"), span("dim", " · " + friends.join(", ")), h("br"),
+      span("dim", hhmm(v.from) + (v.to ? " – " + hhmm(v.to) : " · still going when this was made"))));
+  }
+  if (!voice.length) radar.append(empty("No busy calls while you were away."));
+  p.append(cell("Squad radar", voice.length ? voice.length + (voice.length === 1 ? " CALL" : " CALLS") : "", radar, "alt"));
+  const msgs = h("div", {class: "lines"});
+  for (const m of mentions) msgs.append(h("div", {class: "tbl", style: "grid-template-columns:auto auto minmax(0,1fr)"},
+    span("dim", pad(hhmm(m.when), 6)), span("cy", m.who), span("wh", m.text)));
+  if (!mentions.length) msgs.append(empty("No DMs or mentions."));
+  p.append(cell("DMs and mentions", mentions.length ? mentions.length + " NEW" : "", [msgs,
+    h("div", {class: "dim small", style: "margin-top:10px"}, "say “read my Discord messages” to hear them")]));
   return p;
 }
 

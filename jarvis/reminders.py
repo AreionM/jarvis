@@ -8,6 +8,7 @@ every command), so this file only ever sees "2026-12-22T10:00" or "2026-12-24"."
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from dataclasses import asdict, dataclass
@@ -16,6 +17,8 @@ from pathlib import Path
 
 from .config import PROJECT_ROOT
 from .tools.base import Result, ToolError
+
+log = logging.getLogger(__name__)
 
 MAX_OPEN = 100
 MAX_LEN = 160
@@ -107,28 +110,52 @@ class Reminders:
         self._now = now
         self._lock = threading.Lock()
         self._items: list[Reminder] | None = None
+        self._stamp: tuple[int, int] | None = None  # (mtime_ns, size) of the file we last read or wrote
+        self._unread = False  # the file exists but couldn't be read
 
     # -- storage ---------------------------------------------------------------
 
+    def _file_stamp(self) -> tuple[int, int] | None:
+        try:
+            st = self.path.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
     def _load(self) -> list[Reminder]:
-        if self._items is None:
+        # Another process (`jarvis do`, the CLI) may have changed the file: read it again then.
+        stamp = self._file_stamp()
+        if self._items is None or stamp != self._stamp:
+            if stamp is None:  # no file yet
+                self._items, self._stamp, self._unread = [], None, False
+                return self._items
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 fields = set(Reminder.__dataclass_fields__)
                 self._items = [Reminder(**{k: v for k, v in r.items() if k in fields}) for r in raw
                                if isinstance(r, dict) and r.get("text")]
-            except (OSError, ValueError, TypeError):
-                self._items = []
+                self._stamp, self._unread = stamp, False
+            except (OSError, ValueError, TypeError, AttributeError) as e:
+                # Busy (another process mid-write) or damaged: keep what we had, try again next time,
+                # and don't write over a file we couldn't read.
+                log.warning("Couldn't read %s: %s", self.path, e)
+                self._unread = True
+                if self._items is None:
+                    self._items = []
         return self._items
 
     def _save(self) -> None:
-        items = self._load()
+        # Uses the list the caller just changed; reloading here would drop that change.
+        if self._unread:
+            raise ToolError("I couldn't read your reminders file, so I left it alone.")
+        items = self._items or []
         cutoff = (self._now() - timedelta(days=KEEP_DONE_DAYS)).isoformat(timespec="seconds")
         self._items = [r for r in items if not r.done or r.done >= cutoff]
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps([asdict(r) for r in self._items], ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.path)
+        self._stamp = self._file_stamp()
 
     # -- reading -----------------------------------------------------------------
 
