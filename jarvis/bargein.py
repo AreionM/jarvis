@@ -56,7 +56,9 @@ def ends_with_stop(text: str, spoken: str = "") -> str | None:
         return None
     phrase = m.group(0).strip(" ,")
     core = re.sub(r" (?:please|now|jarvis)$", "", phrase)
-    if re.search(rf"\b{re.escape(core)}\b", _norm(spoken)):
+    spoken_n = _norm(spoken)
+    # Any word of the phrase, or one that starts the same way ("Stopped", "Cancelled"), counts as his own.
+    if any(re.search(rf"\b{re.escape(w[:4])}", spoken_n) for w in core.split() if len(w) > 2):
         return None
     return core
 
@@ -104,6 +106,9 @@ class BargeIn:
         whatever you said after "Jarvis"."""
         self._done.set()
         self._thread.join(timeout=3.0)
+        if self._thread.is_alive():  # stuck in the recognizer: don't act on a late result
+            self.result = BargeResult()
+            return self.result
         if self.result.kind == "wake" and self._extra:
             self.mic.unread(self._extra)
         return self.result
@@ -135,17 +140,21 @@ class BargeIn:
                 speech = sum(flags)
                 if self.use_wake:
                     det = self.wake.detect(frame)
-                    if det is not None and (self._confirm is None or self._confirm(det)):
-                        log.info("Interrupted by %s (%.2f)", det.phrase, det.peak)
-                        self.result = BargeResult("wake", det)
-                        self._cut()
-                        continue
+                    if det is not None:
+                        if self._confirm is None or self._confirm(det):
+                            if self._done.is_set():
+                                break
+                            log.info("Interrupted by %s (%.2f)", det.phrase, det.peak)
+                            self.result = BargeResult("wake", det)
+                            self._cut()
+                            continue
+                        self.wake.start_cooldown()  # as the main loop does after a rejected wake
                 since_check += 1
                 if self.stop_words and since_check >= self.every and speech >= 3:
                     since_check = 0
                     text, secs = self.stt.transcribe(np.concatenate(list(self._window)))
                     found = ends_with_stop(text, self.spoken)
-                    if found:
+                    if found and not self._done.is_set():
                         log.info("Interrupted by %r (heard %r, %.2fs)", found, text, secs)
                         self.result = BargeResult("stop", heard=text)
                         self._cut()

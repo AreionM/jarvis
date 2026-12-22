@@ -135,7 +135,7 @@ class VoiceLoop:
     def stop_talking(self) -> bool:
         """Cut Jarvis off while he speaks (hotkey, tray, tile button; any thread). True if he was speaking.
         When he's silent this does nothing."""
-        speaking = self.state == "speaking"
+        speaking = bool(getattr(self.speaker, "speaking", False))
         if speaking:
             self.speaker.stop()
         return speaking
@@ -354,14 +354,18 @@ class VoiceLoop:
                 with self.busy:
                     self._followup_ok = False
                     self._command(mic, detection)
-                    while self._barge_detection is not None and not self.stop.is_set():
-                        # "Jarvis ..." said over a reply: he stopped, now take the new command.
-                        again, self._barge_detection = self._barge_detection, None
-                        self._followup_ok = False
-                        self._command(mic, again, barged=True)
                     turns = 0
-                    while (self._followup_ok and turns < self.cfg.followup.max_turns and not self.stop.is_set()
-                           and not self.listening_muted):
+                    while not self.stop.is_set():
+                        if self._barge_detection is not None:
+                            # "Jarvis ..." said over a reply (also over a follow-up's): he stopped,
+                            # now take the new command.
+                            again, self._barge_detection = self._barge_detection, None
+                            self._followup_ok = False
+                            self._command(mic, again, barged=True)
+                            continue
+                        if not (self._followup_ok and turns < self.cfg.followup.max_turns
+                                and not self.listening_muted):
+                            break
                         turns += 1
                         self._followup_ok = False
                         mic.clear()  # not our own voice
@@ -764,7 +768,10 @@ class VoiceLoop:
         self.tile_answer = None
         self.on_event("notice", id="confirm", level="confirm", title="Waiting for your answer",
                       text=outcome.reply, sticky=True)
-        mic.clear()
+        if self._barge_detection is not None:
+            self._barge_detection = None  # "Jarvis, yes" over the question: its frames are already queued
+        else:
+            mic.clear()
         self.mixworker.duck()
         rec = self._record(mic, start_timeout_s=5.0, short_wait=False)  # "yes"/"no" are short on purpose
         if self.tile_answer is not None:  # Yes/No clicked on the tile while listening

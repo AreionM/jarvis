@@ -187,3 +187,14 @@ def test_stop_during_synthesis_plays_nothing(tmp_path):
     engine.synthesize = slow
     assert sp.say("Hello") is True
     assert not played and sp.interrupted
+
+
+def test_his_own_word_stems_dont_stop_him():
+    assert ends_with_stop("cancelled", "Cancelled the timer.") is None
+    assert ends_with_stop("stop", "I stopped the music.") is None
+
+
+def test_stop_when_silent_does_nothing(tmp_path):
+    sp, _ = speaker(tmp_path, StreamingEngine("elevenlabs", "v"))
+    sp.stop()
+    assert not sp.speaking and not sp._cancel.is_set()

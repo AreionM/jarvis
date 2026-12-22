@@ -109,12 +109,16 @@ class StreamPlayer:
         self._pending: list[np.ndarray] = []
         self._buffered = 0
         self._stream: Any = None
+        self._aborted = False
+        self._lock = threading.Lock()
 
     @property
     def playing(self) -> bool:
         return self._stream is not None
 
     def write(self, audio: np.ndarray) -> None:
+        if self._aborted:
+            return
         if self._stream is None:
             self._pending.append(audio)
             self._buffered += len(audio)
@@ -123,8 +127,14 @@ class StreamPlayer:
             self._open()
             audio = np.concatenate(self._pending)
             self._pending = []
-        assert self._stream is not None
-        self._stream.write(audio.astype(np.float32).reshape(-1, 1))
+        stream = self._stream
+        if stream is None or self._aborted:
+            return
+        try:
+            stream.write(audio.astype(np.float32).reshape(-1, 1))
+        except Exception:
+            if not self._aborted:  # closed under us by abort(): that's the cut-off, not an error
+                raise
 
     def _open(self) -> None:
         import sounddevice as sd
@@ -134,11 +144,14 @@ class StreamPlayer:
 
     def abort(self) -> None:
         """Stop at once and drop what's queued (a cut-off reply)."""
+        self._aborted = True
         self._pending = []
-        if self._stream is not None:
-            self._stream.abort()
-            self._stream.close()
-            self._stream = None
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            with contextlib.suppress(Exception):
+                stream.abort()
+            with contextlib.suppress(Exception):
+                stream.close()
 
     def close(self) -> None:
         if self._stream is None and self._pending:
@@ -172,6 +185,7 @@ class Speaker:
         self._cancel = threading.Event()  # stop(): cut the reply being spoken
         self._cancelled = False  # the last say() was cut off
         self._current: StreamPlayer | None = None
+        self._speaking = False
         self._factory = factory
         self._engines: dict[tuple[str, str], Engine] = {}
         self._cloud_down_until = 0.0
@@ -184,21 +198,31 @@ class Speaker:
         """Plays and waits, but gives up as soon as stop() is called."""
         import sounddevice as sd
 
-        sd.play(audio, rate)
-        stream = sd.get_stream()
-        while stream.active and not self._cancel.is_set():
-            time.sleep(0.02)
-        if self._cancel.is_set():
-            sd.stop()
+        try:
+            sd.play(audio, rate)
+            try:
+                stream = sd.get_stream()
+            except RuntimeError:  # a very short clip may already be over
+                return
+            while stream.active and not self._cancel.is_set():
+                time.sleep(0.02)
+        finally:
+            sd.stop()  # closes the output so the device is free (a no-op once finished)
 
     def stop(self) -> None:
         """Cut off whatever is being spoken, at once (any thread). Does nothing when silent:
         the flag is cleared at the start of the next say()."""
+        if not self._speaking:
+            return
         self._cancel.set()
         player = self._current
         if player is not None:
             with contextlib.suppress(Exception):
                 player.abort()
+
+    @property
+    def speaking(self) -> bool:
+        return self._speaking
 
     @property
     def interrupted(self) -> bool:
@@ -359,9 +383,11 @@ class Speaker:
             return False
         self._cancel.clear()
         self._cancelled = False
+        self._speaking = True
         try:
             return self._say(text)
         finally:
+            self._speaking = False
             self._cancelled = self._cancel.is_set()
 
     def _say(self, text: str) -> bool:
