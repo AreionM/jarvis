@@ -28,6 +28,8 @@ use tokio::sync::watch;
 const MAIN: &str = "main";
 const CONSOLE: &str = "console";
 const NOTICE: &str = "notice";
+/// The briefing page (tile/PROTOCOL.md, "Briefing window"): a plain web page, no IPC.
+const BRIEFING: &str = "briefing";
 /// How often pause rules and off-screen recovery are checked.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
 /// Notice window size (logical px); the page stacks notices inside it.
@@ -544,8 +546,83 @@ fn on_tile_event(app: &AppHandle, msg: &Value) {
                 show_main(app);
             }
         }
+        Some("open_page") => open_page(app, msg),
         _ => {}
     }
+}
+
+/// Only Jarvis's own page server: `http://127.0.0.1:<port>/...`, nothing else.
+fn local_page_url(raw: &str) -> Option<tauri::Url> {
+    if !raw.starts_with("http://127.0.0.1:") {
+        return None;
+    }
+    let url = tauri::Url::parse(raw).ok()?;
+    (url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port().is_some()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
+/// Show the briefing page in its own window (or reuse it): see tile/PROTOCOL.md, "Briefing window".
+fn open_page(app: &AppHandle, msg: &Value) {
+    let Some(url) = msg
+        .get("url")
+        .and_then(Value::as_str)
+        .and_then(local_page_url)
+    else {
+        return;
+    };
+    let title = msg
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Jarvis briefing")
+        .chars()
+        .take(80)
+        .collect::<String>();
+    let screen = msg
+        .get("screen")
+        .and_then(Value::as_str)
+        .unwrap_or("second");
+    let Some(main) = main_window(app) else { return };
+    let rect = geometry::briefing_rect(&monitors(&main), screen);
+    // The page may only move within the server it came from (its own tabs, ?query, #hash).
+    let origin = format!("http://127.0.0.1:{}/", url.port().unwrap_or(0));
+    if let Some(w) = app.get_webview_window(BRIEFING) {
+        let _ = w.navigate(url);
+        let _ = w.set_title(&title);
+        if let Some(r) = rect {
+            let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
+            let _ = w.set_size(PhysicalSize::new(r.w, r.h));
+        }
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, BRIEFING, WebviewUrl::External(url))
+        .title(&title)
+        .decorations(true)
+        .resizable(true)
+        .visible(false)
+        .on_navigation(move |u| u.as_str().starts_with(&origin))
+        .build();
+    let Ok(w) = built else { return };
+    if let Some(r) = rect {
+        let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
+        let _ = w.set_size(PhysicalSize::new(r.w, r.h));
+    }
+    // The page closes itself on Esc with window.close(); WebView2 only asks, so close the window then.
+    #[cfg(windows)]
+    {
+        if let Ok(h) = w.hwnd() {
+            let hwnd = h.0 as isize;
+            let _ = w.with_webview(move |wv| winplat::close_on_window_close(&wv, hwnd));
+        }
+    }
+    let _ = w.show();
+    let _ = w.set_focus();
 }
 
 // -- pause ----------------------------------------------------------------------

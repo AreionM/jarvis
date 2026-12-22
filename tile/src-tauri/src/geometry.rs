@@ -206,6 +206,31 @@ pub fn banner_rect(edge: Edge, m: &Monitor) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+/// Where the briefing page opens (`tile/PROTOCOL.md`, "Briefing window"). `second`: a non-primary
+/// monitor, a portrait one first, else the largest; with none (or `main`) the primary. Full work-area
+/// height at the monitor's left edge; a landscape monitor gets a page-shaped width.
+pub fn briefing_rect(monitors: &[Monitor], screen: &str) -> Option<Rect> {
+    let portrait = |m: &Monitor| m.work.h > m.work.w;
+    let pick = if screen == "second" {
+        let others = || monitors.iter().enumerate().filter(|(_, m)| !m.primary);
+        others()
+            .filter(|(_, m)| portrait(m))
+            .max_by_key(|(_, m)| m.work.area())
+            .or_else(|| others().max_by_key(|(_, m)| m.work.area()))
+            .map(|(i, _)| i)
+    } else {
+        None
+    };
+    let m = &monitors[pick.or_else(|| primary_index(monitors))?];
+    let w = &m.work;
+    let width = if portrait(m) {
+        w.w
+    } else {
+        w.w.min(px(720.0, m.scale).max((w.h as f64 * 0.5625).round() as u32))
+    };
+    Some(Rect::new(w.x, w.y, width, w.h))
+}
+
 /// The monitor under a point, if any.
 pub fn monitor_at(monitors: &[Monitor], x: i32, y: i32) -> Option<usize> {
     monitors.iter().position(|m| m.bounds.contains(x, y))
@@ -565,6 +590,48 @@ pub mod tests {
             mon("\\\\.\\DISPLAY1", 0, 0, 2560, 1440, 1.0, true),
             mon("\\\\.\\DISPLAY2", 2560, 0, 1920, 1080, 1.25, false),
         ]
+    }
+
+    #[test]
+    fn briefing_prefers_a_portrait_second_screen() {
+        // Aaron's desk: 1080p primary, a portrait screen to its left.
+        let ms = vec![
+            Monitor {
+                name: "1".into(),
+                bounds: Rect::new(0, 0, 1920, 1080),
+                work: Rect::new(0, 0, 1920, 1032),
+                scale: 1.0,
+                primary: true,
+            },
+            Monitor {
+                name: "2".into(),
+                bounds: Rect::new(-1050, -161, 1050, 1680),
+                work: Rect::new(-1050, -161, 1050, 1632),
+                scale: 1.0,
+                primary: false,
+            },
+        ];
+        assert_eq!(
+            briefing_rect(&ms, "second"),
+            Some(Rect::new(-1050, -161, 1050, 1632))
+        );
+        // "main" (or anything else) is the primary: landscape, so page-shaped at its left edge.
+        assert_eq!(briefing_rect(&ms, "main"), Some(Rect::new(0, 0, 720, 1032)));
+    }
+
+    #[test]
+    fn briefing_second_falls_back() {
+        let ms = two();
+        // The other screen is landscape: largest non-primary, width max(720 * 1.25, h * 0.5625).
+        let r = briefing_rect(&ms, "second").unwrap();
+        assert_eq!((r.x, r.y, r.w, r.h), (2560, 0, 900, 1020));
+        // One screen only: the primary.
+        let one = vec![ms[0].clone()];
+        assert_eq!(
+            briefing_rect(&one, "second"),
+            Some(Rect::new(0, 0, 783, 1392))
+        );
+        assert_eq!(briefing_rect(&[], "second"), None);
     }
 
     #[test]
