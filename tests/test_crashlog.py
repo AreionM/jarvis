@@ -50,12 +50,12 @@ def test_report_for_reads_the_rotated_file(tmp_path):
 def test_a_real_native_crash_lands_in_the_log(tmp_path):
     log = tmp_path / "crash.log"
     code = textwrap.dedent(f"""
-        import ctypes, threading
+        import faulthandler, threading
         from pathlib import Path
         from jarvis import crashlog
         assert crashlog.enable(Path({str(log)!r}))
         def poll_browser_media():
-            ctypes.string_at(0)  # read address 0: a native crash, no Python exception
+            faulthandler._read_null()  # read address 0 in C: a native crash, no Python exception
         t = threading.Thread(target=poll_browser_media)
         t.start(); t.join()
     """)
