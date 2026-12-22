@@ -367,7 +367,7 @@ def spoken(issue: dict[str, Any], now: datetime) -> str:
         line = f"You played {_hours(rec['played_min'])} {when}" + (f", mostly {speakable(top)}" if top else "") + "."
         parts.append(line)
     elif rec.get("played_games"):
-        played = ", and ".join(speakable(g) for g in rec["played_games"][:2])
+        played = " and ".join(speakable(g) for g in rec["played_games"][:2])
         parts.append(f"You've played {played} {'this week' if weekly else 'since yesterday'}.")
     if weekly and rec.get("top_songs"):
         s = rec["top_songs"][0]
