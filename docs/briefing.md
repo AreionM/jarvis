@@ -30,7 +30,7 @@ look at chairs" (no time). Claude turns the time into a date and time (it gets t
 time with every command). A reminder with a time is said out loud when it comes due ("Reminder: call
 the bank.") and pops up on the tile; one with only a day, or none, waits on the briefing. "What are
 my reminders", "I called the bank" (done). Kept in `state/reminders.json`; done ones stay 30 days.
-Later: Discord asks ("on tonight?") become reminders too (`source: "discord"`), and a calendar
+Discord asks ("on tonight?") show on the Discord tab and in the spoken version; later a calendar
 (Outlook or Google) can feed the same section.
 
 ## What's in it, and where it comes from
@@ -45,7 +45,7 @@ Later: Discord asks ("on tonight?") become reminders too (`source: "discord"`), 
 | News | RSS feeds in `news_feeds` (PC Gamer, Rock Paper Shotgun, Eurogamer) | Deduplicated, last 2 days (7 weekly) |
 | Because you asked | Your recent questions in `logs/commands.jsonl` and `topics` | Matched on this PC, never sent anywhere |
 | Recap | `state/briefing/stats.json` + logs | Play time per day, top songs, what you asked, false wakes, restarts, GPU/CPU peaks |
-| Discord | — | Placeholder tab until the Discord update; no example data is shown as real |
+| Discord | `discordlink.DiscordLink.briefing_section` (docs/discord.md) | Asked to play, Squad radar (busy calls), DMs and mentions from the last hours. "Not linked" with setup steps while the link is off; "offline" note when the Discord app wasn't reachable |
 
 **Recap data is gathered while Jarvis runs** (`jarvis/briefing/stats.py`, one background thread):
 an hourly snapshot of Steam's lifetime play times (hours per day = today's total minus the day
@@ -81,10 +81,12 @@ treatment (colour band, scan lines, a jitter on hover; none with reduced motion)
 
 Keys: 1-5 tabs, R read aloud, ←/→ past issues, Esc close.
 
-**Window.** Microsoft Edge in app mode (no tabs or address bar), with its own small profile in
-`state/briefing/window/` so it doesn't touch any browser you use, placed on `screen = "second"`
-(a portrait screen is preferred; the main one when there's only one). Without Edge, the default
-browser.
+**Window.** A Chromium browser in app mode (no tabs or address bar): Edge, else Chrome, Brave,
+Vivaldi, Chromium, then Opera GX / Opera (Edge can be uninstalled). It uses its own small profile in
+`state/briefing/window/` so it doesn't touch any browser you use, and goes on `screen = "second"`
+(a portrait screen is preferred; the main one when there's only one). Once the window shows up,
+Jarvis moves it into place itself, for browsers that ignore `--window-position`. With none of
+those installed, the page opens as a tab in the default browser.
 
 **While Jarvis runs** the page comes from a tiny server on 127.0.0.1 (random port, random token
 in every path, Host header checked), so "HEAR IT" makes Jarvis read it out and story links open in
@@ -119,13 +121,11 @@ city = "Leeds"
 6. Next morning: the offer, with and without a game running.
 
 Not yet verified against the live services: Open-Meteo, Steam news, wishlist and store prices (the
-request shapes follow their documentation and are unit tested), Edge window placement on a
+request shapes follow their documentation and are unit tested), app-window placement on a
 portrait screen with display scaling, the microphone-in-use check for Discord calls.
 
 ## Later
 
-- Discord (the next update): friends asking to play become reminders, "three or more friends in
-  voice" alerts, DMs and mentions in the Discord tab.
 - Calendar: Outlook or Google feeding the reminders section.
 - News "because you asked" could use Claude to judge relevance instead of shared words.
 - The tile could get a briefing button (today: say it, or type "brief me" in the console).

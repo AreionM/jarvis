@@ -19,6 +19,8 @@ log = logging.getLogger(__name__)
 
 HEALTHY_AFTER_S = 60.0  # ran this long: the next crash starts the back-off over
 MAX_DELAY_S = 60.0
+CRASHED = 3  # the app's exit code when it stopped on an error
+CLOSED_FROM_OUTSIDE = 1  # Task Manager's End task / taskkill /F (also a plain Python error, now caught)
 RESTART_EXIT = 75  # "please start me again" (a restart asked for, not a crash)
 SUPERVISED_ENV = "JARVIS_SUPERVISED"  # set for the child, so it knows a restart will come back
 
@@ -57,7 +59,12 @@ def supervise(
             continue
         if ran >= HEALTHY_AFTER_S:
             delay = 2.0
-        log.warning("Jarvis stopped unexpectedly (exit %s) after %.0f s. Restarting in %.0f s.", code, ran, delay)
+        if code == CLOSED_FROM_OUTSIDE:
+            # Task Manager's End task (and taskkill /F) exits with 1; a crash exits with CRASHED or a
+            # Windows error code. Logged differently so the weekly recap only counts real crashes.
+            log.warning("Jarvis was closed from outside (exit %s) after %.0f s. Restarting in %.0f s.", code, ran, delay)
+        else:
+            log.warning("Jarvis stopped unexpectedly (exit %s) after %.0f s. Restarting in %.0f s.", code, ran, delay)
         restarts += 1
         if max_restarts is not None and restarts > max_restarts:
             return 1

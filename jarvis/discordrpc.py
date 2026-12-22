@@ -15,7 +15,9 @@ import json
 import logging
 import socket
 import struct
+import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from typing import Any, Protocol
@@ -47,15 +49,33 @@ class PipeTransport:
     def __init__(self, path: str):
         self._f = open(path, "r+b", buffering=0)  # noqa: SIM115 (closed in close())
         self._lock = threading.Lock()
+        self._closed = False
 
     def read(self, n: int) -> bytes:
-        return self._f.read(n)
+        """Waits by polling PeekNamedPipe: a blocking read on this synchronous handle would hold up
+        every write (Windows runs one call at a time per handle), so a request could never be sent."""
+        if sys.platform != "win32":
+            return self._f.read(n)
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        handle = msvcrt.get_osfhandle(self._f.fileno())
+        avail = wintypes.DWORD()
+        while not self._closed:
+            if not ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None):
+                return b""  # the other end is gone
+            if avail.value:
+                return self._f.read(min(n, avail.value))
+            time.sleep(0.02)
+        return b""
 
     def write(self, data: bytes) -> None:
         with self._lock:
             self._f.write(data)
 
     def close(self) -> None:
+        self._closed = True
         try:
             self._f.close()
         except OSError:
@@ -137,10 +157,15 @@ class RpcClient:
         self._reader: threading.Thread | None = None
         self.closed = threading.Event()
         self.ready: dict[str, Any] = {}
+        self._ready: tuple[threading.Event, list[dict[str, Any]]] | None = None
 
     def connect(self, client_id: str, timeout: float = 5.0) -> dict[str, Any]:
         """Handshake; returns the READY data (it names the signed-in Discord user)."""
-        self.t.write(encode(HANDSHAKE, {"v": 1, "client_id": client_id}))
+        try:
+            self.t.write(encode(HANDSHAKE, {"v": 1, "client_id": client_id}))
+        except (OSError, ValueError) as e:
+            self.close()
+            raise RpcError("Discord closed the connection.") from e
         ready = threading.Event()
         box: list[dict[str, Any]] = []
         self._ready = (ready, box)
@@ -150,6 +175,7 @@ class RpcClient:
             self.close()
             raise RpcError("Discord didn't answer the handshake.")
         if not box:
+            self.close()
             raise RpcError("Discord refused the handshake.")
         self.ready = box[0]
         return self.ready
@@ -168,7 +194,11 @@ class RpcClient:
         if evt:
             msg["evt"] = evt
         try:
-            self.t.write(encode(FRAME, msg))
+            try:
+                self.t.write(encode(FRAME, msg))
+            except (OSError, ValueError) as e:
+                self._shutdown("Discord closed the connection.")
+                raise RpcError("Discord disconnected.") from e
             if not done.wait(timeout):
                 raise RpcError(f"Discord didn't answer {cmd}.")
         finally:
@@ -211,6 +241,7 @@ class RpcClient:
         if data.get("cmd") == "DISPATCH":
             evt = str(data.get("evt", ""))
             if evt == "READY":
+                assert self._ready is not None
                 ready, box = self._ready
                 box.append(data.get("data") or {})
                 ready.set()
@@ -235,6 +266,6 @@ class RpcClient:
             waiters = list(self._pending.values())
         for ev, _box in waiters:  # unblock anyone waiting; they see an empty box
             ev.set()
-        if getattr(self, "_ready", None):
+        if self._ready:
             self._ready[0].set()
         self.on_close(why)

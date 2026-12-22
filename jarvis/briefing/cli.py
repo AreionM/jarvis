@@ -21,8 +21,8 @@ def run(cfg: Config, action: str, weekly: bool = False, style: str | None = None
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(render(issue), encoding="utf-8")
         print(f"Sample page (made-up data): {out}")
-        how = open_window(out.resolve().as_uri(), cfg.briefing.screen)
-        print(f"Opened in {'its own window' if how == 'edge' else 'your browser'}.")
+        how = open_window(out.resolve().as_uri(), cfg.briefing.screen, wait=True)
+        print(f"Opened in {'your browser' if how == 'browser' else f'its own window ({how})'}.")
         return 0
     service = BriefingService(cfg, Toolbox(cfg), serve=False)
     kind = "weekly" if weekly else None
@@ -34,7 +34,7 @@ def run(cfg: Config, action: str, weekly: bool = False, style: str | None = None
         print(f"\nSaved in {ISSUES_DIR}")
         return 0
     if action == "open":
-        service.open_page(service.current(kind=kind))
+        service.open_page(service.current(kind=kind), wait=True)
         return 0
     if action == "say":
         from ..speech import Speaker

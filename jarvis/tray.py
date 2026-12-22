@@ -6,7 +6,7 @@ import logging
 import threading
 
 from .config import Config
-from .supervisor import RESTART_EXIT, supervised
+from .supervisor import CRASHED, RESTART_EXIT, supervised
 from .tile import TileLink
 from .voiceloop import VoiceLoop
 
@@ -117,5 +117,5 @@ def run_tray(cfg: Config) -> int:
     threading.Thread(target=worker, name="voice-loop", daemon=True).start()
     icon.run()
     if crashed.is_set():
-        return 1
+        return CRASHED
     return RESTART_EXIT if restart_asked.is_set() else 0

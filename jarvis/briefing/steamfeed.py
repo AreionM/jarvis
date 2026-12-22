@@ -39,9 +39,32 @@ def steam_id(steam_dir: Path) -> str | None:
     return (recent or ids or [None])[0]
 
 
+ASSET_BASE = "https://shared.cloudflare.steamstatic.com/store_item_assets/"
+
+
 def header_art(app_id: int | str) -> str:
-    """The game's banner from Steam's store CDN (the page shows stripes if it doesn't load)."""
+    """The game's banner at Steam's old fixed address. Newer games only have it at a hashed path
+    (store_art); the page shows stripes if it doesn't load."""
     return CDN_HEADER.format(app=int(app_id))
+
+
+def store_art(app_ids: list[int], client: httpx.Client) -> dict[int, str]:
+    """Each game's banner as the store lists it: {app_id: https url}. One request for up to 50 games;
+    games the store doesn't answer for are left out."""
+    out: dict[int, str] = {}
+    if not app_ids:
+        return out
+    query = {"ids": [{"appid": int(a)} for a in app_ids[:50]], "context": {"language": "english"},
+             "data_request": {"include_assets": True}}
+    r = client.get(ITEMS_URL, params={"input_json": json.dumps(query)})
+    r.raise_for_status()
+    for item in (r.json().get("response") or {}).get("store_items") or []:
+        assets = item.get("assets") or {}
+        fmt, name = str(assets.get("asset_url_format") or ""), str(assets.get("header") or "")
+        if not fmt or not name or "${FILENAME}" not in fmt or "://" in fmt or ".." in fmt:
+            continue
+        out[int(item.get("appid") or 0)] = ASSET_BASE + fmt.replace("${FILENAME}", name)
+    return out
 
 
 _TAG = re.compile(r"<[^>]+>|\[/?[a-z0-9*]+(?:=[^\]]*)?\]", re.IGNORECASE)
@@ -136,8 +159,13 @@ def section(steam, client: httpx.Client, now: datetime, news_days: int, country:
         log.info("No Steam play times: %s", e)
         playtime = {}
     games = recent_games(steam.games(refresh=True), playtime, now)
+    try:
+        art = store_art([int(g["app_id"]) for g in games], client)
+    except (httpx.HTTPError, ValueError, TypeError) as e:
+        log.info("Steam store art failed: %s", e)
+        art = {}
     for g in games:
-        g["art"] = header_art(g["app_id"])
+        g["art"] = art.get(int(g["app_id"])) or header_art(g["app_id"])
     since = now.timestamp() - news_days * 86400
     news: list[dict[str, Any]] = []
     for g in games[:6]:

@@ -629,3 +629,139 @@ def test_a_slow_source_is_cut_off(tmp_path, monkeypatch):
                                                                      "games": lambda t: None}, log_dir=tmp_path), now=NOW)
     gate.set()
     assert issue["errors"] == ["news"]
+
+
+# -- fixes after the first PC check -------------------------------------------------------------------
+
+def test_app_window_browser_without_edge(tmp_path):
+    from jarvis.briefing.page import find_browser
+
+    local = tmp_path / "local"
+    (local / "Programs" / "Opera GX").mkdir(parents=True)
+    (local / "Programs" / "Opera GX" / "opera.exe").write_text("")
+    env = {"LOCALAPPDATA": str(local), "ProgramFiles": str(tmp_path / "pf")}
+    assert find_browser(env, which=lambda exe: None) == ("opera gx", str(local / "Programs" / "Opera GX" / "opera.exe"))
+    chrome = tmp_path / "pf" / "Google" / "Chrome" / "Application"
+    chrome.mkdir(parents=True)
+    (chrome / "chrome.exe").write_text("")
+    assert find_browser(env, which=lambda exe: None)[0] == "chrome"  # Chrome's app mode beats Opera's
+    assert find_browser({}, which=lambda exe: None) is None
+
+
+def test_open_window_places_the_window(monkeypatch):
+    from jarvis.briefing import page
+
+    monkeypatch.setattr(page, "monitors", lambda: [{"x": 0, "y": 0, "w": 2560, "h": 1400, "primary": True},
+                                                   {"x": -1080, "y": -300, "w": 1080, "h": 1880, "primary": False}])
+    launched, placed = [], []
+    how = page.open_window("http://127.0.0.1:1/t/", "second", popen=lambda cmd, **kw: launched.append(cmd),
+                           browser=("opera gx", "opera.exe"), placer=lambda rect, skip: placed.append(rect),
+                           wait=True)
+    assert how == "opera gx" and launched[0][0] == "opera.exe" and placed == [(-1080, -300, 1080, 1880)]
+    opened = []
+    monkeypatch.setattr(page.webbrowser, "open", opened.append)
+    assert page.open_window("http://x/", browser=None) == "browser" and opened == ["http://x/"]
+
+
+def test_reminders_made_by_another_process_are_seen(tmp_path):
+    path = tmp_path / "reminders.json"
+    voice = Reminders(path, now=lambda: NOW)
+    assert voice.coming_due() == []
+    cli = Reminders(path, now=lambda: NOW - timedelta(hours=1))
+    cli.add("stretch", "2026-12-22T08:10", source="typed")
+    due = voice.coming_due()
+    assert [r.text for r in due] == ["stretch"]
+    voice.mark_said([due[0].id])
+    assert Reminders(path, now=lambda: NOW).coming_due() == []  # the change reached the file
+
+
+def test_one_everyday_word_is_not_enough():
+    asked = [{"text": "what's the weather like", "ts": ""}, {"text": "when does valve ship the deck", "ts": ""}]
+    stories = [
+        {"title": "Man puts his Mac on the roof to check the weather", "summary": "It works.",
+         "url": "https://a.example/1", "date": 2, "source": "x"},
+        {"title": "Valve confirms more stock next month", "summary": "", "url": "https://a.example/2", "date": 1,
+         "source": "x"},
+    ]
+    picks = news.because_you_asked(stories, asked, topics=[])
+    assert [p["url"] for p in picks] == ["https://a.example/2"]
+
+
+def test_spoken_skips_profanity_and_cuts_titles_cleanly():
+    from jarvis.briefing.build import _clean_title, greeting, profane, spoken
+
+    long = "Ten things we learned after playing the new expansion for two years straight without a single break at all"
+    cut = _clean_title(long)
+    assert len(cut) <= 90 and long.startswith(cut) and long[len(cut)] == " "
+    assert _clean_title("Big patch: what changed in the economy, the maps and the weapons after two years of feedback") == (
+        "Big patch: what changed in the economy, the maps and the weapons after two years")
+    assert profane("This shit is wild") and not profane("Scunthorpe United win")
+    issue = {"kind": "daily", "news": {"asked": [{"title": "What the fuck happened", "url": "u"}]}, "recap": {}}
+    assert "fuck" not in spoken(issue, NOW).lower()
+    assert greeting(NOW.replace(hour=2, minute=40)) == "Good evening."
+    assert greeting(NOW.replace(hour=6)) == "Good morning."
+
+
+def test_shouted_names_are_evened_out():
+    assert speakable("PUKEY GODDESS SHOT TRICK") == "Pukey Goddess Shot Trick"
+    assert speakable("XCOM 2") == "XCOM 2" and speakable("DOOM Eternal") == "DOOM Eternal"
+    assert speakable("HELLDIVERS™ 2") == "Helldivers 2"
+
+
+def test_store_art_for_newer_games():
+    def handler(req: httpx.Request) -> httpx.Response:
+        q = json.loads(req.url.params["input_json"])
+        assert q["data_request"] == {"include_assets": True}
+        return httpx.Response(200, json={"response": {"store_items": [
+            {"appid": 4150720, "assets": {"asset_url_format": "steam/apps/4150720/abc123/${FILENAME}?t=1", "header": "header.jpg"}},
+            {"appid": 9, "assets": {"asset_url_format": "https://evil.example/${FILENAME}", "header": "x.jpg"}},
+        ]}})
+
+    art = steamfeed.store_art([4150720, 9], httpx.Client(transport=httpx.MockTransport(handler)))
+    assert art == {4150720: "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/4150720/abc123/header.jpg?t=1"}
+
+
+def test_crash_and_outside_kill_are_told_apart(tmp_path, caplog):
+    from jarvis import supervisor
+
+    codes = [1, supervisor.CRASHED, 0]
+    with caplog.at_level("WARNING"):
+        supervisor.supervise(["x"], start=lambda cmd: codes.pop(0), sleep=lambda s: None)
+    lines = [r.getMessage() for r in caplog.records]
+    assert "closed from outside" in lines[0] and "stopped unexpectedly" in lines[1]
+
+
+def test_reminder_changes_survive_a_write_from_elsewhere(tmp_path):
+    path = tmp_path / "reminders.json"
+    a = Reminders(path, now=lambda: NOW)
+    a.add("one")
+    b = Reminders(path, now=lambda: NOW)
+    b.add("two")
+    a.add("three")  # a reloads first (sees "two"), then saves its own change on top
+    assert sorted(r.text for r in Reminders(path, now=lambda: NOW).open()) == ["one", "three", "two"]
+
+
+def test_an_unreadable_reminders_file_is_left_alone(tmp_path):
+    path = tmp_path / "reminders.json"
+    r = Reminders(path, now=lambda: NOW)
+    r.add("keep me")
+    path.write_text("{broken", encoding="utf-8")
+    with pytest.raises(ToolError):
+        r.add("another")
+    assert path.read_text(encoding="utf-8") == "{broken"
+
+
+def test_profanity_list():
+    from jarvis.briefing.build import profane
+
+    assert profane("A total clusterfuck") and profane("Horseshit patch") and profane("PISSED off")
+    assert not profane("Shitake soup") and not profane("Scunthorpe") and not profane("Dickens novel")
+
+
+def test_discord_tab_data_is_escaped_and_states_are_told_apart():
+    issue = sample_issue(NOW, Path("unused"), "daily", "redline")
+    issue["discord"] = {"connected": True, "voice": [], "mentions": [],
+                        "asks": [{"who": "</script><b>x", "text": "on tonight?", "when": "2026-12-22T07:00", "channel": "1"}]}
+    html = render(issue)
+    assert "</script><b>" not in html and "DC_ON = Array.isArray(DC.asks)" in html
+    assert "DISCORD PENDING" not in html and "coming soon" not in html
