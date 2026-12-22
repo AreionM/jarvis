@@ -586,11 +586,10 @@ fn local_page_url(raw: &str) -> Option<tauri::Url> {
 
 /// Show the briefing page in its own window (or reuse it): see tile/PROTOCOL.md, "Briefing window".
 fn open_page(app: &AppHandle, msg: &Value) {
-    let Some(url) = msg
-        .get("url")
-        .and_then(Value::as_str)
-        .and_then(local_page_url)
-    else {
+    let raw = msg.get("url").and_then(Value::as_str).unwrap_or("");
+    let Some(url) = local_page_url(raw) else {
+        // Jarvis gets no answer to open_page, so say why here.
+        eprintln!("tile: open_page refused: not a http://127.0.0.1:<port>/ address");
         return;
     };
     let title = msg
@@ -604,7 +603,10 @@ fn open_page(app: &AppHandle, msg: &Value) {
         .get("screen")
         .and_then(Value::as_str)
         .unwrap_or("second");
-    let Some(main) = main_window(app) else { return };
+    let Some(main) = main_window(app) else {
+        eprintln!("tile: open_page: no main window yet");
+        return;
+    };
     let rect = geometry::briefing_rect(&monitors(&main), screen);
     // The page may only move within the server it came from (its own tabs, ?query, #hash). Jarvis
     // may restart on another port, so the allowed origin follows the newest page.
@@ -625,9 +627,20 @@ fn open_page(app: &AppHandle, msg: &Value) {
         .decorations(true)
         .resizable(true)
         .visible(false)
-        .on_navigation(|u| u.as_str().starts_with(lock(&BRIEFING_ORIGIN).as_str()))
+        // Every navigation and redirect: Jarvis's page server only, on the newest page's port.
+        .on_navigation(|u| {
+            local_page_url(u.as_str()).is_some()
+                && u.as_str().starts_with(lock(&BRIEFING_ORIGIN).as_str())
+        })
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build();
-    let Ok(w) = built else { return };
+    let w = match built {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("tile: couldn't open the briefing window: {e}");
+            return;
+        }
+    };
     if let Some(r) = rect {
         place_framed(&w, r);
     }
@@ -1346,4 +1359,28 @@ pub fn run() {
             handle.state::<Shell>().save();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_page_url;
+
+    #[test]
+    fn page_urls_are_jarvis_only() {
+        assert!(local_page_url("http://127.0.0.1:49152/tok/").is_some());
+        assert!(local_page_url("http://127.0.0.1:49152/tok/?tab=news#top").is_some());
+        for bad in [
+            "http://127.0.0.1:1@evil.example/",
+            "http://user:pw@127.0.0.1:49152/",
+            "http://127.0.0.1/",
+            "https://127.0.0.1:49152/",
+            "http://127.0.0.10:49152/",
+            "http://localhost:49152/",
+            "file:///C:/x.html",
+            "javascript:alert(1)",
+            "",
+        ] {
+            assert!(local_page_url(bad).is_none(), "{bad}");
+        }
+    }
 }
