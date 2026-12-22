@@ -200,12 +200,13 @@ def _run(coro):
 
 def browser_volume_sessions():
     """The Windows mixer entries of running browsers, on every active output device (a browser can play
-    to a device that isn't the default one, such as a Voicemeeter input)."""
+    to a device that isn't the default one, such as a Voicemeeter input). Sessions that are playing
+    win; idle ones (left on a device the browser no longer uses) only count when none is playing."""
     import comtypes
     from pycaw.pycaw import AudioUtilities, IAudioSessionControl2, IAudioSessionManager2
     from pycaw.utils import AudioSession
 
-    found = []
+    active, idle = [], []
     devices = AudioUtilities.GetDeviceEnumerator().EnumAudioEndpoints(0, 1)  # eRender, DEVICE_STATE_ACTIVE
     for i in range(devices.GetCount()):
         try:
@@ -218,12 +219,15 @@ def browser_volume_sessions():
         for j in range(count):
             try:
                 s = AudioSession(sessions.GetSession(j).QueryInterface(IAudioSessionControl2))
+                state = s.State  # 0 inactive, 1 active, 2 expired
+                if state == 2:
+                    continue
                 p = s.Process
                 if p is not None and is_browser(p.name()):
-                    found.append(s)
+                    (active if state == 1 else idle).append(s)
             except Exception as e:  # a process that ended, or one we may not look at
                 log.debug("Mixer session: %s", e)
-    return found
+    return active or idle
 
 
 VOLUME_CACHE_S = 5.0  # the mixer is asked at most this often for the card's volume
@@ -298,10 +302,15 @@ class BrowserMedia:
         now = self._clock()
         if not fresh and self._volume_cache is not None and now - self._volume_cache[0] < VOLUME_CACHE_S:
             return self._volume_cache[1]
+        vols = []
         try:
-            vols = [s.SimpleAudioVolume.GetMasterVolume() for s in self._volume_sessions()]
+            for s in self._volume_sessions():
+                try:
+                    vols.append(s.SimpleAudioVolume.GetMasterVolume())
+                except Exception as e:  # one session gone shouldn't hide the others
+                    log.debug("Browser session volume: %s", e)
         except Exception:
-            vols = None
+            vols = []
         if self._live:
             comthread.collect_here()  # the mixer objects are garbage now: free them on this thread
         got = round(max(vols) * 100) if vols else None
@@ -324,8 +333,15 @@ class BrowserMedia:
             raise ToolError("I can't reach the browser's volume.") from e
         if not sessions:
             raise ToolError("The browser isn't making sound, so I can't set its volume yet.")
+        failed = 0
         for s in sessions:
-            s.SimpleAudioVolume.SetMasterVolume(percent / 100, None)
+            try:
+                s.SimpleAudioVolume.SetMasterVolume(percent / 100, None)
+            except Exception as e:
+                failed += 1
+                log.debug("Browser session volume: %s", e)
+        if failed == len(sessions):
+            raise ToolError("I can't reach the browser's volume.")
         if self._live:
             del sessions, s
             comthread.collect_here()
