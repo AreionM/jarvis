@@ -416,8 +416,11 @@ planned. Every change that touches the tile updates the canvas and this section.
   Discord voice channel you're not in shows one quiet notice, "Discord call", that names who is
   there, friends first. One friend is enough by default; as more join, the same notice updates (at
   most every 30 s) instead of stacking new ones. Never spoken. In Settings > Discord, "Servers to
-  watch" and "My Discord friends" are tick lists filled when the page opens (the servers you're in;
-  the people Jarvis has seen), with a plain list as fallback. "Most channels to watch" (advanced,
+  watch" and "My Discord friends" are filled when the page opens (the servers you're in; the people
+  Jarvis has seen), with a plain list as fallback. Up to 6 choices show as tick chips; more become a
+  drop-down (PR 85): a field naming the first two picks ("Sam, Kai and 3 more"), and a panel with a
+  search box and a scrolling list of square ticks (filled red when picked, cyan outline on keyboard
+  focus). It stays open while you tick; Esc or a click outside closes it. "Most channels to watch" (advanced,
   0 = no limit) is new, and the watch settings apply at once, without a restart.
 
 ## Build plan after Aaron picks a look

@@ -174,8 +174,15 @@ describe('settings page', () => {
     await tick(); await tick();
     expect(sent.at(-1)).toEqual(['discord.friends', ['Freya', 'Kyle']]);
     expect(btn.textContent).toBe('Freya, Kyle');
+    // In the page (where clicks reach document), ticking keeps the drop-down open for the next tick.
+    document.body.append(v.el);
+    row.querySelector<HTMLButtonElement>('.msopt[data-v="Kyle"]')!.click();
+    await tick(); await tick();
+    expect(panel.hidden).toBe(false);
+    expect(sent.at(-1)).toEqual(['discord.friends', ['Freya']]);
     document.body.click();
     expect(panel.hidden).toBe(true);
+    v.el.remove();
     delete item.item_choices;
   });
 
