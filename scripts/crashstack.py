@@ -27,7 +27,7 @@ def version(mod):
 def main(path):
     md = MinidumpFile.parse(path)
     reader = md.get_reader()
-    mods = sorted(((m.baseaddress, m.endaddress, ntpath.basename(m.name), m) for m in md.modules.modules))
+    mods = sorted((m.baseaddress, m.endaddress, ntpath.basename(m.name), m) for m in md.modules.modules)
 
     def where(addr):
         for lo, hi, name, _ in mods:
