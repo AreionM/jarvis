@@ -231,6 +231,28 @@ pub fn briefing_rect(monitors: &[Monitor], screen: &str) -> Option<Rect> {
     Some(Rect::new(w.x, w.y, width, w.h))
 }
 
+/// `r` without the part a tile window `t` covers: the largest piece of `r` left above, below,
+/// left or right of `t`. If `t` doesn't touch `r`, or no piece keeps at least half of `r`, `r`
+/// comes back as it was (better to be covered a little than squeezed).
+pub fn avoid(r: Rect, t: Option<Rect>) -> Rect {
+    let Some(t) = t else { return r };
+    if r.intersection(&t).is_none() {
+        return r;
+    }
+    let span = |a: i32, b: i32| (b - a).max(0) as u32;
+    let pieces = [
+        Rect::new(r.x, r.y, r.w, span(r.y, t.y)),
+        Rect::new(r.x, t.bottom(), r.w, span(t.bottom(), r.bottom())),
+        Rect::new(r.x, r.y, span(r.x, t.x), r.h),
+        Rect::new(t.right(), r.y, span(t.right(), r.right()), r.h),
+    ];
+    pieces
+        .into_iter()
+        .filter(|p| p.area() * 2 >= r.area())
+        .max_by_key(Rect::area)
+        .unwrap_or(r)
+}
+
 /// The monitor under a point, if any.
 pub fn monitor_at(monitors: &[Monitor], x: i32, y: i32) -> Option<usize> {
     monitors.iter().position(|m| m.bounds.contains(x, y))
@@ -929,5 +951,27 @@ pub mod tests {
         assert_eq!(size_limits(&tiny).1 .0, 468);
         assert_eq!(clamp_size(5000.0, 5000.0, &tiny), (468, 400 - 48 - 32));
         assert_eq!(clamp_size(1.0, 1.0, &tiny), (140, 32));
+    }
+
+    #[test]
+    fn briefing_avoids_the_docked_tile() {
+        let page = Rect::new(-1050, -161, 1050, 1632);
+        // Banner along the top of the portrait screen.
+        let banner = Rect::new(-1050, -161, 1050, 96);
+        assert_eq!(avoid(page, Some(banner)), Rect::new(-1050, -65, 1050, 1536));
+        // Banner along the bottom.
+        let bottom = Rect::new(-1050, 1375, 1050, 96);
+        assert_eq!(
+            avoid(page, Some(bottom)),
+            Rect::new(-1050, -161, 1050, 1536)
+        );
+        // Slim side strip on the left.
+        let side = Rect::new(-1050, 275, 132, 760);
+        assert_eq!(avoid(page, Some(side)), Rect::new(-918, -161, 918, 1632));
+        // Tile elsewhere, or none: unchanged.
+        assert_eq!(avoid(page, Some(Rect::new(0, 0, 400, 200))), page);
+        assert_eq!(avoid(page, None), page);
+        // A big tile in the middle: no piece keeps half, so the page stays whole.
+        assert_eq!(avoid(page, Some(Rect::new(-900, 300, 750, 700))), page);
     }
 }
