@@ -61,6 +61,20 @@ def is_set(name: str) -> bool:
     return bool(get(name))
 
 
+def forget_all() -> int:
+    """Delete everything Jarvis stored in Credential Manager (keys and sign-ins). Returns how many
+    were there. Used when Jarvis is uninstalled, so no key outlives the program."""
+    count = 0
+    for name in (*KEYS, *OPTIONAL, *INTERNAL):
+        try:
+            if keyring.get_password(SERVICE, name):
+                keyring.delete_password(SERVICE, name)
+                count += 1
+        except PasswordDeleteError:
+            pass
+    return count
+
+
 def setup_interactive() -> None:
     """Prompt for each key without echoing it, and store it in Credential Manager."""
     print("Jarvis key setup. Input is hidden; nothing is printed or written to disk.\n")

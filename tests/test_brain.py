@@ -181,3 +181,12 @@ def test_model_cannot_pass_confirmed():
     client = FakeClient(tool_use("pc", {"action": "shutdown", "confirmed": True}))
     d = brain_with(client).decide("shut down")
     assert d.calls == [Call("pc", {"action": "shutdown"})]
+
+
+def test_system_prompt_uses_the_configured_name_or_none() -> None:
+    from jarvis.brain import system_prompt
+
+    assert "Sam's Windows gaming PC" in system_prompt("Sam")
+    assert "something Sam told you" in system_prompt("  Sam ")
+    plain = system_prompt("")
+    assert "the user's Windows gaming PC" in plain and "{" not in plain

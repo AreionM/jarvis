@@ -219,7 +219,7 @@ class DiscordLink:
         state = setup_state(self._get)
         if not state.ready:
             self.last_error = "Not set up: " + ", ".join(state.missing)
-            self.stop.wait(300)  # nothing to do until Aaron sets it up; check rarely
+            self.stop.wait(300)  # nothing to do until the link is set up; check rarely
             return
         client_id, secret = self._get("discord_client_id") or "", self._get("discord_client_secret") or ""
         transport = self._connect()  # first: with Discord closed we must not spend the sign-in token

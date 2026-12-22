@@ -163,7 +163,7 @@ DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sun
 # Each section belongs to one group: a page in the app's settings (the list on the left).
 # The order here is the order of the pages; the tile adds its own "Tile" page after General.
 SECTION_GROUP: dict[str, str] = {
-    "Startup": "General", "For testing": "General",
+    "You": "General", "Startup": "General", "For testing": "General",
     "Wake word": "Wake word", "Wake check": "Wake word", "Only my voice": "Wake word",
     "Microphone": "Listening", "When you talk": "Listening", "Follow-ups": "Listening",
     "Speech recognition": "Speech recognition", "Whisper": "Speech recognition",
@@ -180,6 +180,9 @@ GROUPS: tuple[str, ...] = tuple(dict.fromkeys(SECTION_GROUP.values()))
 
 SCHEMA: tuple[Item, ...] = (
     # --- General
+    _i("user.name", "You", "What Jarvis calls you",
+       "Your first name or a nickname. Jarvis uses it when it talks about you. Leave it empty "
+       "for no name.", "text", optional=True, words="name nickname me owner"),
     _i("startup.logon", "Startup", "Start Jarvis when I sign in",
        "Starts Jarvis automatically when you sign in to Windows.", "bool", restart=False,
        path=None, words="logon boot autostart windows login launch"),

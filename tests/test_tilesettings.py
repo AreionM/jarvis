@@ -17,6 +17,7 @@ GAMES = ["HELLDIVERS™ 2", "Counter-Strike 2", "Hades II"]
 
 # A good new value for every key, used for the round-trip test.
 SAMPLES: dict[str, object] = {
+    "user.name": "Sam",
     "wake.threshold": 0.4, "wake.bare_jarvis": False, "wake.bare_threshold": 0.7,
     "wake.verifier": True, "wake.verifier_threshold": 0.3, "wake.peak_frames": 3,
     "wake.cooldown_s": 2.5, "wake.chime": False, "wake.check": False,

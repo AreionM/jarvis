@@ -1,0 +1,91 @@
+# Builds the Jarvis installer (docs/packaging.md), then installs, upgrades and uninstalls it on a
+# clean Windows runner. Runs when the packaging changes, or by hand (Actions > Package > Run).
+# It never publishes a release: the installer is kept as a build artifact for 14 days.
+name: Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label for the installer (e.g. 1.0.0)"
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "jarvis/cleanup.py"
+      - "jarvis/creds.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/package.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # git describe for the version label
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tile/src-tauri
+
+      - name: Build the tile
+        working-directory: tile
+        run: |
+          npm ci
+          npm --prefix ui ci
+          npx tauri build --no-bundle
+
+      - name: Version label
+        id: ver
+        run: |
+          $v = "${{ github.event.inputs.version }}"
+          if (-not $v) { $v = "0.0.0-" + (git rev-parse --short HEAD) }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Stage the bundle and run the privacy check
+        run: |
+          $uvExe = (Get-Command uv).Source
+          uv run --no-project python packaging/build_bundle.py --out dist/Jarvis `
+            --tile tile/src-tauri/target/release/jarvis-tile.exe --uv $uvExe --version "${{ steps.ver.outputs.version }}"
+
+      - name: Compile the installer (Inno Setup)
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp "/DBundleDir=$PWD\dist\Jarvis" "/DAppVersion=${{ steps.ver.outputs.version }}" "/O$PWD\dist" packaging\jarvis.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist\*.exe | Format-Table Name, Length
+
+      - name: Install, upgrade and uninstall on this runner
+        run: |
+          $setup = (Get-ChildItem dist\Jarvis-Setup-*.exe).FullName
+          ./packaging/ci_check_install.ps1 -Setup $setup
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-Setup-${{ steps.ver.outputs.version }}
+          path: dist/Jarvis-Setup-*.exe
+          retention-days: 14

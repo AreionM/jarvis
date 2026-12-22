@@ -26,6 +26,13 @@ from .tools.base import ToolError
 log = logging.getLogger(__name__)
 
 TILE_EXE = PROJECT_ROOT / "tile" / "src-tauri" / "target" / "release" / "jarvis-tile.exe"
+# Where the installer puts the ready-built tile (docs/packaging.md).
+BUNDLED_TILE_EXE = PROJECT_ROOT / "tile" / "jarvis-tile.exe"
+
+
+def default_tile_exe() -> Path:
+    """The tile built in this folder if there is one, else the one the installer put here."""
+    return TILE_EXE if TILE_EXE.exists() or not BUNDLED_TILE_EXE.exists() else BUNDLED_TILE_EXE
 MEDIA_ACTIONS = {"play", "pause", "next", "previous"}
 NOW_PLAYING_S = (5.0, 15.0)  # poll while playing, while paused
 READOUT_S = 2.0
@@ -433,7 +440,7 @@ class TileLink:
             f.write(line + "\n")
 
     def launch(self) -> bool:
-        exe = Path(self.cfg.tile.exe) if self.cfg.tile.exe else TILE_EXE
+        exe = Path(self.cfg.tile.exe) if self.cfg.tile.exe else default_tile_exe()
         if not exe.exists():
             log.info("No tile program at %s (build it in tile/ with npm run tauri build)", exe)
             return False

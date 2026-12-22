@@ -22,3 +22,8 @@ voice-samples/
 
 # Backup of config.toml made by the desktop app before each change
 config.toml.bak
+
+# Installer build output and private words for its privacy check
+dist/
+packaging/privacy-terms.local.txt
+packaging/Output/

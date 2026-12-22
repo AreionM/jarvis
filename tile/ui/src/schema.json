@@ -14,6 +14,23 @@
  ],
  "schema": [
   {
+   "key": "user.name",
+   "group": "General",
+   "section": "You",
+   "label": "What Jarvis calls you",
+   "help": "Your first name or a nickname. Jarvis uses it when it talks about you. Leave it empty for no name.",
+   "type": "text",
+   "restart": true,
+   "optional": true,
+   "keywords": [
+    "name",
+    "nickname",
+    "me",
+    "owner"
+   ],
+   "default": ""
+  },
+  {
    "key": "startup.logon",
    "group": "General",
    "section": "Startup",

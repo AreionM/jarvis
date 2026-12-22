@@ -148,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("eval-router", help="check that 20 test phrases pick the right tool")
     p.add_argument("--offline", action="store_true", help="fast-path phrases only, no Claude calls")
     sub.add_parser("keys", help="store API keys in Windows Credential Manager")
+    p = sub.add_parser("cleanup", help="before uninstalling: put back lowered audio, remove start at logon")
+    p.add_argument("--forget-keys", action="store_true", help="also delete every stored key and sign-in")
     p = sub.add_parser("bench", help="speed and memory against budgets (results in logs/bench.jsonl)")
     p.add_argument("--quick", action="store_true", help="skip Whisper")
     p.add_argument("--log", action="store_true", help="instead, summarise timings of real commands")
@@ -211,10 +213,15 @@ def main(argv: list[str] | None = None) -> int:
 
         return briefing_cli(load_config(args.config), args.action, args.weekly, args.style)
 
-    if args.command == "keys":
-        from .creds import setup_interactive
+    if args.command == "cleanup":
+        from . import cleanup
 
-        setup_interactive()
+        return cleanup.run(args.config, forget_keys=args.forget_keys)
+
+    if args.command == "keys":
+        from . import creds
+
+        creds.setup_interactive()
         return 0
 
     if args.command == "selftest":

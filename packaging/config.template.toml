@@ -1,0 +1,109 @@
+# Jarvis settings. Most of these are easier to change in the app: right-click the tile >
+# Settings. No secrets in here: keys live in Windows Credential Manager.
+#
+# This file is what a new install starts with (packaging/config.template.toml). The setup
+# screen fills in your microphone, apps and voice the first time Jarvis runs.
+
+[user]
+# What Jarvis calls you. Empty = no name.
+name = ""
+
+[audio]
+# Part of your microphone's name, as Windows shows it. Empty = the Windows default microphone.
+input_device = ""
+
+[wake]
+model = "hey_jarvis"
+# 0-1. Raise it if Jarvis wakes by itself; lower it if it misses you.
+threshold = 0.35
+# Also wake on plain "Jarvis" (no "hey").
+bare_jarvis = true
+bare_threshold = 0.6
+# After a wake, the speech model checks the last moment really sounded like "Jarvis".
+# Stops whistles and noises from waking it. Turn it off if Jarvis misses you too often.
+check = true
+
+[record]
+# Give up if you don't start talking within this many seconds of the wake word.
+start_timeout_s = 7.0
+# Stop recording after this much silence once you've started talking.
+# If Jarvis cuts you off mid-sentence, raise it (0.6-0.7).
+end_silence_s = 0.5
+
+[stt]
+# "parakeet" (fast, downloaded during install) or "whisper" (slower, downloads on first use).
+engine = "parakeet"
+model = "small.en"
+compute_type = "int8"
+# Processor threads for speech recognition. 4 leaves room for games on most PCs.
+cpu_threads = 4
+beam_size = 1
+vocabulary = ["Jarvis", "Spotify", "Steam", "Discord"]
+add_game_names = true
+max_game_names = 30
+
+[replies]
+# smart = chime for routine actions, speech only when there's news.
+# quiet = chimes only. talkative = speak every reply.
+mode = "smart"
+thinking_tick = true
+# Who speaks: "piper" (free, on this PC, no account) or "kokoro" (free, on this PC, a
+# bigger download), or "elevenlabs" / "cartesia" (online, need your own API key).
+engine = "piper"
+fallback = "piper"
+voice = "en_GB-alan-medium"
+volume = 0.8
+speed = 1.1
+
+[hotkeys]
+mute_listening = "<ctrl>+<alt>+m"   # stop/start hearing the wake word
+push_to_talk = "<ctrl>+<alt>+j"     # press, then say a command (no "hey Jarvis")
+toggle_tile = "<ctrl>+<alt>+t"      # show or hide the desktop tile
+
+[discord]
+# Mutes your mic in Voicemeeter while you give Jarvis a command, so friends in a call
+# don't hear it. Needs Voicemeeter; the setup screen turns it on if it finds Voicemeeter.
+mute_mic_while_listening = false
+# The deeper Discord link needs your own Discord app first (see the Discord settings page).
+enabled = false
+
+[ducking]
+# Lower the PC audio while you talk to Jarvis and while it answers. Needs Voicemeeter.
+enabled = false
+targets = ["pc_audio"]
+db = 12
+reply_db = 6
+
+[voicemeeter]
+# Only used if you have Voicemeeter Banana. Strips are inputs, buses are outputs.
+mic = "Strip[0]"          # your microphone
+pc_audio = "Strip[3]"     # Voicemeeter Input: Windows audio
+music = "Strip[4]"        # Voicemeeter AUX Input
+speakers = "Bus[0]"       # A1
+headphones = "Bus[1]"     # A2
+
+[spotify]
+redirect_uri = "http://127.0.0.1:8888/callback"
+# What "turn the music down" changes: "spotify" (Spotify's own volume) or "mixer".
+music_volume = "spotify"
+
+[spotify.playlists]
+# Your own playlists are found by name. Add one here only to give it a nickname, or for
+# Spotify's own playlists (like Discover Weekly): name = "share link or ID".
+
+[apps]
+# Name you say = the program to run. Only apps listed here can be opened or closed by voice.
+# The setup screen adds the ones it finds; add more in Settings > Apps and games.
+"task manager" = "taskmgr.exe"
+calculator = { open = "calc.exe", process = "CalculatorApp.exe" }
+
+[games.aliases]
+# Nickname = installed Steam game name, e.g. "cs" = "Counter-Strike 2".
+
+[steam]
+# Leave empty to find Steam automatically.
+
+[tile]
+enabled = true
+exe = ""
+log = false
