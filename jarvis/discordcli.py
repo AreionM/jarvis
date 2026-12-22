@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 
 from .config import Config
@@ -12,6 +13,9 @@ from .tools.base import ToolError
 
 def run(cfg: Config, action: str) -> int:
     d = cfg.discord
+    for stream in (sys.stdout, sys.stderr):  # channel names can hold any character; the console is often cp1252
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if action == "login":
         print("Open the Discord app first. A box will appear in it asking to allow Jarvis: press Authorize.")
         try:

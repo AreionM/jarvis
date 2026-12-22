@@ -466,3 +466,19 @@ def test_reading_messages_aloud_stays_out_of_the_log_and_claudes_context(tmp_pat
     h.log(o)
     text = (tmp_path / "c.jsonl").read_text()
     assert "read my discord messages" in text and "secret plan" not in text
+
+
+def test_watching_takes_turns_between_servers():
+    big = [{"id": f"a{i}", "name": f"a{i}", "type": 2} for i in range(12)]
+    small = [{"id": "b0", "name": "b0", "type": 2}, {"id": "b1", "name": "b1", "type": 2}]
+
+    fake = FakeDiscord({"GET_GUILDS": {"guilds": [{"id": "g1", "name": "Big"}, {"id": "g2", "name": "Small"}]}})
+    answers = {"g1": big, "g2": small}
+
+    lk, _ = link(DiscordConfig(enabled=True, watch_servers=["Big", "Small"]), fake=fake)
+    rpc = RpcClient(fake.sock, on_event=lk._on_event)
+    rpc.connect("cid")
+    real = rpc.request
+    rpc.request = lambda cmd, args=None, **kw: ({"channels": answers[args["guild_id"]]} if cmd == "GET_CHANNELS" else real(cmd, args, **kw))
+    watched = lk._resolve_watched(rpc)
+    assert len(watched) == 10 and "b0" in watched and "b1" in watched
