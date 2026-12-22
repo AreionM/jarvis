@@ -61,6 +61,11 @@ class Outcome:
     must_speak: bool = False
 
 
+def _private(o: Any) -> bool:
+    """Reading out Discord messages: what friends wrote stays out of the log and of Claude's context."""
+    return any(c.name == "discord" and c.args.get("action") == "messages" for c, _ in o.results)
+
+
 class CommandHandler:
     def __init__(
         self,
@@ -126,7 +131,7 @@ class CommandHandler:
         start = time.perf_counter()
         outcome = self._handle(text.strip(), claude_only)
         outcome.seconds = time.perf_counter() - start
-        if outcome.route == "claude" and outcome.reply and outcome.ok:
+        if outcome.route == "claude" and outcome.reply and outcome.ok and not _private(outcome):
             now = time.monotonic()
             self._recent = [r for r in self._recent if now - r[0] < 300][-4:] + [(now, text.strip(), outcome.reply)]
         return outcome
@@ -236,8 +241,9 @@ class CommandHandler:
             text=o.text,
             route=o.route,
             outcome="ok" if o.ok else "failed",
-            tools=[{"tool": c.name, "args": c.args, "ok": r.ok, "result": r.message} for c, r in o.results],
-            reply=o.reply,
+            tools=[{"tool": c.name, "args": c.args, "ok": r.ok, "result": "(private)" if _private(o) else r.message}
+                   for c, r in o.results],
+            reply="(private)" if _private(o) else o.reply,
             handle_s=round(o.seconds, 3),
             **({"usage": o.usage} if o.usage else {}),
             **({} if "timings" in extra else {"timings": o.timings} if o.timings else {}),

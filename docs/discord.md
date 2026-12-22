@@ -43,6 +43,10 @@ Code: `jarvis/discordrpc.py` (the connection), `jarvis/discordlink.py` (what it 
 - Only one app can control your voice settings at a time.
 - Message text comes only from the notifications Discord shows you (for example a DM or a mention);
   Jarvis cannot read old messages or history, and it keeps what it sees only in memory for 24 hours.
+  What you act on can reach git-ignored files on this PC: a "wanna game tonight?" reminder is saved
+  in `state/reminders.json`, and asks and messages appear in the day's briefing issue. Reading
+  messages aloud is kept out of `logs/commands.jsonl` and out of Claude's memory of recent exchanges.
+- Joining a call while already in one is refused by Discord; Jarvis says so rather than forcing a move.
 
 ## Things to confirm on the real thing
 
