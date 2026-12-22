@@ -309,9 +309,9 @@ testing.
 
 ## Changes since v1.3 (kept in step with the mockup canvas)
 
-The mockup canvas has a page "v1.4 and next" with seven boards: the music card that follows Spotify
+The mockup canvas has a page "v1.4 and next" with eight boards: the music card that follows Spotify
 or the browser, side docking, v1.4 on the tile, follow-up listening, v1.6 briefings on the tile, the
-console settings revamp, and Discord call alerts. Each item there is tagged built, in review or
+console settings revamp, Discord call alerts, and the briefing button. Each item there is tagged built, in review or
 planned. Every change that touches the tile updates the canvas and this section.
 
 - **Side docking (built, PR 48; made slim in PR 62).** Layouts `side_left` and `side_right`. After
@@ -428,6 +428,14 @@ planned. Every change that touches the tile updates the canvas and this section.
   0 = no limit) is new, and the watch settings apply at once, without a restart. "Nicknames for
   people" (PR 88) is a name -> value list: what you call someone, and their Discord name (Jarvis
   shows names, not ids, and stores the id); "call that person Metal Wolf" fills it by voice.
+- **Briefing button (built).** The full tile's header has a page icon between the pin and the
+  console button: [pin] [briefing] [console] [-]. A click opens today's briefing page in its own
+  window without reading it out (tile request `open_briefing`). While today's briefing is ready but
+  not yet opened or heard, the button turns cyan with a small cyan square in its top-right corner
+  (event `briefing` {ready, seen}, replayed to a new tile); with no event the button stays plain.
+  If the page can't open, the button flashes red for 4 s and its tooltip gives the reason. Only on
+  the full tile: the smaller sizes keep "open my briefing" by voice. On a narrow full tile the
+  header tightens, and under 380 px the GPU readout gives way so the buttons stay whole.
 
 ## Build plan after Aaron picks a look
 

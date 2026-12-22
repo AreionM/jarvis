@@ -10,6 +10,8 @@ export const typed = (text: string) => request('typed_command', { text });
 export const teachAlias = (heard: string, meant: string) => request('teach_alias', { heard, meant });
 export const pickSource = (source: 'auto' | 'spotify' | 'youtube') => request('music_source', { source }).catch(() => undefined);
 export const setLayout = (layout: Layout) => command('set_layout', { layout });
+/** Open today's briefing page without reading it out. Answers what went wrong when it can't. */
+export const openBriefing = () => request<{ ok?: boolean; message?: string }>('open_briefing');
 export const openConsole = (tab?: string) => command('open_console', tab ? { tab } : {});
 // ---- sizes: the forms in order, and the one-step moves between them ----
 export const FORM_LADDER: Layout[] = ['mini_pill', 'pill', 'compact', 'full'];

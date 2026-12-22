@@ -32,6 +32,7 @@ export function setHidden(el: HTMLElement, hidden: boolean): void {
 const ICONS: Record<string, string> = {
   pin: '<path d="M12 17v5M5 17h14l-2-4V4H7v9z"/>',
   console: '<path d="M4 5h16v14H4zM8 10l3 2-3 2M13 15h3"/>',
+  brief: '<path d="M4 5h13v14H6a2 2 0 01-2-2zM17 9h3v8a2 2 0 01-2 2M7 9h7M7 13h7M7 16h4"/>',
   minus: '<path d="M5 12h14"/>',
   expand: '<path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/>',
   up: '<path d="M6 15l6-6 6 6"/>',

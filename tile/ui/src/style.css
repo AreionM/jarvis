@@ -52,6 +52,12 @@ input, select, textarea { font: inherit; }
 .btn:hover:not(:disabled) { background: rgba(247, 80, 73, 0.18); }
 .btn.on { border-color: var(--red); background: rgba(247, 80, 73, 0.4); color: var(--pale); }
 .btn.solid { border-color: var(--red); background: rgba(247, 80, 73, 0.4); color: var(--pale); }
+/* briefing button: a cyan square in the corner while today's briefing is new; red while it couldn't open */
+.btn.brief { position: relative; }
+.btn.brief .bdot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; background: var(--cyan); box-shadow: 0 0 6px rgba(94, 246, 255, 0.7); display: none; }
+.btn.brief.fresh .bdot { display: block; }
+.btn.brief.fresh { color: var(--cyan); border-color: rgba(94, 246, 255, 0.55); }
+.btn.brief.fail { color: var(--err); border-color: var(--err); }
 .kicker { font-size: 12px; color: var(--dim); }
 
 /* header readout */
@@ -460,3 +466,6 @@ body.notice-page { background: transparent; }
 .msopt::before { content: ''; position: absolute; left: 8px; top: 10px; width: 12px; height: 12px; border: 1px solid rgba(247, 80, 73, 0.7); }
 .msopt[aria-selected='true']::before { background: var(--red); }
 .msnone { padding: 6px 8px; color: var(--dim); font-size: 14px; }
+/* a narrow full tile: tighter header, then the GPU readout gives way so the buttons stay whole */
+@media (max-width: 440px) { .layout-full .hdr { gap: 10px; } }
+@media (max-width: 380px) { .layout-full .hdr > :nth-child(3) { display: none; } }

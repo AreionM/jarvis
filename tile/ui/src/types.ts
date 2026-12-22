@@ -66,6 +66,8 @@ export type BusEvent =
   | (Base & { kind: 'readout'; cpu_pct: number | null; gpu_c: number | null })
   | (Base & { kind: 'level'; bands: number[] })
   | (Base & { kind: 'settings'; values: Record<string, unknown>; pending_restart?: string[] })
+  /** Today's briefing: built (`ready`) and opened or heard (`seen`). Drives the dot on the tile's briefing button. */
+  | (Base & { kind: 'briefing'; ready: boolean; seen: boolean })
   /** Meant for the shell (show, hide, toggle, layout); `step` (dir -1 or 1) is done by the tile page. */
   | (Base & { kind: 'tile'; action: string; layout?: Layout; dir?: number });
 

@@ -103,3 +103,14 @@ describe('events the page does not show', () => {
     }
   });
 });
+
+describe('briefing', () => {
+  it('is unknown until Jarvis says, then follows the event', () => {
+    expect(initialState().briefing).toBeNull();
+    const s = reduce(up(), bus(ev({ kind: 'briefing', ready: true, seen: false })));
+    expect(s.briefing).toEqual({ ready: true, seen: false });
+    const same = reduce(s, bus(ev({ kind: 'briefing', ready: true, seen: false })));
+    expect(same).toBe(s);
+    expect(reduce(s, bus(ev({ kind: 'briefing', ready: true, seen: true }))).briefing).toEqual({ ready: true, seen: true });
+  });
+});
