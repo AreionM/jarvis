@@ -466,6 +466,10 @@ class TileLink:
         args = entry.get("args")
         if entry.get("name") == "set_setting" and isinstance(args, dict):
             entry["args"] = {"key": args.get("key")}  # values can be long
+        if entry.get("tool") == "discord" and "result" in entry:  # what friends wrote stays out of every log
+            entry["result"] = "(private)"
+        if entry.get("kind") == "notice" and str(entry.get("id", "")).startswith("discord-ask"):
+            entry["text"] = "(private)"
         if entry.get("kind") == "tile" and entry.get("action") == "open_page":
             entry["url"] = "(page address left out: it holds the page's token)"
         line = json.dumps({"ts": commandlog.now(), "dir": direction, **entry}, ensure_ascii=False)
