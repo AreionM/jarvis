@@ -310,6 +310,21 @@ def test_list_input_devices_fails_soft(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ts.list_input_devices() == []
 
 
+def test_microphone_list_shows_each_mic_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from jarvis import audio
+    from jarvis.audio import InputDevice
+
+    devs = [InputDevice(0, "Microphone (USB Audio Devic", "MME", 44100.0),
+            InputDevice(1, "Microphone (USB Audio Device)", "Windows DirectSound", 44100.0),
+            InputDevice(2, "Microphone (USB Audio Device)", "Windows WASAPI", 48000.0),
+            InputDevice(3, "Headset (Wireless)", "Windows WASAPI", 48000.0),
+            InputDevice(4, "Microphone (USB Audio Device)", "Windows WDM-KS", 48000.0)]
+    monkeypatch.setattr(audio, "list_input_devices", lambda: devs)
+    assert ts.list_input_devices() == ["Microphone (USB Audio Device)", "Headset (Wireless)"]
+    monkeypatch.setattr(audio, "list_input_devices", lambda: devs[:2])  # no WASAPI: all, once each
+    assert ts.list_input_devices() == ["Microphone (USB Audio Devic", "Microphone (USB Audio Device)"]
+
+
 # --- teach_alias
 
 def test_teach_alias_game(cfg: Path) -> None:
