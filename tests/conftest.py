@@ -23,7 +23,7 @@ def no_real_browser_media(monkeypatch):
 
     real_init = browsermedia.BrowserMedia.__init__
 
-    def init(self, label="YouTube", sessions=None, volume_sessions=None):
-        real_init(self, label, sessions or (lambda: []), volume_sessions or (lambda: []))
+    def init(self, label="YouTube", sessions=None, volume_sessions=None, **kw):
+        real_init(self, label, sessions or (lambda: []), volume_sessions or (lambda: []), **kw)
 
     monkeypatch.setattr(browsermedia.BrowserMedia, "__init__", init)

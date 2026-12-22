@@ -323,6 +323,9 @@ def main(argv: list[str] | None = None) -> int:
                 print("Jarvis is already running.")
                 return 1
             return supervise(child_command(args.config))
+        from . import crashlog
+
+        crashlog.enable()  # a native crash leaves every thread's Python stack in logs/crash.log
         try:
             from .tray import run_tray
 
@@ -368,6 +371,9 @@ def main(argv: list[str] | None = None) -> int:
             if held is None:
                 print("Jarvis is already running (the tray app?). Quit it first, or both would answer.")
                 return 1
+            from . import crashlog
+
+            crashlog.enable()
             run_listen_loop(cfg)
     except KeyboardInterrupt:
         print("\nStopped.")

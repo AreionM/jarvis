@@ -12,9 +12,12 @@ import asyncio
 import logging
 import re
 import sys
+import time
 from collections.abc import Callable
 from typing import Any
 
+from .. import comthread
+from ..comthread import ComThread
 from .base import ToolError
 
 log = logging.getLogger(__name__)
@@ -207,13 +210,23 @@ def browser_volume_sessions():
     return found
 
 
+VOLUME_CACHE_S = 5.0  # the mixer is asked at most this often for the card's volume
+
+
 class BrowserMedia:
+    """Everything here that touches Windows (media controls, the mixer) runs on the shared COM
+    thread (`jarvis/comthread.py`), so no COM object is ever made or freed on another thread."""
+
     def __init__(self, label: str = "YouTube", sessions: Callable[[], list[dict[str, Any]]] | None = None,
-                 volume_sessions: Callable[[], list[Any]] = browser_volume_sessions):
+                 volume_sessions: Callable[[], list[Any]] = browser_volume_sessions,
+                 com: ComThread | None = None, clock: Callable[[], float] = time.monotonic):
         self.label = label
         self._live = sessions is None
         self._sessions = sessions or (lambda: _run(_sessions())[1])
         self._volume_sessions = volume_sessions
+        self._com = com or comthread.shared()
+        self._clock = clock
+        self._volume_cache: tuple[float, int | None] | None = None
 
     def available(self) -> bool:
         return sys.platform == "win32"
@@ -223,43 +236,72 @@ class BrowserMedia:
         if not self.available():
             return None
         try:
-            s = pick_session(self._sessions())
+            return self._com.run(self._snapshot)
         except Exception as e:
             log.debug("Browser media: %s", e)
             return None
+
+    def _snapshot(self) -> dict[str, Any] | None:
+        s = pick_session(self._sessions())
         if s is None:
             return None
-        out = card(s, self.label)
-        out["volume_pct"] = self.volume()
+        out = card(s, self.label)  # plain values only: the session object stays on this thread
+        del s
+        out["volume_pct"] = self._volume()
         return out
 
     def control(self, action: str) -> None:
         if action not in ("play", "pause", "next", "previous"):
             raise ToolError(f"Unknown media action {action!r}.")
         try:
-            if self._live:  # fetch and use the session in one event loop
-                if not _run(_control(action)):
-                    raise ToolError("Nothing is playing in your browser.")
-                return
-            s = pick_session(self._sessions())
-            if s is None:
-                raise ToolError("Nothing is playing in your browser.")
-            _run(_await(_op(s["session"], action)))
+            self._com.run(lambda: self._control(action), collect=True)
         except ToolError:
             raise
         except Exception as e:
             log.warning("Browser media control failed: %s", e)
             raise ToolError("I couldn't control the browser's media.") from e
 
-    def volume(self) -> int | None:
+    def _control(self, action: str) -> None:
+        if self._live:  # fetch and use the session in one event loop
+            if not _run(_control(action)):
+                raise ToolError("Nothing is playing in your browser.")
+            return
+        s = pick_session(self._sessions())
+        if s is None:
+            raise ToolError("Nothing is playing in your browser.")
+        _run(_await(_op(s["session"], action)))
+
+    def volume(self, fresh: bool = False) -> int | None:
+        """The browser's mixer volume in percent. `fresh`: ask the mixer even if the last answer is recent."""
+        try:
+            return self._com.run(lambda: self._volume(fresh))
+        except Exception:
+            return None
+
+    def _volume(self, fresh: bool = False) -> int | None:
+        now = self._clock()
+        if not fresh and self._volume_cache is not None and now - self._volume_cache[0] < VOLUME_CACHE_S:
+            return self._volume_cache[1]
         try:
             vols = [s.SimpleAudioVolume.GetMasterVolume() for s in self._volume_sessions()]
         except Exception:
-            return None
-        return round(max(vols) * 100) if vols else None
+            vols = None
+        if self._live:
+            comthread.collect_here()  # the mixer objects are garbage now: free them on this thread
+        got = round(max(vols) * 100) if vols else None
+        self._volume_cache = (now, got)
+        return got
 
     def set_volume(self, percent: int) -> int:
         percent = max(0, min(100, int(percent)))
+        try:
+            return self._com.run(lambda: self._set_volume(percent))
+        except ToolError:
+            raise
+        except Exception as e:
+            raise ToolError("I can't reach the browser's volume.") from e
+
+    def _set_volume(self, percent: int) -> int:
         try:
             sessions = self._volume_sessions()
         except Exception as e:
@@ -268,6 +310,10 @@ class BrowserMedia:
             raise ToolError("The browser isn't making sound, so I can't set its volume yet.")
         for s in sessions:
             s.SimpleAudioVolume.SetMasterVolume(percent / 100, None)
+        if self._live:
+            del sessions, s
+            comthread.collect_here()
+        self._volume_cache = (self._clock(), percent)
         return percent
 
 

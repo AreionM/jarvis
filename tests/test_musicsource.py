@@ -137,7 +137,7 @@ def test_toolbox_media_and_volume_follow_the_shown_source():
 
     keys = []
     sp, br = Spot(), Browser()
-    br.volume = lambda: 50
+    br.volume = lambda fresh=False: 50
     cfg = load_config(DEFAULT_CONFIG_PATH)
     box = Toolbox(cfg, media=Media(send=keys.append), browser=br, music=MusicSources(sp, br))
     br.song = song("Y", True, label="YOUTUBE")

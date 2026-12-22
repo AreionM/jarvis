@@ -37,6 +37,8 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **Discord link (v1.7, built in the cloud 2026-12-22, never run on a real Discord):** `jarvis/discordrpc.py` (Discord's local IPC pipe), `jarvis/discordlink.py` (messages kept in memory only, "wanna game tonight?" asks become reminders and a briefing line, call alert for watched voice channels, `discord` tool: mute/deafen/leave/join/who/messages/friend volume), `jarvis discord login|status|watch`, setup steps and open questions in `docs/discord.md`. Off by default (`[discord] enabled`). Aaron must register a Discord app and authorize it first.
 
+**Crash of 2026-12-21 (heap corruption, 0xC0000374):** traced to the browser card's mixer calls (pycaw/comtypes) being freed on the mic thread; all COM work now runs on one thread and native crashes leave a report in `jarvis.log`. Details in `docs/crashes.md`.
+
 **Settings revamp (2026-12-22, built in the cloud, not yet checked on the PC):** the console's Settings tab has a search bar (Ctrl+F), pages on the left (General, Tile, Wake word, Listening, Speech recognition, Voice, Hotkeys, Music, Apps and games, Audio mixer, Discord, Briefing), "Show advanced", a "Changed" filter, Reset with Undo, and a restart bar with "Restart Jarvis" (exit code 75, `supervisor.RESTART_EXIT`; also in the tray menu). The schema in `jarvis/tilesettings.py` gained `group`, `words` (search words), choice `labels` and defaults read from `jarvis/config.py`, plus follow-ups, browser music, temperature source, wake check and the Discord link settings. Contract: `tile/PROTOCOL.md` section 3. After changing the schema run `uv run jarvis settings schema > tile/ui/src/schema.json` (in Windows PowerShell 5 use `| Out-File -Encoding utf8` instead of `>`).
 
 Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to start if another is running (lock on `state/jarvis.lock`, `jarvis/instance.py`); quit the tray app before `jarvis listen`.
@@ -114,6 +116,8 @@ mic (Fifine, 16 kHz, 80 ms frames)
 | `jarvis/wake_train.py`, `jarvis/wake_tools.py` | numpy head training; `jarvis wake bench | train` |
 | `jarvis/clips.py`, `jarvis/replay.py` | `jarvis clips record|ambient|list`, `jarvis replay`: your own clips in `clips/` (git-ignored), replayed through the real pipeline |
 | `docs/wake-word.md` | Wake-word design, measurements and tuning |
+| `jarvis/comthread.py` | The one thread that makes, uses and frees Windows COM objects (browser media controls, pycaw mixer); see `docs/crashes.md` |
+| `jarvis/crashlog.py` | faulthandler to `logs/crash.log`; the watchdog copies a crashed process's report into `jarvis.log`. `scripts/crashstack.py` reads a crash dump without a debugger |
 | `jarvis/timing.py` | `Stopwatch`: per-stage seconds (`record`, `stt`, `brain`, `tools`, `after_speech`, `reply`, `total`) logged as `timings` in `commands.jsonl` |
 | `jarvis/bench.py` | `jarvis bench`: wake/VAD per frame, idle CPU, RAM, startup, Whisper, routing against `BUDGETS`; history in `logs/bench.jsonl`. `--log` summarises real command timings |
 | `jarvis/selftest.py` | `jarvis selftest [--online] [--json] [--no-mic]`: PASS/WARN/FAIL for mic, models, keys, Spotify, Steam, Voicemeeter, apps, start at logon, one copy |

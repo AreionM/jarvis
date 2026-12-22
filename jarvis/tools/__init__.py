@@ -296,7 +296,7 @@ class Toolbox:
         """Volume for the browser when it is the shown source (its own session in the Windows mixer)."""
         if not self.browser_shown():
             return None
-        now = self.browser.volume()
+        now = self.browser.volume(fresh=True)  # a relative step needs today's level, not a cached one
         if now is None:  # the tab is silent, so it has no mixer entry yet: leave the volume to Spotify
             return None
         percent = self.browser.set_volume(now + round(amount) if mode == "change" else round(amount))
