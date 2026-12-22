@@ -75,6 +75,12 @@ These are the unknowns. `jarvis discord watch` shows most of them (`voice_events
 | --- | --- |
 | "leave the call", "leave Discord" | Leaves your voice call |
 | "who's in the call" | Names the people in your call, or in the watched calls |
+| "are any of my friends in a call" | Friends only: "Yes, Freya is in Book with two others." A short no if none; says so if your friends list is empty |
+| "who is she with" | Right after that: names the others in that call |
+| "is anyone in a call" | Everyone in the watched calls |
+| "who's in VC in Afterlife" | Only that server (a channel name works too) |
+
+Names and channel names are read and shown cleaned: "† Freya †" becomes "Freya" and fancy lettering becomes plain text.
 | "read my Discord messages" | The last three popped-up messages |
 | "mute / unmute me on Discord", "deafen myself" | Discord's own mute and deafen (not the Voicemeeter mic) |
 | "join Squad" | Joins a watched voice channel by name |

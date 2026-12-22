@@ -447,3 +447,14 @@ body.notice-page { background: transparent; }
 .fu-tag { color: var(--cyan); font-weight: 700; letter-spacing: 0.08em; }
 .row.followup { padding-left: 16px; }
 .row.followup .said { color: var(--cyan); }
+
+.msel { position: relative; width: 100%; max-width: 460px; }
+.msbtn { text-align: left; cursor: pointer; padding-right: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background-image: linear-gradient(45deg, transparent 50%, var(--red) 50%), linear-gradient(135deg, var(--red) 50%, transparent 50%); background-position: calc(100% - 16px) 14px, calc(100% - 11px) 14px; background-size: 5px 5px; background-repeat: no-repeat; }
+.mspanel { position: absolute; z-index: 20; left: 0; right: 0; top: 36px; display: flex; flex-direction: column; gap: 4px; padding: 6px; background: #120a0e; border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.mspanel[hidden] { display: none; }
+.mslist { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; }
+.msopt { text-align: left; min-height: 32px; padding: 0 8px 0 28px; position: relative; color: var(--ink); font-size: 15px; font-weight: 600; }
+.msopt:hover { background: rgba(247, 80, 73, 0.2); }
+.msopt::before { content: ''; position: absolute; left: 8px; top: 10px; width: 12px; height: 12px; border: 1px solid rgba(247, 80, 73, 0.7); }
+.msopt[aria-selected='true']::before { background: var(--red); }
+.msnone { padding: 6px 8px; color: var(--dim); font-size: 14px; }

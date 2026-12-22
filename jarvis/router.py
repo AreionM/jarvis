@@ -291,9 +291,26 @@ def _discord_leave(m):
     return Call("discord", {"action": "leave"})
 
 
+@rule(r"(?:are|is) (?:any|some|one) of my (?:discord )?friends (?:in|on) (?:a |the |any )?(?:discord )?(?:call|chat|voice chat|vc|voice channel|voice)s?",
+      r"(?:are|is) (?:my )?(?:discord )?friends (?:in|on) (?:a |the |any )?(?:discord )?(?:call|chat|voice chat|vc|voice channel|voice)s?",
+      r"(?:who of my friends|which friends) (?:is|are) (?:in|on) (?:a |the )?(?:call|vc|voice chat)")
+def _discord_friends(m):
+    return Call("discord", {"action": "friends_in_call"})
+
+
 @rule(r"(?:who(?:'s| is)|who else is) (?:in|on) (?:the |this |my )?(?:discord |voice )?(?:call|chat|voice chat|vc|voice channel|discord)")
 def _discord_who(m):
     return Call("discord", {"action": "who"})
+
+
+@rule(r"(?:is |are )?(?:any ?one|any ?body|someone|somebody) (?:in|on) (?:a |the |any )?(?:discord )?(?:call|chat|voice chat|vc|voice channel|voice)s?")
+def _discord_anyone(m):
+    return Call("discord", {"action": "who", "name": "anyone"})
+
+
+@rule(r"who(?:'s| is) (?:in|on) (?:the )?(?:vc|voice chat|voice|calls?|voice channels?) (?:in|on|at) (?:the )?(.+?)(?: server)?")
+def _discord_who_server(m):
+    return Call("discord", {"action": "who", "name": m.group(1)})
 
 
 @rule(r"(?:read|check) (?:me )?(?:my |the )?(?:new )?discord (?:messages|notifications)", r"any (?:new )?discord messages")

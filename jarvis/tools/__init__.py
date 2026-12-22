@@ -643,7 +643,10 @@ class Toolbox:
                     "name": "discord",
                     "description": "The Discord app on this PC. mute / unmute / deafen / undeafen: the user's own "
                     "microphone and headset in Discord (not the Voicemeeter mic); leave: leave the voice call; "
-                    "join: join a watched voice channel by name; who: who is in the call (or the watched calls); "
+                    "join: join a watched voice channel by name; friends_in_call: 'are my friends in a call?' (only friends are named, "
+                    "the others counted; answer in your own words only if asked more); who: EVERYONE in calls (name empty = my call "
+                    "or all, 'anyone' = all calls, or a server or channel name such as Afterlife); with: who a named person "
+                    "is in a call with (a follow-up such as 'who is she with?'); "
                     "messages: read out the latest Discord messages; friend_volume: set one person's volume in "
                     "percent (0 to 200, 100 is normal) by name. friend_add: add a person seen in a call, "
                     "or everyone in a named call, to the Discord friends list the call alert counts (name = person or "
@@ -656,7 +659,7 @@ class Toolbox:
                             "action": {"type": "string", "enum": ["mute", "unmute", "deafen", "undeafen", "leave",
                                                                   "join", "who", "messages", "friend_volume",
                                                                   "friend_add", "friend_remove", "friends",
-                                                                  "watch_server", "unwatch_server", "servers", "watch_limit"]},
+                                                                  "watch_server", "unwatch_server", "servers", "watch_limit", "friends_in_call", "with"]},
                             "name": {"type": "string", "description": "channel name (join) or person (friend_volume)"},
                             "amount": {"type": "number", "description": "percent, for friend_volume"},
                         }
