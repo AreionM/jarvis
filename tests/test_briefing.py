@@ -640,12 +640,41 @@ def test_app_window_browser_without_edge(tmp_path):
     (local / "Programs" / "Opera GX").mkdir(parents=True)
     (local / "Programs" / "Opera GX" / "opera.exe").write_text("")
     env = {"LOCALAPPDATA": str(local), "ProgramFiles": str(tmp_path / "pf")}
-    assert find_browser(env, which=lambda exe: None) == ("opera gx", str(local / "Programs" / "Opera GX" / "opera.exe"))
+    assert find_browser(env, which=lambda exe: None) is None  # Opera ignores --app: never used
     chrome = tmp_path / "pf" / "Google" / "Chrome" / "Application"
     chrome.mkdir(parents=True)
     (chrome / "chrome.exe").write_text("")
-    assert find_browser(env, which=lambda exe: None)[0] == "chrome"  # Chrome's app mode beats Opera's
-    assert find_browser({}, which=lambda exe: None) is None
+    assert find_browser(env, which=lambda exe: None) == ("chrome", str(chrome / "chrome.exe"))
+
+
+def test_the_tile_shows_the_page_when_it_can(monkeypatch):
+    from jarvis.briefing import page
+
+    asked = []
+    page.set_window_host(lambda url, screen: asked.append((url, screen)) or True)
+    try:
+        assert page.open_window("http://127.0.0.1:5/t/", "second", popen=lambda *a, **k: 1 / 0) == "tile"
+        assert asked == [("http://127.0.0.1:5/t/", "second")]
+        page.set_window_host(lambda url, screen: False)  # an older tile: a browser instead
+        opened = []
+        monkeypatch.setattr(page.webbrowser, "open", opened.append)
+        assert page.open_window("http://127.0.0.1:5/t/", browser=None) == "browser" and opened
+    finally:
+        page.set_window_host(None)
+
+
+def test_tile_hello_can_list():
+    from jarvis.tilebus import TileBus
+
+    assert TileBus._hello_can(b'{"type":"hello","token":"x","can":["open_page",3]}') == {"open_page"}
+    assert TileBus._hello_can(b'{"type":"hello","token":"x"}') == set()
+
+
+def test_news_post_picture():
+    assert steamfeed.first_image("[p][img]{STEAM_CLAN_IMAGE}/123/abc.png[/img][/p]") == (
+        "https://clan.cloudflare.steamstatic.com/images/123/abc.png")
+    assert steamfeed.first_image('<img src="http://x/a.png"> [img]https://ok.example/b.jpg[/img]') == "https://ok.example/b.jpg"
+    assert steamfeed.first_image("no pictures") == ""
 
 
 def test_open_window_places_the_window(monkeypatch):

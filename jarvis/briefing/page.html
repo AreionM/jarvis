@@ -145,9 +145,14 @@ function link(url, text, cls) {
     if (await ask("/open", {url: u})) toast("OPENED IN YOUR BROWSER"); else window.open(u, "_blank", "noopener");
   }}, text);
 }
+// url may be a list: each one is tried in turn until a picture loads (else the striped box stays).
 function art(url, tag) {
-  const u = imgUrl(url);
-  return h("div", {class: "art", "aria-hidden": "true"}, u ? h("img", {src: u, alt: "", loading: "lazy", referrerpolicy: "no-referrer", onerror: (e) => e.target.remove()}) : null, tag ? h("div", {class: "tag"}, tag) : null);
+  const urls = [...new Set((Array.isArray(url) ? url : [url]).map(imgUrl).filter(Boolean))];
+  const img = urls.length ? h("img", {src: urls[0], alt: "", loading: "lazy", referrerpolicy: "no-referrer", onerror: (e) => {
+    const next = urls[urls.indexOf(e.target.getAttribute("src")) + 1];
+    if (next) e.target.setAttribute("src", next); else e.target.remove();
+  }}) : null;
+  return h("div", {class: "art", "aria-hidden": "true"}, img, tag ? h("div", {class: "tag"}, tag) : null);
 }
 function cell(label, right, body, cls) {
   return h("section", {class: "cell " + (cls || ""), "aria-label": label},
@@ -259,7 +264,7 @@ function today() {
   if (!(B.tldr || []).length) t.append(empty("A quiet day. Nothing needs you."));
   p.append(cell("> TL;DR", (B.tldr || []).length + " ITEMS", t));
   const L = B.lead;
-  if (L) p.append(h("section", {class: "cell story lead", "aria-label": "Lead story"}, art(L.image, L.kind === "game" ? "GAME ART" : "NEWS PHOTO"),
+  if (L) p.append(h("section", {class: "cell story lead", "aria-label": "Lead story"}, art([L.image, L.image2], L.kind === "game" ? "GAME ART" : "NEWS PHOTO"),
     h("div", {class: "lines"}, h("div", {class: "lbl", style: "margin:0"}, span("cy", "LEAD · " + L.label)), h("h2", {}, L.title.toUpperCase()), h("p", {}, L.summary),
       h("div", {class: "dim small"}, ago(L.date), " · ", link(L.url, "open in browser ›")))));
   p.append(h("div", {class: "grid2"}, weatherCell(), remindersCell()));
@@ -301,7 +306,7 @@ function games() {
   if (!recent.length) tbl.append(h("div", {class: "empty", style: "grid-column:1/-1"}, B.errors && B.errors.includes("games") ? "Couldn't read Steam." : "No games played in the last 30 days."));
   p.append(cell("01 · Your games · last 30 days", "HOURS ARE ALL TIME", tbl));
   const upd = h("div", {class: "lines", style: "gap:14px"});
-  for (const n of G.news || []) upd.append(h("div", {class: "story"}, art(n.art), h("div", {}, h("div", {class: "wh", style: "font-size:18px;font-weight:700"}, n.game + " · " + n.title), h("div", {}, n.summary), h("div", {class: "dim small"}, ago(n.date), " · ", link(n.url, n.patch ? "patch notes ›" : "read ›")))));
+  for (const n of G.news || []) upd.append(h("div", {class: "story"}, art([n.art, n.image]), h("div", {}, h("div", {class: "wh", style: "font-size:18px;font-weight:700"}, n.game + " · " + n.title), h("div", {}, n.summary), h("div", {class: "dim small"}, ago(n.date), " · ", link(n.url, n.patch ? "patch notes ›" : "read ›")))));
   if (!(G.news || []).length) upd.append(empty("No announcements from your games lately."));
   p.append(cell("02 · Updates + announcements", "STEAM NEWS", upd));
   const wl = G.wishlist;

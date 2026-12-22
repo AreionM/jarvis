@@ -57,6 +57,9 @@ class TileLink:
         set_tile = getattr(getattr(loop, "toolbox", None), "set_tile", None)
         if set_tile is not None:
             set_tile(self.control)  # "make the tile smaller", "hide the widget"
+        from .briefing.page import set_window_host
+
+        set_window_host(self.open_page)  # the briefing opens in a tile window when the tile can
 
     # -- requests from the tile -------------------------------------------------
 
@@ -248,6 +251,15 @@ class TileLink:
         else:
             self.bus.publish("tile", action="layout", layout=action)
 
+    def open_page(self, url: str, screen: str) -> bool:
+        """Show a page (the briefing) in a window of the tile's own (WebView2, no browser needed).
+        False when no connected tile can do that; the caller then uses a browser. The tile doesn't
+        answer, so a window that fails to open on the tile's side isn't noticed here."""
+        if not self.bus.can("open_page"):
+            return False
+        self.bus.publish("tile", action="open_page", url=url, screen=screen, title="Jarvis briefing")
+        return True
+
     # -- pollers ----------------------------------------------------------------
 
     def _poll(self) -> None:
@@ -376,6 +388,8 @@ class TileLink:
         args = entry.get("args")
         if entry.get("name") == "set_setting" and isinstance(args, dict):
             entry["args"] = {"key": args.get("key")}  # values can be long
+        if entry.get("kind") == "tile" and entry.get("action") == "open_page":
+            entry["url"] = "(page address left out: it holds the page's token)"
         line = json.dumps({"ts": commandlog.now(), "dir": direction, **entry}, ensure_ascii=False)
         with self._log_lock, (LOG_DIR / "tile.jsonl").open("a", encoding="utf-8") as f:
             f.write(line + "\n")
@@ -401,6 +415,9 @@ class TileLink:
         set_tile = getattr(getattr(self.loop, "toolbox", None), "set_tile", None)
         if set_tile is not None:
             set_tile(None)
+        from .briefing.page import set_window_host
+
+        set_window_host(None)
         if self.proc and self.proc.stdin:
             try:
                 self.proc.stdin.close()
