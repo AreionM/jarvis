@@ -794,3 +794,15 @@ def test_discord_tab_data_is_escaped_and_states_are_told_apart():
     html = render(issue)
     assert "</script><b>" not in html and "DC_ON = Array.isArray(DC.asks)" in html
     assert "DISCORD PENDING" not in html and "coming soon" not in html
+
+
+def test_page_server_ignores_a_closed_window(caplog):
+    from jarvis.briefing.page import _QuietServer
+
+    srv = _QuietServer.__new__(_QuietServer)
+    try:
+        raise ConnectionAbortedError(10053, "closed")
+    except ConnectionAbortedError:
+        with caplog.at_level("WARNING"):
+            srv.handle_error(None, ("127.0.0.1", 1))
+    assert not caplog.records

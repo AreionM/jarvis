@@ -89,6 +89,15 @@ def _urls(value: Any) -> set[str]:
     return {value} if isinstance(value, str) and value.startswith("https://") else set()
 
 
+class _QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address) -> None:
+        """A window closing mid-request (WinError 10053/10054) is normal; anything else is logged."""
+        err = sys.exc_info()[1]
+        if isinstance(err, ConnectionError):
+            return
+        log.warning("Briefing page server: %r", err)
+
+
 class PageServer:
     """127.0.0.1 only, random port, every path behind a random token. Serves the saved issues
     and takes three requests from the page: read (say the briefing), open (a story's https link
@@ -166,7 +175,7 @@ class PageServer:
                     return self._send(204)
                 return self._send(404)
 
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._httpd = _QuietServer(("127.0.0.1", 0), Handler)
         self._httpd.daemon_threads = True
         threading.Thread(target=self._httpd.serve_forever, name="briefing-page", daemon=True).start()
         return self
