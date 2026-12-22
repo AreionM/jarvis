@@ -64,27 +64,11 @@
    "default": true
   },
   {
-   "key": "tile.log",
-   "group": "General",
-   "section": "For testing",
-   "label": "Record the tile's messages",
-   "help": "Writes every message between Jarvis and the tile to logs/tile.jsonl, for finding problems. Leave it off normally.",
-   "type": "bool",
-   "restart": true,
-   "advanced": true,
-   "keywords": [
-    "debug",
-    "log",
-    "troubleshoot"
-   ],
-   "default": false
-  },
-  {
    "key": "web.enabled",
    "group": "General",
    "section": "Web lookups",
    "label": "Let Jarvis search the web",
-   "help": "Jarvis can look things up online when you ask a question he can't answer from memory (\"when does that game come out?\"). Each search costs about 1 US cent on your Claude account. Only the lookup goes online: it can't act on your PC.",
+   "help": "Jarvis can look things up online when you ask a question it can't answer from memory (\"when does that game come out?\"). Each search costs about 1 US cent on your Claude account. Only the lookup goes online: it can't act on your PC.",
    "type": "bool",
    "restart": true,
    "keywords": [
@@ -138,7 +122,7 @@
    "group": "General",
    "section": "Question history",
    "label": "Remember my questions",
-   "help": "Jarvis keeps your questions and his answers on this PC so he can recall them later (\"what was that game I asked about yesterday?\"). Say \"forget what I've asked\" or run uv run jarvis tool history clear to wipe them.",
+   "help": "Jarvis keeps your questions and its answers on this PC so it can recall them later (\"what was that game I asked about yesterday?\"). Say \"forget what I've asked\" or run uv run jarvis tool history clear to wipe them.",
    "type": "bool",
    "restart": true,
    "keywords": [
@@ -166,6 +150,22 @@
     "privacy"
    ],
    "default": 90
+  },
+  {
+   "key": "tile.log",
+   "group": "General",
+   "section": "For testing",
+   "label": "Record the tile's messages",
+   "help": "Writes every message between Jarvis and the tile to logs/tile.jsonl, for finding problems. Leave it off normally.",
+   "type": "bool",
+   "restart": true,
+   "advanced": true,
+   "keywords": [
+    "debug",
+    "log",
+    "troubleshoot"
+   ],
+   "default": false
   },
   {
    "key": "wake.threshold",
