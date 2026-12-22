@@ -88,7 +88,7 @@ def test_handler_prefers_fast_path_and_logs(tmp_path):
     o = h.handle("turn it down")
     assert o.route == "fast" and o.ok and client.requests == []
     assert o.reply == "PC audio at -3 dB."
-    assert '"route": "fast"' in (tmp_path / "c.jsonl").read_text()
+    assert '"route": "fast"' in (tmp_path / "c.jsonl").read_text(encoding="utf-8")
 
 
 def test_handler_runs_claude_calls_in_order():

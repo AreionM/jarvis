@@ -57,7 +57,7 @@ class FakeLoop:
 @pytest.fixture
 def link(tmp_path):
     cfg_path = tmp_path / "config.toml"
-    shutil.copy(ROOT / "config.toml", cfg_path)
+    shutil.copy(ROOT / "packaging" / "config.template.toml", cfg_path)  # never the real one: it holds personal values
     cfg = load_config(cfg_path)
     loop = FakeLoop(tmp_path)
     t = TileLink(cfg, loop, bus=TileBus(), config_path=cfg_path)
@@ -276,7 +276,7 @@ def test_link_hands_the_tile_tool_to_the_toolbox(tmp_path):
     from jarvis.tools import Toolbox
 
     cfg_path = tmp_path / "config.toml"
-    shutil.copy(ROOT / "config.toml", cfg_path)
+    shutil.copy(ROOT / "packaging" / "config.template.toml", cfg_path)  # never the real one: it holds personal values
     cfg = load_config(cfg_path)
     loop = FakeLoop(tmp_path)
     loop.toolbox = Toolbox(cfg)
