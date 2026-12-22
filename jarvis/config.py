@@ -27,8 +27,9 @@ class WakeConfig:
     # Also wake on "Jarvis" alone (an extra small detector), with its own threshold.
     bare_jarvis: bool = False
     bare_threshold: float = 0.5
-    # After `jarvis wake train`: a wake must also sound like you.
-    verifier: bool = True
+    # After `jarvis wake train`: a wake must also sound like you. Off by default: on real
+    # clips it turned down real wakes (see docs/wake-word.md).
+    verifier: bool = False
     verifier_threshold: float = 0.5
     # Frames (80 ms) to wait for the score to peak before deciding.
     peak_frames: int = 2

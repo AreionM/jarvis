@@ -41,7 +41,6 @@ def supervise(
 ) -> int:
     """Run `command` until it exits with 0. Returns 0 on a clean quit, or 1 if max_restarts ran out."""
     start = start or _start
-    os.environ[SUPERVISED_ENV] = "1"  # inherited by the child
     delay = 2.0
     restarts = 0
     while True:
@@ -100,7 +99,9 @@ def detach(command: list[str]) -> bool:
 def _start(command: list[str]) -> int:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        return subprocess.run(command, creationflags=flags).returncode
+        # Only the child is told it is supervised (not the watchdog, so nothing else it starts is).
+        env = {**os.environ, SUPERVISED_ENV: "1"}
+        return subprocess.run(command, creationflags=flags, env=env).returncode
     except OSError as e:
         log.error("Couldn't start Jarvis: %s", e)
         return 1

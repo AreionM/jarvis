@@ -152,4 +152,16 @@ describe('settings page', () => {
     await tick(); await tick();
     expect(sent.at(-1)).toEqual(['ducking.targets', ['pc_audio', 'music']]);
   });
+
+  it('a settings update from Jarvis keeps unsaved list edits', async () => {
+    const { v } = await view();
+    v.goTo('Speech recognition');
+    const ta = v.el.querySelector<HTMLTextAreaElement>('.frow[data-key="stt.vocabulary"] textarea')!;
+    ta.value = 'Valheim'; ta.dispatchEvent(new Event('input'));
+    const st = { settingsRev: 1, settingsValues: { ...values, 'stt.vocabulary': ['Other'], 'wake.threshold': 0.4 }, pendingRestart: null } as never;
+    v.refresh(st);
+    expect(ta.value).toBe('Valheim');
+    v.goTo('Wake word');
+    expect(v.el.querySelector<HTMLInputElement>('.frow[data-key="wake.threshold"] input')!.value).toBe('0.4');
+  });
 });

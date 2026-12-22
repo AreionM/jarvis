@@ -56,6 +56,10 @@ class TileLink:
         # Set by the tray when a watchdog will start Jarvis again (`jarvis run`): quits for a restart.
         self.restart: Any = None
         self._pending_restart: set[str] = set()  # saved settings that wait for a restart
+        try:  # what this run started with: a setting put back to it no longer waits for a restart
+            self._started_with: dict[str, Any] = tilesettings.get_settings(self.config_path)["values"]
+        except Exception:
+            self._started_with = {}
         self._register()
         set_tile = getattr(getattr(loop, "toolbox", None), "set_tile", None)
         if set_tile is not None:
@@ -178,9 +182,14 @@ class TileLink:
             current = tilesettings.get_settings(self.config_path)["values"].get(key)
             _check_programs(key, args.get("value"), current)
         result = tilesettings.set_setting(args.get("key", ""), args.get("value"), self.config_path)
-        if result.get("restart"):
-            self._pending_restart.add(key)
-        else:
+        item = tilesettings.SCHEMA_BY_KEY.get(key)
+        if item is not None and item.restart:
+            now = tilesettings.get_settings(self.config_path)["values"].get(key)
+            if key in self._started_with and now == self._started_with[key]:
+                self._pending_restart.discard(key)
+            elif result.get("restart"):
+                self._pending_restart.add(key)
+        if not result.get("restart"):
             self._apply_live(key)
         self.bus.publish("settings", values=tilesettings.get_settings(self.config_path)["values"],
                          pending_restart=sorted(self._pending_restart))

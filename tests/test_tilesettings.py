@@ -476,5 +476,11 @@ def test_schema_json_has_no_values_and_matches_the_ui_copy() -> None:
         "tile/ui/src/schema.json is out of date: run `uv run jarvis settings schema > tile/ui/src/schema.json`")
 
 
+def test_an_odd_hand_edit_elsewhere_does_not_block_saving(cfg: Path) -> None:
+    cfg.write_text(cfg.read_text(encoding="utf-8") + '\n[pc]\nsensors_url = "weird"\n', encoding="utf-8")
+    ts.set_setting("wake.threshold", 0.42, cfg)
+    assert ts.get_settings(cfg)["values"]["wake.threshold"] == 0.42
+
+
 def test_get_settings_lists_groups(cfg: Path) -> None:
     assert ts.get_settings(cfg)["groups"] == list(ts.GROUPS)

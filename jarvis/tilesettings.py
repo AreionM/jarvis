@@ -894,11 +894,17 @@ def _validate_whole(path: Path) -> None:
     for target in cfg.ducking.targets:
         if target not in CHANNELS:
             raise RequestError(f"Channels to lower: {target!r} isn't one of {', '.join(CHANNELS)}")
-    if not re.fullmatch(r"https?://[^\s]+", cfg.pc.sensors_url):
+
+
+def _check_item(item: Item, value: Any) -> None:
+    """Checks for one setting, made only when that setting is saved (a hand-edited odd value
+    elsewhere must not block saving something else)."""
+    if item.key == "pc.sensors_url" and not re.fullmatch(r"https?://\S+", value):
         raise RequestError("Temperature source should be a web address starting with http://")
-    for cid in cfg.discord.watch_channels:
-        if not str(cid).isdigit():
-            raise RequestError(f"Extra channels to watch: {cid!r} should be a channel id (only digits)")
+    if item.key == "discord.watch_channels":
+        for cid in value:
+            if not cid.isdigit():
+                raise RequestError(f"Extra channels to watch: {cid!r} should be a channel id (only digits)")
 
 
 _write_lock = threading.Lock()
@@ -910,6 +916,7 @@ def set_setting(key: str, value: Any, path: Path | str = DEFAULT_CONFIG_PATH) ->
     if item is None:
         raise RequestError("That setting can't be changed from the app")
     clean = coerce(item, value)
+    _check_item(item, clean)
     path = Path(path)
 
     if item.key == "startup.logon":

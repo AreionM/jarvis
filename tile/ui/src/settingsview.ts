@@ -33,6 +33,7 @@ interface Field {
   value: unknown;
   /** Show a value from the server (skipped while the user is editing). */
   show(v: unknown): void;
+  /** Focused, or holding edits not saved yet (a list or map with Save showing). */
   isEditing(): boolean;
 }
 
@@ -73,6 +74,7 @@ export class SettingsView {
   private canRestart = false;
   private jarvisUp = false;
   private loadSeq = 0;
+  private lastRev = -1;
 
   private search = h('input', { class: 'field ssearch', attrs: { type: 'search', placeholder: 'Search settings', 'aria-label': 'Search settings', spellcheck: 'false', autocomplete: 'off', id: 'settings-search' } });
   private advBtn = h('button', { class: 'chip', text: 'Show advanced', attrs: { type: 'button', 'aria-pressed': 'false' } });
@@ -191,7 +193,8 @@ export class SettingsView {
   }
 
   refresh(s: AppState): void {
-    if (!this.loaded) return;
+    if (!this.loaded || s.settingsRev === this.lastRev) return; // only when Jarvis sent new settings
+    this.lastRev = s.settingsRev;
     for (const f of this.fields) {
       if (f.backend !== 'jarvis' || f.isEditing()) continue;
       if (s.settingsValues && f.item.key in s.settingsValues) { f.value = s.settingsValues[f.item.key]; f.show(f.value); }
@@ -374,7 +377,10 @@ export class SettingsView {
     label.textContent = item.label;
     const help = h('div', { class: 'fhelp', attrs: { id: `${id}-help` } });
     help.textContent = item.help;
-    ctl.input.setAttribute('aria-describedby', `${id}-help ${id}-stat`);
+    label.id = `${id}-label`;
+    const group = ctl.el.getAttribute('role') === 'group' ? ctl.el : null;
+    if (group) group.setAttribute('aria-labelledby', label.id); // a label's `for` can't name a group
+    (group ?? ctl.input).setAttribute('aria-describedby', `${id}-help ${id}-stat`);
     status.id = `${id}-stat`;
     const mark = h('span', { class: 'cmark', attrs: { 'aria-hidden': 'true' } });
     const row = h('div', { class: 'frow', attrs: { 'data-type': item.type, 'data-key': item.key } },
@@ -382,7 +388,7 @@ export class SettingsView {
     f.row = row;
     f.labelEl = label;
     f.helpEl = help;
-    f.isEditing = () => row.contains(document.activeElement);
+    f.isEditing = () => row.contains(document.activeElement) || !!row.querySelector('.pbtn.save:not([hidden])');
     return f;
   }
 
@@ -403,7 +409,7 @@ export class SettingsView {
       case 'device': {
         const opts = choiceValues(item);
         if (item.type === 'choice' && opts.length > 0 && opts.length <= 4 && opts.every((o) => o.label.length <= 26)) {
-          const wrap = h('div', { class: 'seg', attrs: { role: 'group', id, 'aria-label': item.label } });
+          const wrap = h('div', { class: 'seg', attrs: { role: 'group', id } });
           let cur = String(initial ?? '');
           const btns = opts.map((o) => h('button', { class: 'segb', text: o.label, attrs: { type: 'button', 'data-v': o.value }, on: { click: async () => {
             const prev = cur;
@@ -445,7 +451,7 @@ export class SettingsView {
       }
       case 'hotkey': {
         const b = h('button', { class: 'field hotkey', attrs: { type: 'button', id } });
-        const off = h('button', { class: 'pbtn ghost', text: 'Turn off', attrs: { type: 'button' } });
+        const off = h('button', { class: 'pbtn ghost', text: 'Turn off', attrs: { type: 'button', 'aria-label': `Turn off ${item.label}` } });
         let cur = String(initial ?? '');
         let capturing = false;
         const show = (v: unknown) => { cur = String(v ?? ''); b.textContent = capturing ? 'Press the keys…  (Esc to cancel)' : hotkeyLabel(cur); off.hidden = !cur; };
@@ -474,7 +480,7 @@ export class SettingsView {
       case 'list': {
         if (item.item_choices?.length) {
           // A few allowed entries: toggles instead of typing.
-          const wrap = h('div', { class: 'seg', attrs: { role: 'group', id, 'aria-label': item.label } });
+          const wrap = h('div', { class: 'seg', attrs: { role: 'group', id } });
           let cur: string[] = Array.isArray(initial) ? initial.map(String) : [];
           const btns = item.item_choices.map((c) => h('button', { class: 'segb chipt', text: c.replace(/_/g, ' '), attrs: { type: 'button', 'data-v': c }, on: { click: async () => {
             const prev = cur;
@@ -488,7 +494,7 @@ export class SettingsView {
           return { el: wrap, input: btns[0], show };
         }
         const ta = h('textarea', { class: 'field area', attrs: { id, rows: 3, spellcheck: 'false', 'aria-label': `${item.label}, one per line` } });
-        const save = h('button', { class: 'pbtn', text: 'Save', attrs: { type: 'button' } });
+        const save = h('button', { class: 'pbtn save', text: 'Save', attrs: { type: 'button' } });
         save.hidden = true;
         const show = (v: unknown) => { ta.value = Array.isArray(v) ? v.join('\n') : ''; ta.rows = Math.min(8, Math.max(2, (Array.isArray(v) ? v.length : 0) + 1)); save.hidden = true; };
         show(initial);
@@ -498,7 +504,7 @@ export class SettingsView {
       }
       case 'map': {
         const rowsEl = h('div', { class: 'maprows' });
-        const save = h('button', { class: 'pbtn', text: 'Save', attrs: { type: 'button' } });
+        const save = h('button', { class: 'pbtn save', text: 'Save', attrs: { type: 'button' } });
         const add = h('button', { class: 'pbtn ghost', text: 'Add row', attrs: { type: 'button' } });
         const first = h('input', { class: 'field', attrs: { id, type: 'text', 'aria-label': `${item.label}: first name`, spellcheck: 'false' } });
         const mark = () => { save.hidden = false; };

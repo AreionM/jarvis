@@ -66,8 +66,17 @@ def test_restart_asked_for_starts_again_at_once(monkeypatch):
 
 
 def test_child_knows_it_is_supervised(monkeypatch):
+    import os
+    import subprocess
     monkeypatch.setenv(supervisor.SUPERVISED_ENV, "0")
     assert not supervisor.supervised()
-    seen = []
-    supervisor.supervise(["x"], start=lambda c: seen.append(supervisor.supervised()) or 0, sleep=lambda s: None)
-    assert seen == [True]
+    seen = {}
+
+    def fake_run(cmd, creationflags=0, env=None):
+        seen.update(env or {})
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(supervisor.subprocess, "run", fake_run)
+    assert supervisor.supervise(["x"], sleep=lambda s: None) == 0
+    assert seen[supervisor.SUPERVISED_ENV] == "1"
+    assert os.environ[supervisor.SUPERVISED_ENV] == "0"  # the watchdog itself is not marked

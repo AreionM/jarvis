@@ -308,6 +308,9 @@ def test_restart_needs_a_watchdog_and_pending_settings_are_listed(link):
     call(link, "set_setting", {"key": "stt.model", "value": "base.en"})
     call(link, "set_setting", {"key": "ducking.db", "value": 20.0})  # applies now
     assert call(link, "get_settings")["pending_restart"] == ["stt.model"]
+    call(link, "set_setting", {"key": "stt.model", "value": "small.en"})  # put back
+    assert call(link, "get_settings")["pending_restart"] == []
+    call(link, "set_setting", {"key": "stt.model", "value": "base.en"})
     done = []
     link.restart = lambda: done.append(True)
     assert call(link, "get_settings")["can_restart"] is True
