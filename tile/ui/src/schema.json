@@ -1359,6 +1359,23 @@
    "default": []
   },
   {
+   "key": "discord.nicknames",
+   "group": "Discord",
+   "section": "Call alerts",
+   "label": "Nicknames for people",
+   "help": "What you call someone, and who they are on Discord. Say \"call that person Metal Wolf\" and Jarvis saves it here. Jarvis uses the nickname when it reads messages and says who's in a call, and you can say it.",
+   "type": "map",
+   "restart": false,
+   "keywords": [
+    "nickname",
+    "name",
+    "call",
+    "person",
+    "friend",
+    "alias"
+   ]
+  },
+  {
    "key": "discord.call_alert",
    "group": "Discord",
    "section": "Call alerts",

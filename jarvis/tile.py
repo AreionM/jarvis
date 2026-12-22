@@ -197,6 +197,8 @@ class TileLink:
             for d in data["schema"]:
                 if d["key"] == "discord.friends":
                     d["item_choices"] = names + [c for c in merged if c not in names]
+        if link is not None and "discord.nicknames" in data["values"]:  # show names, not Discord ids
+            data["values"]["discord.nicknames"] = link.nick_view(dict(data["values"]["discord.nicknames"] or {}))
         data["pending_restart"] = sorted(self._pending_restart)
         data["can_restart"] = self.restart is not None
         return data
@@ -214,7 +216,11 @@ class TileLink:
         if key in PROGRAM_KEYS:
             current = tilesettings.get_settings(self.config_path)["values"].get(key)
             _check_programs(key, args.get("value"), current)
-        result = tilesettings.set_setting(args.get("key", ""), args.get("value"), self.config_path)
+        value = args.get("value")
+        link = getattr(self.loop, "discord", None)
+        if key == "discord.nicknames" and link is not None and isinstance(value, dict):
+            value = link.nick_store(value)  # a typed name is saved under the person's id when known
+        result = tilesettings.set_setting(args.get("key", ""), value, self.config_path)
         item = tilesettings.SCHEMA_BY_KEY.get(key)
         if item is not None and item.restart:
             now = tilesettings.get_settings(self.config_path)["values"].get(key)

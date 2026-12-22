@@ -252,6 +252,9 @@ class DiscordConfig:
     # like this read your friends list, so say "add everyone in <call> as friends" while they're in it
     # (saved in state/discord-friends.json), or list them here. With nobody listed, everyone counts.
     friends: list[str] = field(default_factory=list)
+    # Names you call people instead of their Discord name: Discord user id (or their name) -> nickname.
+    # Say "call that person Metal Wolf" and Jarvis saves it by id, so it survives a name change.
+    nicknames: dict[str, str] = field(default_factory=dict)
     # Tell me (quietly, on the tile) when this many people are in a watched voice channel I'm not in.
     call_alert: bool = True
     call_alert_friends: int = 1

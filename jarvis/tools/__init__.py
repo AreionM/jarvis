@@ -356,11 +356,11 @@ class Toolbox:
     def _do_briefing(self, action: str) -> Result:
         return self.briefing(action)
 
-    def _do_discord(self, action: str, name: str = "", amount: float | None = None) -> Result:
+    def _do_discord(self, action: str, name: str = "", amount: float | None = None, nickname: str = "") -> Result:
         link = self.discord_link
         if link is None:
             raise ToolError("The Discord link isn't running.")
-        say, news = link.command(action, name, amount)
+        say, news = link.command(action, name, amount, nickname)
         return Result.done(say, news=news)
 
     def _do_feature_idea(self, idea: str) -> Result:
@@ -653,15 +653,19 @@ class Toolbox:
                     "call); friend_remove: take one off; friends: say who is on the list. watch_server / unwatch_server: "
                     "start or stop monitoring a Discord server's voice channels for the call alert (name = the server, "
                     "as heard; it is matched loosely); servers: say which servers are monitored; watch_limit: the most voice channels to "
-                    "watch, amount = a number, 0 for no limit.",
+                    "watch, amount = a number, 0 for no limit. nickname_set: 'call that person Metal Wolf' (name = who: leave it empty "
+                    "or say 'that person' for the person just mentioned, otherwise their name; nickname = what to call them; it is saved "
+                    "by Discord id and used from then on); nickname_clear: stop using a nickname; nicknames: say who has one.",
                     "input_schema": _schema(
                         {
                             "action": {"type": "string", "enum": ["mute", "unmute", "deafen", "undeafen", "leave",
                                                                   "join", "who", "messages", "friend_volume",
                                                                   "friend_add", "friend_remove", "friends",
-                                                                  "watch_server", "unwatch_server", "servers", "watch_limit", "friends_in_call", "with"]},
+                                                                  "watch_server", "unwatch_server", "servers", "watch_limit", "friends_in_call", "with",
+                                                                  "nickname_set", "nickname_clear", "nicknames"]},
                             "name": {"type": "string", "description": "channel name (join) or person (friend_volume)"},
                             "amount": {"type": "number", "description": "percent, for friend_volume"},
+                            "nickname": {"type": "string", "description": "what to call the person, for nickname_set"},
                         }
                     ),
                 }
