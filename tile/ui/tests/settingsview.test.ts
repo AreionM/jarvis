@@ -54,7 +54,7 @@ describe('settings page', () => {
     const pages = [...v.el.querySelectorAll<HTMLElement>('.snav')].map((b) => b.dataset.group);
     expect(pages.slice(0, 2)).toEqual(['General', 'Tile']);
     expect(pages).toEqual(expect.arrayContaining(schemaJson.groups));
-    expect(keys()).toEqual(['user.name', 'startup.logon', 'tile.enabled']); // tile.log is advanced
+    expect(keys()).toEqual(['user.name', 'startup.logon', 'tile.enabled', 'web.enabled', 'web.daily_cap', 'history.enabled']); // the rest are advanced
     expect(v.el.querySelector('.stitle')!.textContent).toBe('General');
   });
 
