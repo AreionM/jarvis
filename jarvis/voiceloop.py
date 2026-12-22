@@ -183,9 +183,11 @@ class VoiceLoop:
         if not self.cfg.discord.enabled:
             return
         try:
+            from .config import PROJECT_ROOT
             from .discordlink import DiscordLink
 
-            self.discord = DiscordLink(self.cfg.discord, notify=self.on_event, reminders=self.toolbox.reminders)
+            self.discord = DiscordLink(self.cfg.discord, notify=self.on_event, reminders=self.toolbox.reminders,
+                                       friends_path=PROJECT_ROOT / "state" / "discord-friends.json")
             self.toolbox.set_discord(self.discord)
             self.discord.start()
         except Exception:  # extra: never stop Jarvis over it

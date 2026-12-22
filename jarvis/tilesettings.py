@@ -436,11 +436,16 @@ SCHEMA: tuple[Item, ...] = (
     _i("discord.watch_channels", "Call alerts", "Extra channels to watch",
        "Voice channel ids (Discord: Settings > Advanced > Developer Mode, then right-click a "
        "channel > Copy Channel ID).", "list", advanced=True, words="voice channel id"),
-    _i("discord.call_alert", "Call alerts", "Tell me when friends gather in a call",
-       "A quiet note on the tile when enough people are in a watched voice channel you're not in.",
+    _i("discord.friends", "Call alerts", "My Discord friends",
+       "Discord names or ids that count as friends for the call alert. Discord won't let this app read "
+       "your friends list, so you can also say \"add everyone in <call> as friends\" while they're in "
+       "a call. With nobody listed, everyone counts.", "list", words="friends list people names"),
+    _i("discord.call_alert", "Call alerts", "Tell me when friends join a call",
+       "A quiet note on the tile when enough friends are in a watched voice channel you're not in. "
+       "It names who is there, friends first.",
        "bool", restart=False, words="friends voice channel notify"),
-    _i("discord.call_alert_friends", "Call alerts", "How many people count",
-       "How many people must be in the channel before Jarvis tells you.", "int",
+    _i("discord.call_alert_friends", "Call alerts", "How many friends count",
+       "How many friends must be in the channel before Jarvis tells you (1 = any friend).", "int",
        min=1, max=50, restart=False, words="friends"),
     _i("discord.call_alert_cooldown_min", "Call alerts", "Quiet time after an alert (minutes)",
        "Minutes before Jarvis tells you about the same channel again.", "int", min=1, max=1440,

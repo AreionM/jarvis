@@ -4,7 +4,7 @@ Over Discord's local connection (`discordrpc.py`) it:
 - keeps the last messages Discord popped up (in memory only, never written to a file or the log),
   notices "wanna game tonight?" style asks and turns them into reminders and briefing lines;
 - watches the voice channels of the servers you pick and tells you, quietly on the tile, when
-  `call_alert_friends` or more people are in one you aren't in;
+  `call_alert_friends` (default 1) or more friends are in one you aren't in, naming who is there;
 - runs voice commands: mute or deafen yourself, leave or join a call, who is in the call, one
   person's volume.
 
@@ -32,11 +32,13 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from . import creds, fuzzy
+from .briefing.store import read_json, write_json
 from .config import DiscordConfig
 from .discordrpc import RpcClient, RpcError, Transport, open_pipe
 from .tools.base import ToolError
@@ -146,8 +148,13 @@ class DiscordLink:
     def __init__(self, cfg: DiscordConfig, *, notify: Callable[..., None] | None = None, reminders: Any = None,
                  connect: Callable[[], Transport] = open_pipe, http: httpx.Client | None = None,
                  get: Callable[[str], str | None] = creds.get, put: Callable[[str, str], None] = creds.put,
-                 now: Callable[[], datetime] = datetime.now, retry_s: float = RETRY_S):
+                 now: Callable[[], datetime] = datetime.now, retry_s: float = RETRY_S,
+                 friends_path: Path | None = None):
         self.cfg = cfg
+        # Friends added by voice ("add everyone in Book as my friends"): [{"id", "name"}]. None = not saved.
+        self._friends_path = friends_path
+        saved = read_json(friends_path, []) if friends_path else []
+        self.friends: list[dict[str, str]] = [f for f in saved if isinstance(f, dict) and f.get("id")]
         self.notify = notify or (lambda kind, **data: None)
         self.reminders = reminders
         self._connect, self._http, self._get, self._put = connect, http, get, put
@@ -167,6 +174,7 @@ class DiscordLink:
         self.asks: list[dict[str, Any]] = []
         self.sessions: list[dict[str, Any]] = []  # call alerts for the briefing
         self._above: dict[str, bool] = {}
+        self._announced: dict[str, tuple[set[str], datetime]] = {}  # call -> (friends told about, when)
         self._last_alert: dict[str, datetime] = {}
         self._refresh = threading.Event()
         self._events: queue.SimpleQueue[tuple[str, dict[str, Any]]] = queue.SimpleQueue()
@@ -366,36 +374,71 @@ class DiscordLink:
             self.rooms = rooms
         self.check_alerts()
 
-    def _others(self, room: Room) -> list[str]:
-        return [n for uid, n in room.members.items() if uid != self.me_id]
+    def _is_friend(self, uid: str, name: str) -> bool:
+        """Discord won't give an unapproved app the friends list (relationships.read needs Discord's
+        approval), so "friends" is a list kept here. With no list at all, everyone counts."""
+        if not self.friends and not self.cfg.friends:
+            return True
+        wanted = {str(x).lower().strip() for x in self.cfg.friends}
+        return (uid in wanted or name.lower() in wanted
+                or any(f["id"] == uid for f in self.friends))
+
+    def _others(self, room: Room, friends_only: bool = False) -> list[str]:
+        return [n for uid, n in room.members.items()
+                if uid != self.me_id and (not friends_only or self._is_friend(uid, n))]
+
+    def _call_text(self, room: Room, friends: list[str], rest: list[str]) -> str:
+        """ "2 friends in Book: A, B, plus 3 others: C, D, E": friends first."""
+        noun = "friend" if len(friends) == 1 else "friends"
+        text = f"{len(friends)} {noun} in {room.name}: {', '.join(friends[:4])}" + (f" and {len(friends) - 4} more" if len(friends) > 4 else "")
+        if rest and (self.friends or self.cfg.friends):  # without a friends list everyone is already listed
+            text += f", plus {len(rest)} {'other' if len(rest) == 1 else 'others'}: {', '.join(rest[:3])}" + ("…" if len(rest) > 3 else "")
+        return text
 
     def check_alerts(self) -> None:
+        """One alert when enough friends are in a watched call I'm not in. If more friends join the same
+        call, the notice is quietly updated (same id), at most every 30 seconds, rather than a new alert."""
         now = self._now()
         notices: list[dict[str, Any]] = []
         with self._lock:
             first, self._first_read = self._first_read, False
             for cid, room in self.rooms.items():
-                others = self._others(room)
+                everyone = self._others(room)
+                friends = self._others(room, friends_only=True)
+                rest = [n for n in everyone if n not in friends]
                 mine = cid == self.current
-                ready = len(others) >= self.cfg.call_alert_friends and not mine
+                ready = len(friends) >= self.cfg.call_alert_friends and not mine
                 was = self._above.get(cid, False)
                 self._above[cid] = ready
                 open_session = next((x for x in reversed(self.sessions) if x["cid"] == cid and not x["to"]), None)
-                if open_session and not others:
+                if open_session and not everyone:
                     open_session["to"] = now.isoformat(timespec="minutes")
+                if not self.cfg.call_alert or not ready:
+                    self._announced.pop(cid, None)
+                    continue
+                notice = {"id": f"discord-call-{cid}", "level": "quiet", "title": "Discord call",
+                          "text": self._call_text(room, friends, rest), "sticky": False}
+                if was and cid in self._announced:
+                    # Already announced: update the notice when someone new joins, not too often.
+                    known, at = self._announced[cid]
+                    if set(friends) - known and now - at >= timedelta(seconds=30):
+                        self._announced[cid] = (known | set(friends), now)
+                        if open_session:
+                            open_session["friends"] = friends[:8]
+                        notices.append(notice)
+                    continue
                 # Not for a call that was already full when Jarvis started, nor one I just left.
-                if not (self.cfg.call_alert and ready and not was) or first or cid == self.prev_current:
+                if was or first or cid == self.prev_current:
                     continue
                 last = self._last_alert.get(cid)
                 if last and now - last < timedelta(minutes=self.cfg.call_alert_cooldown_min):
                     continue
                 self._last_alert[cid] = now
-                self.sessions.append({"cid": cid, "channel": room.name, "friends": others[:8],
+                self._announced[cid] = (set(friends), now)
+                self.sessions.append({"cid": cid, "channel": room.name, "friends": friends[:8],
                                       "from": now.isoformat(timespec="minutes"), "to": ""})
                 del self.sessions[:-20]
-                shown = ", ".join(others[:4]) + (f" and {len(others) - 4} more" if len(others) > 4 else "")
-                notices.append({"id": f"discord-call-{cid}", "level": "quiet", "title": "Discord call",
-                                "text": f"{len(others)} people are in {room.name}: {shown}", "sticky": False})
+                notices.append(notice)
         for n in notices:  # outside the lock: the tile may take a moment
             self.notify("notice", **n)
 
@@ -493,6 +536,8 @@ class DiscordLink:
             return f"Joining {self.watched.get(cid) or name}.", False
         if action == "who":
             return self._who(), True
+        if action in ("friend_add", "friend_remove", "friends"):
+            return self._friends_command(action, name)
         if action == "friend_volume":
             if amount is None or not 0 <= amount <= 200:
                 raise ToolError("Give a volume from 0 to 200 percent.")
@@ -515,6 +560,43 @@ class DiscordLink:
         if not hit:
             raise ToolError(f"I don't see {name or 'them'} in a call.")
         return people[hit[0]], hit[0]
+
+    def _friends_command(self, action: str, name: str) -> tuple[str, bool]:
+        if action == "friends":
+            names = [f["name"] for f in self.friends] + [str(x) for x in self.cfg.friends]
+            return (f"Your Discord friends list has {', '.join(names)}." if names else
+                    "No friends list yet, so the call alert counts everyone. Say add everyone in a call as friends."), True
+        with self._lock:
+            rooms = list(self.rooms.values())
+        if action == "friend_remove":
+            hit = fuzzy.best_match(name, [f["name"] for f in self.friends]) if name.strip() else None
+            if not hit:
+                raise ToolError(f"{name or 'That person'} isn't on your friends list.")
+            self.friends = [f for f in self.friends if f["name"] != hit[0]]
+            self._save_friends()
+            return f"Removed {hit[0]}.", False
+        # friend_add: a call's name adds everyone in it; otherwise one person seen in a call
+        room_hit = fuzzy.best_match(name, [r.name for r in rooms]) if name.strip() else None
+        if room_hit:
+            room = next(r for r in rooms if r.name == room_hit[0])
+            added = [(uid, n) for uid, n in room.members.items() if uid != self.me_id]
+        else:
+            people = {n: uid for r in rooms for uid, n in r.members.items() if uid != self.me_id}
+            hit = fuzzy.best_match(name, people) if name.strip() else None
+            if not hit:
+                raise ToolError(f"I don't see {name or 'them'} in a call. Name a person or a call I can see.")
+            added = [(people[hit[0]], hit[0])]
+        have = {f["id"] for f in self.friends}
+        new = [(u, n) for u, n in added if u not in have]
+        self.friends += [{"id": u, "name": n} for u, n in new]
+        self._save_friends()
+        if not new:
+            return "They're already on your friends list.", False
+        return f"Added {', '.join(n for _u, n in new[:5])}" + (f" and {len(new) - 5} more" if len(new) > 5 else "") + " as friends.", True
+
+    def _save_friends(self) -> None:
+        if self._friends_path:
+            write_json(self._friends_path, self.friends)
 
     def _who(self) -> str:
         with self._lock:
@@ -542,7 +624,8 @@ class DiscordLink:
                     "watched": dict(self.watched), "saw_voice_events": self.saw_voice_events,
                     "rooms": {r.name: len(r.members) for r in self.rooms.values()},
                     "messages_kept": len(self.messages), "last_error": self.last_error,
-                    "watch_count": len(self.watched), "subscribe_errors": list(self.subscribe_errors)}
+                    "watch_count": len(self.watched), "subscribe_errors": list(self.subscribe_errors),
+                    "friends": len(self.friends) + len(self.cfg.friends)}
 
 
 def _room(data: dict[str, Any], fallback: str = "") -> Room:

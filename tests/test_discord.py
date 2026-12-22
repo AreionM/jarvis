@@ -189,18 +189,18 @@ def test_call_alert_fires_once_at_three_friends_and_not_when_i_am_in_it():
     seen = []
     chan = {"id": "20", "name": "Squad", "voice_states": [vs("2", "A"), vs("3", "B")]}
     fake = FakeDiscord({"GET_CHANNEL": chan})
-    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), notify=lambda k, **d: seen.append(d), fake=fake)
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"], call_alert_friends=3), notify=lambda k, **d: seen.append(d), fake=fake)
     rpc = connect(lk, fake)
     assert lk.watched == {"20": "20"}
     lk.read_rooms(rpc)
     assert seen == []  # two friends: below the threshold of three
     chan["voice_states"].append(vs("4", "C"))
     lk.read_rooms(rpc)
-    assert len(seen) == 1 and "3 people are in Squad" in seen[0]["text"] and seen[0]["level"] == "quiet"
+    assert len(seen) == 1 and "3 friends in Squad" in seen[0]["text"] and seen[0]["level"] == "quiet"
     lk.read_rooms(rpc)  # still three: no second alert
     assert len(seen) == 1
     # I'm one of the people there: never an alert for the call I'm in
-    lk2, fake2 = link(DiscordConfig(enabled=True, watch_channels=["20"]), notify=lambda k, **d: seen.append(d),
+    lk2, fake2 = link(DiscordConfig(enabled=True, watch_channels=["20"], call_alert_friends=3), notify=lambda k, **d: seen.append(d),
                       fake=FakeDiscord({"GET_CHANNEL": chan,
                                         "GET_SELECTED_VOICE_CHANNEL": {"id": "20", "name": "Squad", "voice_states": chan["voice_states"]}}))
     seen.clear()
@@ -213,7 +213,7 @@ def test_alert_cooldown_and_session_record():
     seen = []
     chan = {"id": "20", "name": "Squad", "voice_states": []}
     fake = FakeDiscord({"GET_CHANNEL": chan})
-    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), notify=lambda k, **d: seen.append(d),
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"], call_alert_friends=3), notify=lambda k, **d: seen.append(d),
                  now=lambda: clock[0], fake=fake)
     rpc = connect(lk, fake)
     lk.read_rooms(rpc)  # the first look never alerts
@@ -238,7 +238,7 @@ def test_alert_cooldown_and_session_record():
 def test_voice_state_event_triggers_a_reread_off_the_reader_thread():
     chan = {"id": "20", "name": "Squad", "voice_states": []}
     fake = FakeDiscord({"GET_CHANNEL": chan})
-    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), fake=fake)
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"], call_alert_friends=3), fake=fake)
     rpc = connect(lk, fake)
     threading.Thread(target=lk._worker, args=(rpc,), daemon=True).start()
     chan["voice_states"] = [vs("2", "A")]
@@ -261,7 +261,7 @@ def test_watch_servers_finds_voice_channels_and_caps_at_the_limit():
 def test_commands_send_the_right_requests():
     chan = {"id": "20", "name": "Squad", "voice_states": [vs("2", "Alex"), vs("3", "Bo")]}
     fake = FakeDiscord({"GET_CHANNEL": chan})
-    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), fake=fake)
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"], call_alert_friends=3), fake=fake)
     rpc = connect(lk, fake)
     lk.watched = {"20": "Squad"}
     lk.read_rooms(rpc)
@@ -375,7 +375,7 @@ def test_a_call_already_full_at_start_does_not_alert():
     seen = []
     chan = {"id": "20", "name": "Squad", "voice_states": [vs("2", "A"), vs("3", "B"), vs("4", "C")]}
     fake = FakeDiscord({"GET_CHANNEL": chan})
-    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), notify=lambda k, **d: seen.append(d), fake=fake)
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"], call_alert_friends=3), notify=lambda k, **d: seen.append(d), fake=fake)
     rpc = connect(lk, fake)
     lk.read_rooms(rpc)
     lk.read_rooms(rpc)
@@ -387,7 +387,7 @@ def test_leaving_a_full_call_does_not_alert_for_it():
     full = [vs("1", "aaron"), vs("2", "A"), vs("3", "B"), vs("4", "C")]
     chan = {"id": "20", "name": "Squad", "voice_states": full}
     fake = FakeDiscord({"GET_CHANNEL": chan, "GET_SELECTED_VOICE_CHANNEL": {"id": "20", "name": "Squad", "voice_states": full}})
-    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), notify=lambda k, **d: seen.append(d), fake=fake)
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"], call_alert_friends=3), notify=lambda k, **d: seen.append(d), fake=fake)
     rpc = connect(lk, fake)
     lk.read_rooms(rpc)
     fake.replies["GET_SELECTED_VOICE_CHANNEL"] = {}
@@ -486,7 +486,72 @@ def test_watching_takes_turns_between_servers():
 
 def test_refused_subscriptions_are_recorded():
     fake = FakeDiscord({"SUBSCRIBE": RpcError("too many", 4000)})
-    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), fake=fake)
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"], call_alert_friends=3), fake=fake)
     connect(lk, fake)
     assert lk.status()["subscribe_errors"] and "too many" in lk.status()["subscribe_errors"][0]
     assert lk.status()["watch_count"] == 1
+
+
+def friend_link(cfg, chan, now=lambda: NOW, notify=None, path=None):
+    seen = []
+    fake = FakeDiscord({"GET_CHANNEL": chan})
+    lk = dl.DiscordLink(cfg, notify=notify or (lambda k, **d: seen.append(d)), connect=lambda: fake.sock,
+                        get={}.get, put=lambda k, v: None, now=now, retry_s=60, friends_path=path)
+    rpc = connect(lk, fake)
+    return lk, rpc, seen
+
+
+def test_one_friend_sets_off_the_alert_and_names_everyone_friends_first():
+    chan = {"id": "20", "name": "Book", "voice_states": []}
+    cfg = DiscordConfig(enabled=True, watch_channels=["20"], friends=["Sam", "3"])
+    lk, rpc, seen = friend_link(cfg, chan)
+    lk.read_rooms(rpc)  # first look: nothing
+    chan["voice_states"] = [vs("9", "Stranger"), vs("8", "Rando"), vs("2", "Sam")]
+    lk.read_rooms(rpc)
+    assert len(seen) == 1
+    assert seen[0]["text"] == "1 friend in Book: Sam, plus 2 others: Stranger, Rando"
+
+
+def test_strangers_alone_do_not_alert_when_a_friends_list_exists():
+    chan = {"id": "20", "name": "Book", "voice_states": []}
+    lk, rpc, seen = friend_link(DiscordConfig(enabled=True, watch_channels=["20"], friends=["Sam"]), chan)
+    lk.read_rooms(rpc)
+    chan["voice_states"] = [vs("9", "Stranger"), vs("8", "Rando"), vs("7", "Third")]
+    lk.read_rooms(rpc)
+    assert seen == []
+
+
+def test_more_friends_joining_update_the_same_notice_quietly_and_not_too_often():
+    clock = [NOW]
+    chan = {"id": "20", "name": "Book", "voice_states": []}
+    cfg = DiscordConfig(enabled=True, watch_channels=["20"], friends=["Sam", "Kim", "Lee"])
+    lk, rpc, seen = friend_link(cfg, chan, now=lambda: clock[0])
+    lk.read_rooms(rpc)
+    chan["voice_states"] = [vs("2", "Sam")]
+    lk.read_rooms(rpc)
+    chan["voice_states"] = [vs("2", "Sam"), vs("3", "Kim")]
+    clock[0] = NOW + timedelta(seconds=10)
+    lk.read_rooms(rpc)  # too soon: no update yet
+    assert len(seen) == 1
+    clock[0] = NOW + timedelta(seconds=45)
+    chan["voice_states"].append(vs("4", "Lee"))
+    lk.read_rooms(rpc)
+    assert len(seen) == 2 and seen[1]["id"] == seen[0]["id"] and "3 friends in Book" in seen[1]["text"]
+    lk.read_rooms(rpc)  # nothing new
+    assert len(seen) == 2
+
+
+def test_adding_friends_by_voice_from_a_call_and_saving_them(tmp_path):
+    path = tmp_path / "friends.json"
+    chan = {"id": "20", "name": "Book", "voice_states": [vs("2", "Sam"), vs("3", "Kim")]}
+    lk, rpc, seen = friend_link(DiscordConfig(enabled=True, watch_channels=["20"]), chan, path=path)
+    lk.read_rooms(rpc)
+    assert "counts everyone" in lk.command("friends")[0]
+    assert lk.command("friend_add", "book")[0] == "Added Sam, Kim as friends."
+    assert lk.command("friend_add", "book")[0] == "They're already on your friends list."
+    again = dl.DiscordLink(DiscordConfig(enabled=True), friends_path=path)
+    assert {f["name"] for f in again.friends} == {"Sam", "Kim"}
+    assert lk.command("friend_remove", "kim")[0] == "Removed Kim."
+    assert [f["name"] for f in lk.friends] == ["Sam"]
+    with pytest.raises(ToolError):
+        lk.command("friend_add", "nobody here")
