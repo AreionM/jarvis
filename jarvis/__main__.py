@@ -298,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if result.over_budget() else 0
     if args.command == "run":
         from . import instance
-        from .supervisor import child_command, detach, detach_command, should_detach, supervise
+        from .supervisor import CRASHED, child_command, detach, detach_command, should_detach, supervise
 
         if not args.no_restart and instance.is_running():
             print("Jarvis is already running (look for the tray icon). Quit it from there first if you want a fresh start.")
@@ -316,7 +316,11 @@ def main(argv: list[str] | None = None) -> int:
             return supervise(child_command(args.config))
         from .tray import run_tray
 
-        return run_tray(cfg)
+        try:
+            return run_tray(cfg)
+        except Exception:
+            logging.getLogger("jarvis").exception("Jarvis crashed")
+            return CRASHED
     if args.command == "do":
         from .commandlog import CommandLog
         from .commands import CommandHandler

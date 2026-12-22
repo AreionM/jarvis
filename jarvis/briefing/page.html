@@ -291,7 +291,7 @@ function games() {
   const maxMin = Math.max(1, ...recent.map(g => g.total_min || 0));
   for (const g of recent) {
     const last = new Date(g.last_played * 1000);
-    tbl.append(span("wh", g.name.toLowerCase()), span("", hours(g.total_min)), h("span", {}, h("i", {class: "bar", style: "width:" + Math.max(2, 100 * (g.total_min || 0) / maxMin) + "%"})),
+    tbl.append(span("wh", g.name), span("", hours(g.total_min)), h("span", {}, h("i", {class: "bar", style: "width:" + Math.max(2, 100 * (g.total_min || 0) / maxMin) + "%"})),
       span("dim", last.toLocaleDateString("en", {day: "2-digit", month: "short"}).toLowerCase()), span(newsFor[g.app_id] ? "au" : "dim", newsFor[g.app_id] || "—"));
   }
   if (!recent.length) tbl.append(h("div", {class: "empty", style: "grid-column:1/-1"}, B.errors && B.errors.includes("games") ? "Couldn't read Steam." : "No games played in the last 30 days."));
@@ -304,12 +304,12 @@ function games() {
   const sales = h("div", {class: "tbl mono", style: "grid-template-columns:minmax(0,1fr) 60px 90px auto"});
   for (const s of (wl && wl.sales) || []) {
     const ends = s.ends ? "ends " + new Date(s.ends * 1000).toLocaleDateString("en", {weekday: "short", day: "2-digit", month: "short"}).toLowerCase() : "";
-    sales.append(link(s.url, s.name.toLowerCase(), "wh"), span("gr", "−" + s.pct + "%"), span("", s.price), span("dim", ends));
+    sales.append(link(s.url, s.name, "wh"), span("gr", "−" + s.pct + "%"), span("", s.price), span("dim", ends));
   }
   if (!wl) sales.append(h("div", {class: "empty", style: "grid-column:1/-1"}, "Wishlist not readable. Set Steam profile > Privacy > Game details to Public to see sales here."));
   else if (!wl.sales.length) sales.append(h("div", {class: "empty", style: "grid-column:1/-1"}, "Nothing on your wishlist is on sale."));
   p.append(cell("03 · Wishlist on sale", wl ? h("span", {class: "au"}, wl.sales.length + " OF " + wl.count) : "", sales));
-  p.append(h("div", {class: "dim small", style: "margin-top:auto"}, "say “launch " + (recent[0] ? recent[0].name.toLowerCase() : "a game") + "” · “what's downloading” · “how long have I played …”"));
+  p.append(h("div", {class: "dim small", style: "margin-top:auto"}, "say “launch " + (recent[0] ? recent[0].name : "a game") + "” · “what's downloading” · “how long have I played …”"));
   return p;
 }
 

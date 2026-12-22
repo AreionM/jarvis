@@ -6,6 +6,7 @@ import logging
 import threading
 
 from .config import Config
+from .supervisor import CRASHED
 from .tile import TileLink
 from .voiceloop import VoiceLoop
 
@@ -103,4 +104,4 @@ def run_tray(cfg: Config) -> int:
     start_hotkeys(cfg, loop, toggle_tile=tile.toggle if tile else None)
     threading.Thread(target=worker, name="voice-loop", daemon=True).start()
     icon.run()
-    return 1 if crashed.is_set() else 0
+    return CRASHED if crashed.is_set() else 0

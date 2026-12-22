@@ -81,10 +81,12 @@ treatment (colour band, scan lines, a jitter on hover; none with reduced motion)
 
 Keys: 1-5 tabs, R read aloud, ←/→ past issues, Esc close.
 
-**Window.** Microsoft Edge in app mode (no tabs or address bar), with its own small profile in
-`state/briefing/window/` so it doesn't touch any browser you use, placed on `screen = "second"`
-(a portrait screen is preferred; the main one when there's only one). Without Edge, the default
-browser.
+**Window.** A Chromium browser in app mode (no tabs or address bar): Edge, else Chrome, Brave,
+Vivaldi, Chromium, then Opera GX / Opera (Edge can be uninstalled). It uses its own small profile in
+`state/briefing/window/` so it doesn't touch any browser you use, and goes on `screen = "second"`
+(a portrait screen is preferred; the main one when there's only one). Once the window shows up,
+Jarvis moves it into place itself, for browsers that ignore `--window-position`. With none of
+those installed, the page opens as a tab in the default browser.
 
 **While Jarvis runs** the page comes from a tiny server on 127.0.0.1 (random port, random token
 in every path, Host header checked), so "HEAR IT" makes Jarvis read it out and story links open in
@@ -119,7 +121,7 @@ city = "Leeds"
 6. Next morning: the offer, with and without a game running.
 
 Not yet verified against the live services: Open-Meteo, Steam news, wishlist and store prices (the
-request shapes follow their documentation and are unit tested), Edge window placement on a
+request shapes follow their documentation and are unit tested), app-window placement on a
 portrait screen with display scaling, the microphone-in-use check for Discord calls.
 
 ## Later

@@ -107,11 +107,22 @@ class Reminders:
         self._now = now
         self._lock = threading.Lock()
         self._items: list[Reminder] | None = None
+        self._stamp: tuple[int, int] | None = None  # (mtime_ns, size) of the file we last read or wrote
 
     # -- storage ---------------------------------------------------------------
 
+    def _file_stamp(self) -> tuple[int, int] | None:
+        try:
+            st = self.path.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
     def _load(self) -> list[Reminder]:
-        if self._items is None:
+        # Another process (`jarvis do`, the CLI) may have changed the file: read it again then.
+        stamp = self._file_stamp()
+        if self._items is None or stamp != self._stamp:
+            self._stamp = stamp
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 fields = set(Reminder.__dataclass_fields__)
@@ -129,6 +140,7 @@ class Reminders:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps([asdict(r) for r in self._items], ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.path)
+        self._stamp = self._file_stamp()
 
     # -- reading -----------------------------------------------------------------
 
