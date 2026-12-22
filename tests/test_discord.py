@@ -211,11 +211,13 @@ def test_call_alert_fires_once_at_three_friends_and_not_when_i_am_in_it():
 def test_alert_cooldown_and_session_record():
     clock = [NOW]
     seen = []
-    chan = {"id": "20", "name": "Squad", "voice_states": [vs("2", "A"), vs("3", "B"), vs("4", "C")]}
+    chan = {"id": "20", "name": "Squad", "voice_states": []}
     fake = FakeDiscord({"GET_CHANNEL": chan})
     lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), notify=lambda k, **d: seen.append(d),
                  now=lambda: clock[0], fake=fake)
     rpc = connect(lk, fake)
+    lk.read_rooms(rpc)  # the first look never alerts
+    chan["voice_states"] = [vs("2", "A"), vs("3", "B"), vs("4", "C")]
     lk.read_rooms(rpc)
     chan["voice_states"] = []
     clock[0] = NOW + timedelta(minutes=10)
@@ -367,3 +369,100 @@ def test_briefing_gets_discord_section_and_spoken_line(tmp_path):
     assert "Sam asked about playing on Discord." in issue["spoken"]
     off = build(BriefingConfig(location="off"), Sources(log_dir=tmp_path, overrides=src.overrides), now=NOW, kind="daily", clock24=True)
     assert off["discord"] == {"connected": False}
+
+
+def test_a_call_already_full_at_start_does_not_alert():
+    seen = []
+    chan = {"id": "20", "name": "Squad", "voice_states": [vs("2", "A"), vs("3", "B"), vs("4", "C")]}
+    fake = FakeDiscord({"GET_CHANNEL": chan})
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), notify=lambda k, **d: seen.append(d), fake=fake)
+    rpc = connect(lk, fake)
+    lk.read_rooms(rpc)
+    lk.read_rooms(rpc)
+    assert seen == []
+
+
+def test_leaving_a_full_call_does_not_alert_for_it():
+    seen = []
+    full = [vs("1", "aaron"), vs("2", "A"), vs("3", "B"), vs("4", "C")]
+    chan = {"id": "20", "name": "Squad", "voice_states": full}
+    fake = FakeDiscord({"GET_CHANNEL": chan, "GET_SELECTED_VOICE_CHANNEL": {"id": "20", "name": "Squad", "voice_states": full}})
+    lk, _ = link(DiscordConfig(enabled=True, watch_channels=["20"]), notify=lambda k, **d: seen.append(d), fake=fake)
+    rpc = connect(lk, fake)
+    lk.read_rooms(rpc)
+    fake.replies["GET_SELECTED_VOICE_CHANNEL"] = {}
+    lk.read_rooms(rpc)  # I left; the others are still there
+    assert seen == []
+
+
+def test_asks_are_limited_per_person_and_per_hour(tmp_path):
+    from jarvis.reminders import Reminders
+
+    clock = [NOW]
+    rem = Reminders(tmp_path / "r.json", now=lambda: NOW)
+    lk, _ = link(reminders=rem, now=lambda: clock[0])
+    for i in range(3):  # one chatty friend: one reminder
+        lk.on_notification({"title": "Sam", "body": f"wanna game tonight? ({i})"})
+    assert len(rem.open()) == 1
+    for name in "ABCDEFG":  # a busy server: at most 5 in the hour
+        lk.on_notification({"title": name, "body": "wanna game tonight?"})
+    assert len(rem.open()) == 5
+    clock[0] = NOW + timedelta(hours=2)
+    lk.on_notification({"title": "Sam", "body": "wanna game later?"})
+    assert len(rem.open()) == 6
+
+
+def test_discord_never_spends_the_sign_in_when_discord_is_closed():
+    from jarvis.discordrpc import RpcError as E
+
+    def closed():
+        raise E("Discord isn't running.")
+
+    lk, _ = link()
+    lk._connect = closed
+    lk._http = None
+    with pytest.raises(E):
+        lk._session()
+    assert lk.keys["discord_refresh_token"] == "old"  # not touched, no token request made
+
+
+def test_failed_session_closes_the_connection(monkeypatch):
+    fake = FakeDiscord()
+    lk, _ = link(fake=fake)
+    lk._connect = lambda: fake.sock
+
+    def refused(*a, **k):
+        raise RpcError("no", 400)
+
+    monkeypatch.setattr(dl, "refresh_token", refused)
+    with pytest.raises(RpcError):
+        lk._session()
+    assert lk.rpc is not None and lk.rpc.closed.is_set()
+
+
+def test_a_failed_write_becomes_an_rpc_error():
+    fake = FakeDiscord()
+    rpc = RpcClient(fake.sock)
+    rpc.connect("123")
+    fake.sock.close()
+    with pytest.raises(RpcError):
+        rpc.request("GET_CHANNEL")
+
+
+def test_reading_messages_aloud_stays_out_of_the_log_and_claudes_context(tmp_path):
+    from jarvis.commandlog import CommandLog
+    from jarvis.commands import CommandHandler
+
+    cfg = load_config(DEFAULT_CONFIG_PATH)
+    cfg.discord.enabled = True
+    box = Toolbox(cfg)
+    lk, _ = link()
+    lk.on_notification({"title": "Kim", "body": "my secret plan"})
+    box.set_discord(lk)
+    log = CommandLog(tmp_path / "c.jsonl")
+    h = CommandHandler(box, commands=log)
+    o = h.process("read my discord messages")
+    assert "secret plan" in o.reply and h._recent == []
+    h.log(o)
+    text = (tmp_path / "c.jsonl").read_text()
+    assert "read my discord messages" in text and "secret plan" not in text

@@ -11,6 +11,11 @@ Over Discord's local connection (`discordrpc.py`) it:
 It acts only as you, through the Discord app you registered. It never touches your account's own
 API or sends messages, so there is nothing a self-bot rule could apply to.
 
+Messages are kept in memory only, but what you ask Jarvis to do with them can reach files on this
+PC (all git-ignored): an ask becomes a reminder in state/reminders.json, and asks and messages
+appear in the day's briefing issue under state/briefing. Reading messages aloud is kept out of
+logs/commands.jsonl and out of Claude's recent-exchange memory.
+
 Not proven on a real Discord yet. Two things are unknown until it runs: whether Discord lets an
 unapproved app see voice channels you haven't joined (the call alert depends on it), and the exact
 shape of the notification event. Everything here reads those defensively. `jarvis discord status`
@@ -20,6 +25,7 @@ shows what was actually seen.
 from __future__ import annotations
 
 import logging
+import queue
 import re
 import threading
 from collections import deque
@@ -155,6 +161,7 @@ class DiscordLink:
         self.me_id = ""
         self.me_name = ""
         self.current = ""  # channel id of the call I'm in
+        self.prev_current = ""
         self.rooms: dict[str, Room] = {}
         self.watched: dict[str, str] = {}  # channel id -> name
         self.messages: deque[dict[str, Any]] = deque(maxlen=MAX_MESSAGES)
@@ -163,6 +170,12 @@ class DiscordLink:
         self._above: dict[str, bool] = {}
         self._last_alert: dict[str, datetime] = {}
         self._refresh = threading.Event()
+        self._events: queue.SimpleQueue[tuple[str, dict[str, Any]]] = queue.SimpleQueue()
+        self._subscribed: set[str] = set()
+        self._first_read = True
+        self._ask_times: dict[str, datetime] = {}  # per author, so a chatty friend isn't a reminder each line
+        self._ask_stamps: list[datetime] = []
+        self._ask_n = 0
         self.last_error = ""
         self.saw_voice_events = False  # tells you (in `status`) whether unjoined channels report at all
 
@@ -192,6 +205,9 @@ class DiscordLink:
             except RpcError as e:
                 self.last_error = str(e)
                 log.info("Discord link: %s", e)
+                if e.code in (400, 401):  # the sign-in was refused: only `jarvis discord login` fixes it
+                    self.last_error = "Not set up: the sign-in expired (run `jarvis discord login`)"
+                    self.stop.wait(3600)
             except Exception:
                 self.last_error = "Something broke in the Discord link."
                 log.exception("Discord link failed")
@@ -206,29 +222,33 @@ class DiscordLink:
             self.stop.wait(300)  # nothing to do until Aaron sets it up; check rarely
             return
         client_id, secret = self._get("discord_client_id") or "", self._get("discord_client_secret") or ""
-        http = self._http or httpx.Client(timeout=15.0)
-        try:
-            tokens = refresh_token(http, client_id, secret, self._get("discord_refresh_token") or "")
-        finally:
-            if http is not self._http:
-                http.close()
-        if tokens.get("refresh_token"):
-            self._put("discord_refresh_token", str(tokens["refresh_token"]))
-        rpc = RpcClient(self._connect(), on_event=self._on_event)
+        transport = self._connect()  # first: with Discord closed we must not spend the sign-in token
+        rpc = RpcClient(transport, on_event=self._on_event)
         self.rpc = rpc
-        rpc.connect(client_id)
-        user = rpc.request("AUTHENTICATE", {"access_token": tokens["access_token"]}).get("user") or {}
-        self.me_id, self.me_name = str(user.get("id", "")), str(user.get("username", ""))
-        self.last_error = ""
-        log.info("Discord link: connected")
-        self._setup_subscriptions(rpc)
-        worker = threading.Thread(target=self._worker, args=(rpc,), name="discord-voice", daemon=True)
-        worker.start()
-        self._refresh.set()
-        while not rpc.closed.wait(1.0) and not self.stop.is_set():
-            pass
-        rpc.close()
-        self.last_error = self.last_error or "Discord closed."
+        try:
+            http = self._http or httpx.Client(timeout=15.0)
+            try:
+                tokens = refresh_token(http, client_id, secret, self._get("discord_refresh_token") or "")
+            finally:
+                if http is not self._http:
+                    http.close()
+            if tokens.get("refresh_token"):
+                self._put("discord_refresh_token", str(tokens["refresh_token"]))
+            rpc.connect(client_id)
+            user = rpc.request("AUTHENTICATE", {"access_token": tokens["access_token"]}).get("user") or {}
+            self.me_id, self.me_name = str(user.get("id", "")), str(user.get("username", ""))
+            self.last_error = ""
+            log.info("Discord link: connected")
+            self._first_read = True
+            self._subscribed.clear()
+            self._setup_subscriptions(rpc)
+            threading.Thread(target=self._worker, args=(rpc,), name="discord-voice", daemon=True).start()
+            self._refresh.set()
+            while not rpc.closed.wait(1.0) and not self.stop.is_set():
+                pass
+            self.last_error = self.last_error or "Discord closed."
+        finally:
+            rpc.close()
 
     def _setup_subscriptions(self, rpc: RpcClient) -> None:
         for evt in ("VOICE_CHANNEL_SELECT", "NOTIFICATION_CREATE"):
@@ -268,6 +288,9 @@ class DiscordLink:
         return dict(list(found.items())[:MAX_WATCH])
 
     def _subscribe_channel(self, rpc: RpcClient, cid: str) -> None:
+        if cid in self._subscribed:
+            return
+        self._subscribed.add(cid)
         for evt in ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE"):
             try:
                 rpc.subscribe(evt, {"channel_id": cid})
@@ -278,11 +301,14 @@ class DiscordLink:
     # -- events -------------------------------------------------------------------------------------
 
     def _on_event(self, evt: str, data: dict[str, Any]) -> None:
-        """Runs on the connection's reader thread, so it must never make a request itself."""
+        """Runs on the connection's reader thread: only queues, so a slow notice or file write can
+        never keep Discord's pings waiting. The worker below handles it."""
+        self._events.put((evt, data))
+
+    def _handle_event(self, evt: str, data: dict[str, Any]) -> None:
         if evt == "NOTIFICATION_CREATE":
             self.on_notification(data)
         elif evt == "VOICE_CHANNEL_SELECT":
-            self.current = str(data.get("channel_id") or "")
             self.saw_voice_events = True
             self._refresh.set()
         elif evt.startswith("VOICE_STATE_"):
@@ -290,12 +316,17 @@ class DiscordLink:
             self._refresh.set()  # the event doesn't say which channel; the worker re-reads them
 
     def _worker(self, rpc: RpcClient) -> None:
-        """Re-reads who is where whenever something changed (one pass covers a burst of events)."""
+        """Handles queued events, and re-reads who is where whenever something changed (one pass
+        covers a burst of events). The only thread besides tools that makes requests."""
         while not rpc.closed.is_set() and not self.stop.is_set():
-            if not self._refresh.wait(1.0):
+            try:
+                evt, data = self._events.get(timeout=0.5)
+                self._handle_event(evt, data)
                 continue
-            self._refresh.clear()
-            self.stop.wait(0.4)  # let a burst of joins settle
+            except queue.Empty:
+                pass
+            if not self._refresh.is_set():
+                continue
             self._refresh.clear()
             try:
                 self.read_rooms(rpc)
@@ -316,7 +347,6 @@ class DiscordLink:
             rooms[cur] = _room(sel)
             if cur not in self.watched:
                 self._subscribe_channel(rpc, cur)
-        self.current = cur
         for cid, name in self.watched.items():
             if cid == cur:
                 continue
@@ -325,6 +355,7 @@ class DiscordLink:
             except RpcError as e:
                 log.info("Discord link: can't read a watched channel (%s)", e)
         with self._lock:
+            self.prev_current, self.current = self.current, cur
             self.rooms = rooms
         self.check_alerts()
 
@@ -333,28 +364,33 @@ class DiscordLink:
 
     def check_alerts(self) -> None:
         now = self._now()
+        notices: list[dict[str, Any]] = []
         with self._lock:
-            rooms = dict(self.rooms)
-        for cid, room in rooms.items():
-            others = self._others(room)
-            mine = cid == self.current
-            ready = len(others) >= self.cfg.call_alert_friends and not mine
-            was = self._above.get(cid, False)
-            self._above[cid] = ready
-            open_session = next((s for s in reversed(self.sessions) if s["channel"] == room.name and not s["to"]), None)
-            if open_session and not others:
-                open_session["to"] = now.isoformat(timespec="minutes")
-            if not (self.cfg.call_alert and ready and not was):
-                continue
-            last = self._last_alert.get(cid)
-            if last and now - last < timedelta(minutes=self.cfg.call_alert_cooldown_min):
-                continue
-            self._last_alert[cid] = now
-            self.sessions.append({"channel": room.name, "friends": others[:8], "from": now.isoformat(timespec="minutes"), "to": ""})
-            del self.sessions[:-20]
-            shown = ", ".join(others[:4]) + (f" and {len(others) - 4} more" if len(others) > 4 else "")
-            self.notify("notice", id=f"discord-call-{cid}", level="quiet", title="Discord call",
-                        text=f"{len(others)} people are in {room.name}: {shown}", sticky=False)
+            first, self._first_read = self._first_read, False
+            for cid, room in self.rooms.items():
+                others = self._others(room)
+                mine = cid == self.current
+                ready = len(others) >= self.cfg.call_alert_friends and not mine
+                was = self._above.get(cid, False)
+                self._above[cid] = ready
+                open_session = next((x for x in reversed(self.sessions) if x["cid"] == cid and not x["to"]), None)
+                if open_session and not others:
+                    open_session["to"] = now.isoformat(timespec="minutes")
+                # Not for a call that was already full when Jarvis started, nor one I just left.
+                if not (self.cfg.call_alert and ready and not was) or first or cid == self.prev_current:
+                    continue
+                last = self._last_alert.get(cid)
+                if last and now - last < timedelta(minutes=self.cfg.call_alert_cooldown_min):
+                    continue
+                self._last_alert[cid] = now
+                self.sessions.append({"cid": cid, "channel": room.name, "friends": others[:8],
+                                      "from": now.isoformat(timespec="minutes"), "to": ""})
+                del self.sessions[:-20]
+                shown = ", ".join(others[:4]) + (f" and {len(others) - 4} more" if len(others) > 4 else "")
+                notices.append({"id": f"discord-call-{cid}", "level": "quiet", "title": "Discord call",
+                                "text": f"{len(others)} people are in {room.name}: {shown}", "sticky": False})
+        for n in notices:  # outside the lock: the tile may take a moment
+            self.notify("notice", **n)
 
     def on_notification(self, data: dict[str, Any]) -> None:
         msg: dict[str, Any] = data["message"] if isinstance(data.get("message"), dict) else {}
@@ -369,13 +405,20 @@ class DiscordLink:
         item = {"who": who, "text": text, "when": at.isoformat(timespec="minutes"), "channel": str(data.get("channel_id") or ""), "ask": ask}
         with self._lock:
             self.messages.append(item)
-            if ask and not any(a["who"] == who and a["text"] == text for a in self.asks):
+            # One ask per person per half hour, and at most 5 an hour: a busy server mustn't fill the reminders.
+            self._ask_stamps = [t for t in self._ask_stamps if at - t < timedelta(hours=1)]
+            last = self._ask_times.get(who)
+            if ask and not (last and at - last < timedelta(minutes=30)) and len(self._ask_stamps) < 5:
+                self._ask_times[who] = at
+                self._ask_stamps.append(at)
                 self.asks.append(item)
                 del self.asks[:-20]
+                self._ask_n += 1
+                n = self._ask_n
             else:
-                ask = False  # a repeat: no second reminder or notice
+                ask, n = False, 0
         if ask:
-            self.notify("notice", id=f"discord-ask-{len(self.asks)}", level="quiet", title=f"{who} on Discord", text=text, sticky=False)
+            self.notify("notice", id=f"discord-ask-{n}", level="quiet", title=f"{who} on Discord", text=text, sticky=False)
             if self.cfg.asks_to_reminders and self.reminders is not None:
                 try:
                     self.reminders.add(f"Answer {who} on Discord: {text}"[:150], "", source="discord")
