@@ -87,6 +87,7 @@ Additions agreed after the first build, binding from now on:
 
 - A tile that can show pages announces it in its hello: `{"type":"hello","token":"...","can":["open_page"]}`. Older tiles send no `can` and are never asked.
 - Jarvis then sends the `tile` event `{"action":"open_page","url":"http://127.0.0.1:<port>/<token>/","screen":"second"|"main","title":"Jarvis briefing"}` instead of starting a browser (Edge isn't on every PC, and Opera ignores `--app`).
-- The shell opens (or, if already open, navigates, shows and focuses) one WebView2 window labelled `briefing`: normal frame, no address bar, title from `title`, only that `url` (it must start with `http://127.0.0.1:`; refuse anything else), no Tauri IPC or capabilities for that window.
+- The shell opens (or, if already open, navigates, shows and focuses) one WebView2 window labelled `briefing`: normal frame, no address bar, title from `title`, only that `url`: parse it and require scheme `http`, host exactly `127.0.0.1`, an explicit port and no user info (`http://127.0.0.1:1@evil.example/` must be refused); apply the same check to every navigation and redirect in that window and open nothing else (new-window requests denied), no Tauri IPC or capabilities for that window.
 - Placement, in the shell's own (physical) monitor list: `second` = a non-primary monitor, preferring a portrait one, else the largest; none = the primary. Full work-area height; on a landscape monitor the width is `min(w, max(720, h * 0.5625))`, at the monitor's left edge.
 - The page calls `window.close()` on Esc; the shell should close the briefing window then.
+- There is no answer to `open_page`: Jarvis assumes the window opened. A shell that can't open it should log why.

@@ -96,7 +96,7 @@ def recent_games(games, playtime: dict[str, int], now: datetime, days: int = 30,
     return out
 
 
-_IMG = re.compile(r"\[img\]\s*([^\[\s]+)\s*\[/img\]|<img[^>]+src=[\"']([^\"']+)[\"']|(\{STEAM_CLAN_IMAGE\}/\S+?\.(?:jpe?g|png|gif|webp))",
+_IMG = re.compile(r"\[img\]\s*([^\[\s]+)\s*\[/img\]|<img\b[^<>]{0,500}?src=[\"']([^\"']+)[\"']|(\{STEAM_CLAN_IMAGE\}/\S+?\.(?:jpe?g|png|gif|webp))",
                   re.IGNORECASE)
 CLAN_IMAGES = "https://clan.cloudflare.steamstatic.com/images"
 
@@ -104,7 +104,7 @@ CLAN_IMAGES = "https://clan.cloudflare.steamstatic.com/images"
 def first_image(contents: str) -> str:
     """The post's first picture as an https URL ("" if none). Steam writes its own uploads as
     {STEAM_CLAN_IMAGE}/..."""
-    for m in _IMG.finditer(contents or ""):
+    for m in _IMG.finditer((contents or "")[:20000]):  # pictures come first; long posts aren't scanned whole
         url = (m.group(1) or m.group(2) or m.group(3) or "").replace("{STEAM_CLAN_IMAGE}", CLAN_IMAGES)
         if url.startswith("https://") and not any(c in url for c in "\"'<> "):
             return url
