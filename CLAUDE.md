@@ -45,6 +45,10 @@ A wake-word voice assistant for Aaron's Windows gaming PC. Say "hey Jarvis" plus
 
 **Web lookups, look-only steps and question history (v1.8, 2026-12-22, built in the cloud, not yet checked on the PC):** `look_up` tool (its own Claude request with only web search, spoken even in quiet mode; `[web]`, about 1 cent a search, `daily_cap` 25), `check` and `recall` are look-only tools whose result goes back to Claude so it can act next ("is this on Spotify? if so play it"; max 3 requests per command), question history in `state/history.json` (`[history]`, `jarvis tool history list|clear`, "forget what I've asked" asks for a yes). Design, safety rules and checks: `docs/web-and-memory.md`. Run `jarvis tool web "..."` first on the PC.
 
+**Starting or restarting Jarvis from a Claude session on the PC (found 2026-12-23):** a Jarvis started from a Remote Control session's shell died with that session (the whole tree, watchdog included, no log line). Start it outside the session through WMI instead, with uv's full path (uv may not be on PATH there; `<repo>` is the repo folder):
+`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine="cmd.exe /c cd /d <repo> && `"$env:LOCALAPPDATA\Microsoft\WinGet\Links\uv.exe`" run jarvis run"; CurrentDirectory='<repo>'}`
+To stop the old copy, `Stop-Process -Force` the supervisor first, then its pythonw children and the tile (plain `taskkill` refuses windowless pythonw). Afterwards check `logs/jarvis.log` for "Listening on" and that the supervisor is in no job. Say so first if Aaron may be mid-command; the restart takes about 10 s.
+
 Only one copy may run at a time: `jarvis run` and `jarvis listen` refuse to start if another is running (lock on `state/jarvis.lock`, `jarvis/instance.py`); quit the tray app before `jarvis listen`.
 
 ## The PC
