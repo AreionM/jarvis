@@ -157,7 +157,7 @@ def hist(tmp_path, **cfg):
 
 def test_history_saves_recalls_and_trims(tmp_path):
     h = hist(tmp_path, max_entries=10, keep_days=30)
-    now = datetime(2026, 12, 22, 12, 0).astimezone()
+    now = datetime.now().astimezone()  # the history judges "yesterday" by the real clock
     h.add("when does Silksong come out", "September 4th.", now - timedelta(days=1))
     h.add("who sings Blinding Lights", "The Weeknd.", now - timedelta(days=40))
     h.add("what is a sum of two and two", "Four.", now)
